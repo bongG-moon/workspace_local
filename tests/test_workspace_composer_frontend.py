@@ -451,7 +451,7 @@ class WorkspaceComposerFrontendTests(unittest.TestCase):
           active.trusted=false;type('/rep');const paths=[];let sends=0;submit=async()=>sends++;
           api=async(path)=>{paths.push(path);return path==='/api/trust'?{}:path==='/api/connect'?{connection:{reported:{commands:true}}}:{items:[]};};
           await $('composer-connect').onclick();assert.equal($('folder-dialog').open,true);assert.equal(paths.length,0);
-          assert.equal($('folder-form').dataset.afterTrust,'commands');$('trust').checked=true;
+          assert.equal($('folder-form').dataset.afterTrust,'commands');$('trust').checked=true;$('trust').onchange();
           const button=$('confirm-folder');button.value='ok';
           await $('folder-form').onsubmit({submitter:button,preventDefault(){}});
           assert.equal(sends,0);assert.equal($('prompt').value,'/rep');assert.ok(paths.includes('/api/connect'));

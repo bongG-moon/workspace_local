@@ -32,9 +32,7 @@ globalThis.WorkspaceAppUpdates = (() => {
     const release=value.release&&newer(value.release.version,currentVersion)?{
       version:value.release.version,title:String(value.release.title||`AX Workspace ${value.release.version}`),
       notes:typeof value.release.notes==="string"?value.release.notes:"업데이트 내용이 아직 제공되지 않았어요.",
-      publishedAt:value.release.publishedAt,
-      // Never use a URL supplied by release notes or remote metadata.
-      url:provider==="github"?`https://github.com/bongG-moon/workspace_local/releases/tag/v${value.release.version}`:""
+      publishedAt:value.release.publishedAt
     }:null;
     const buildIdentity=typeof value.buildIdentity==="string"&&/^[a-f0-9]{64}$/.test(value.buildIdentity)?value.buildIdentity:"";
     const attemptId=typeof value.attemptId==="string"&&/^[a-f0-9]{32}$/.test(value.attemptId)?value.attemptId:"";
@@ -99,6 +97,7 @@ globalThis.WorkspaceAppUpdates = (() => {
     const sidebarButton=$("app-update-sidebar-badge"),sidebarLabel=release?`${failed?"업데이트 실패 ·":cancelled?"업데이트 취소됨 ·":uncertain?"업데이트 상태 확인 필요 ·":transferring?"업데이트 진행 중 ·":"새 버전"} ${release.version}${failed||cancelled||uncertain||transferring?"":" 업데이트"}`:"새 버전 업데이트";
     sidebarButton.hidden=!available;sidebarButton.disabled=!available;
     sidebarButton.dataset.state=transferring?"updating":"available";
+    $("app-update-sidebar-label").textContent=failed?"업데이트 실패":cancelled?"업데이트 취소됨":uncertain?"업데이트 상태 확인 필요":transferring?"업데이트 진행 중":"신규 버전 업데이트";
     sidebarButton.setAttribute("aria-label",sidebarLabel);sidebarButton.setAttribute("title",sidebarLabel);
     sidebarButton.setAttribute("aria-expanded",String($("app-update-dialog").open===true));
     $("app-update-settings-badge").hidden=!available;
@@ -124,8 +123,6 @@ globalThis.WorkspaceAppUpdates = (() => {
     $("app-update-eyebrow").textContent=transferring?"APP UPDATE":"WHAT’S NEW";
     $("app-update-release-meta").textContent=release?`버전 ${release.version} · ${release.publishedAt?dateText(release.publishedAt):"게시일 확인 필요"}`:"";
     $("app-update-notes").textContent=release?.notes||"업데이트 내용을 확인하고 있어요.";
-    $("app-update-release-link").hidden=!release?.url;
-    $("app-update-release-link").setAttribute("href",release?.url||"#");
     const stopChoice=!terminal&&!uncertain&&available&&handoff?.targetVersion===release.version&&handoff.canStop&&["waiting","capture"].includes(handoff.stage);
     $("app-update-stop").hidden=!stopChoice;
     $("app-update-stop").disabled=!globalThis.WorkspaceUpgrade?.canStopForUpdate();

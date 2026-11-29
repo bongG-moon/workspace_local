@@ -53,6 +53,26 @@ class ExecutionViewTests(unittest.TestCase):
         result=subprocess.run([NODE,'-',str(ROOT/'local_app/web/app.js'),body,str(ROOT/'local_app/web/execution-view.js')],input=script,text=True,encoding='utf-8',capture_output=True,timeout=10)
         self.assertEqual(result.returncode,0,result.stderr)
 
+    def test_compact_activity_keeps_open_command_until_user_closes_and_preserves_latest_record(self):
+        self.run_case(r"""
+          active={id:'A',state:'running',workspace:'C:/task',messages:[],executions:[]};
+          WorkspaceExecutionView.reset('A');let compact=false,calls=0;
+          api=async()=>{calls++;};
+          globalThis.WorkspaceProgressView={supportsExecutionDetails:true};
+          globalThis.WorkspaceToolActivity={hasCompactRun:run=>compact&&run==='run-a'};
+          const first={id:'command-a',runId:'run-a',tool:'PowerShell',state:'requested',command:'Get-ChildItem',output:''};
+          WorkspaceExecutionView.render(first);
+          const card=$('conversation').querySelector('.execution-card');
+          let detail=card.querySelector('details');detail.open=true;detail.ontoggle();
+          compact=true;WorkspaceExecutionView.render({...first,state:'completed',output:'saved output'});
+          detail=card.querySelector('details');assert.equal(detail.open,true);assert.equal(card.hidden,false);
+          assert.equal(WorkspaceExecutionView.records('run-a')[0].output,'saved output');
+          assert.equal(WorkspaceExecutionView.records('other').length,0);
+          detail.open=false;detail.ontoggle();assert.equal(card.hidden,true);
+          compact=false;WorkspaceExecutionView.syncActivityVisibility();assert.equal(card.hidden,false);
+          assert.equal(calls,0);active={id:'B',messages:[]};assert.equal(WorkspaceExecutionView.records().length,0);
+        """)
+
     def test_streaming_and_final_reply_keep_received_run_identity(self):
         self.run_case(r'''
           active={id:'A',workspace:'C:/task',messages:[],lastRunId:'unrelated-run'};

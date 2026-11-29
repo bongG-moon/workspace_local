@@ -94,8 +94,11 @@ class WorkspaceBundleCheckTests(unittest.TestCase):
         self.assertIn('deploy/workspace-release-notes.json', self.entries)
         self.assertIn('local_app/release_history.py', self.entries)
         self.assertIn('local_app/event_recovery.py', self.entries)
+        self.assertIn('local_app/history_read_window.py', self.entries)
         self.assertIn('local_app/session_reconcile.py', self.entries)
         self.assertIn('local_app/web/result-receipts.js', self.entries)
+        self.assertIn('local_app/web/conversation-nav.js', self.entries)
+        self.assertIn('local_app/web/conversation-nav.css', self.entries)
         for relative in ('local_app/extension_tasks.py', 'local_app/llm_usage.py',
                          'local_app/web/llm-usage.js', 'local_app/web/llm-usage.css', 'docs/LLM_USAGE.md'):
             self.assertIn(relative, self.entries)

@@ -65,7 +65,7 @@ class ResultReviewsFrontendTests(unittest.TestCase):
           await button(row,'폴더에서 보기').onclick();
           button(row,'변경 내용 보기').onclick();assert.equal(opened[0].path,file.path);
           const gallery=$('conversation').querySelector('.run-results');
-          await button(gallery.querySelector('.run-result-deleted'),'폴더에서 보기').onclick();
+          await button(gallery.querySelector('.run-result-actions'),'폴더에서 보기').onclick();
           assert.deepEqual(posts,Array.from({length:2},()=>({path:'/api/open',body:{id:'A',path:file.path,action:'reveal'}})));
           assert.equal(button(gallery,'원본 표 보기'),undefined);
           assert.equal(gallery.querySelector('.run-results-label').textContent,'이번 요청 중 바뀐 파일');

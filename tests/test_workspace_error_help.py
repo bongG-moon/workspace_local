@@ -36,12 +36,16 @@ class WorkspaceErrorHelpTests(unittest.TestCase):
           select.options=[{value:'default'},{value:'windows'},{value:'pwsh'}];
           assert.deepEqual(calls,[]);panel.open=true;await panel.ontoggle();
           assert.deepEqual(calls,['read']);assert.equal(apply.disabled,true);
+          assert.equal($('claude-shell-apply-row').hidden,true);
           select.value='windows';select.onchange();await apply.onclick();assert.equal(apply.disabled,false);
+          assert.equal($('claude-shell-apply-row').hidden,false);
           const report=$('claude-shell-diagnostic').textContent;
+          assert.equal($('claude-shell-report').hidden,false);assert.equal($('claude-shell-report').open,false);
           assert.match(report,/profile_parse/);assert.match(report,/12행/);assert.match(report,/UTF-8/);
           assert.match(report,/업데이트 버전 폴더/);assert.doesNotMatch(report,/PRIVATE|private/);
           select.value='pwsh';select.onchange();await check.onclick();assert.equal(apply.disabled,false);
           await apply.onclick();assert.equal(apply.disabled,true);
+          assert.equal($('claude-shell-apply-row').hidden,true);
           assert.deepEqual(calls,['read',{choice:'windows',checkOnly:false,configDir:'',executable:''},{choice:'pwsh',checkOnly:true,configDir:'',executable:''},{choice:'pwsh',checkOnly:false,configDir:'',executable:''},'applied']);
           error('연결 실패',null,'launch_cli_version',{category:'cli_version',stage:'version',startupProfile:{category:'profile_parse',
             stage:'launcher_profile',errorLine:42,path:'PRIVATE-PATH'}});
@@ -51,8 +55,8 @@ class WorkspaceErrorHelpTests(unittest.TestCase):
           error('로그인 만료',null,'authentication_failed');$('error-help-open').onclick();
           assert.equal($('error-launch-details').hidden,false);assert.equal($('error-launch-summary').textContent,'');
           assert.equal($('error-launch-summary').hidden,true);assert.equal($('error-launch-copy').hidden,true);
-          assert.equal($('error-launch-open').textContent,'터미널과 경로 비교');
-          $('error-launch-open').onclick();assert.equal($('claude-shell-paths').open,true);
+          assert.equal($('error-launch-open').textContent,'실행 환경 자동 확인');
+          $('error-launch-open').onclick();assert.equal(document.activeElement,$('claude-shell-discover'));
           error('로그인 만료',null,'authentication_failed',{startupProfile:{category:'profile_parse',
             stage:'launcher_profile',errorLine:15,source:'PRIVATE'}});
           $('error-help-open').onclick();assert.match($('error-help-title').textContent,/인증/);
@@ -76,6 +80,7 @@ class WorkspaceErrorHelpTests(unittest.TestCase):
           const exe=$('claude-executable'),check=$('claude-shell-check'),apply=$('claude-shell-apply');
           sel.options=[];panel.open=$('settings-dialog').open=true;await panel.ontoggle();
           assert.equal(folder.value,saved.configDir);assert.equal($('claude-executable-current').textContent,saved.runtime.entry);
+          assert.equal($('claude-shell-custom').hidden,false);
           assert.equal(apply.disabled,true);
           await $('claude-config-pick').onclick();assert.equal(folder.value,saved.configDir);
           assert.deepEqual(calls.at(-1),['/api/pick',{kind:'claude-config'}]);
@@ -91,6 +96,91 @@ class WorkspaceErrorHelpTests(unittest.TestCase):
           $('claude-config-clear').onclick();assert.equal(folder.value,'');assert.equal(exe.value,picked.paths[0]);
           await apply.onclick();assert.deepEqual(calls.at(-1)[1],{choice:'default',configDir:'',executable:picked.paths[0],checkOnly:false});
           assert.equal($('claude-config-current').textContent,'D:/자동');assert.equal($('claude-config-clear').hidden,true);
+        })()''')
+
+    def test_automatic_discovery_is_bounded_read_only_until_explicit_apply(self):
+        self.run_case(r'''(async()=>{
+          const calls=[],saved={choice:'default',configDir:'D:/manual',executable:'D:/manual/claude.exe',
+            available:{default:true,windows:true,pwsh:true},runtime:{entry:'D:/manual/claude.exe',configRoot:'D:/manual'}};
+          let applied=0;
+          WorkspaceErrorHelp.bindShell({context:()=>({}),applied:async()=>applied++,toast:()=>{},api:async(path,body)=>{
+            if(!body)return saved;
+            calls.push(body);
+            if(body.choice==='default'){const e=Error('PRIVATE-TOKEN');e.diagnostic={category:'command_not_found',token:'PRIVATE'};throw e;}
+            const runtime={entry:'claude',configRoot:'D:/profile'};
+            return {...saved,...(body.checkOnly?{}:{choice:body.choice,configDir:'',executable:'',runtime}),
+              checkedRuntime:runtime,checkedChoice:body.choice,chatSupported:body.choice!=='pwsh',diagnostic:{commandType:'Function'}};
+          }});
+          $('claude-shell-choice').options=[];$('claude-shell-panel').open=$('settings-dialog').open=true;
+          await $('claude-shell-panel').ontoggle();assert.equal(calls.length,0);
+          await $('claude-shell-discover').onclick();assert.equal(calls.length,3);
+          assert.deepEqual(calls.map(c=>c.choice),['default','windows','pwsh']);
+          assert.ok(calls.every(c=>c.checkOnly===true&&c.configDir===''&&c.executable===''));
+          assert.equal(applied,0);assert.equal($('claude-config-dir').value,'D:/manual');
+          assert.equal($('claude-config-current').textContent,'D:/manual');
+          const rows=$('claude-shell-candidates').children;assert.equal(rows.length,3);
+          assert.doesNotMatch(rows[0].children[1].textContent,/PRIVATE/);
+          assert.equal(rows[0].querySelector('button'),null);
+          assert.equal(rows[2].querySelector('button').disabled,false);
+          assert.match(rows[2].children[1].textContent,/업무 실행 확인됨.*일반 대화/);
+          assert.equal(rows[1].querySelector('samp').textContent,'D:/profile');
+          await rows[1].querySelector('button').onclick();
+          assert.deepEqual(calls.at(-1),{choice:'windows',checkOnly:false,configDir:'',executable:''});
+          assert.equal(applied,1);assert.equal($('claude-config-dir').value,'');
+          assert.equal($('claude-config-current').textContent,'D:/profile');
+          assert.match($('claude-shell-status').textContent,/진행 중인 업무는 계속/);
+        })()''')
+
+    def test_discovery_stop_close_and_duplicate_click_never_start_more_probes(self):
+        self.run_case(r'''(async()=>{
+          const calls=[];let reply;
+          WorkspaceErrorHelp.bindShell({context:()=>({}),toast:()=>{},applied:async()=>{},api:async(path,body)=>{
+            if(!body)return {choice:'default',available:{default:true,windows:true,pwsh:true}};
+            calls.push(body);return new Promise(resolve=>reply=resolve);
+          }});
+          const panel=$('claude-shell-panel'),find=$('claude-shell-discover'),dialog=$('settings-dialog');
+          $('claude-shell-choice').options=[];panel.open=dialog.open=true;await panel.ontoggle();
+          let pending=find.onclick();await find.onclick();assert.equal(calls.length,1);assert.equal(find.disabled,true);
+          $('claude-shell-discover-stop').onclick();reply({checkedRuntime:{entry:'c:/fixture.exe',configRoot:'d:/fixture'}});
+          await pending;assert.equal(calls.length,1);assert.equal(find.disabled,false);
+          assert.match($('claude-shell-discover-status').textContent,/중지/);
+          pending=find.onclick();assert.equal(calls.length,2);
+          dialog.open=false;for(const fn of dialog.listeners.close)fn();
+          reply({checkedRuntime:{entry:'c:/fixture.exe',configRoot:'d:/fixture'}});await pending;
+          assert.equal(calls.length,2);assert.equal($('claude-shell-candidates').children.length,0);
+          assert.equal($('claude-shell-discover-stop').hidden,true);
+        })()''')
+
+    def test_discovery_can_reapply_default_without_manual_changes(self):
+        self.run_case(r'''(async()=>{
+          const calls=[];
+          WorkspaceErrorHelp.bindShell({context:()=>({}),toast:()=>{},applied:async()=>{},api:async(path,body)=>{
+            const value={choice:'default',available:{default:true,windows:false,pwsh:false},
+              checkedRuntime:{entry:'c:/fixture.exe',configRoot:'d:/fixture'}};
+            if(body)calls.push(body);return value;
+          }});
+          $('claude-shell-choice').options=[];$('claude-shell-panel').open=true;
+          await $('claude-shell-panel').ontoggle();await $('claude-shell-discover').onclick();
+          assert.equal(calls.length,1);assert.equal($('claude-shell-apply').disabled,true);
+          await $('claude-shell-candidates').querySelector('button').onclick();
+          assert.equal(calls.length,2);assert.equal(calls[1].checkOnly,false);
+        })()''')
+
+    def test_settings_reopened_after_late_apply_reads_the_saved_environment(self):
+        self.run_case(r'''(async()=>{
+          let saved={choice:'default',available:{default:true,windows:true}},reply,reads=0;
+          WorkspaceErrorHelp.bindShell({context:()=>({}),toast:()=>{},applied:async()=>{},api:async(path,body)=>{
+            if(!body){reads++;return saved;}
+            return new Promise(resolve=>reply=()=>{saved={...saved,choice:body.choice};resolve(saved);});
+          }});
+          const panel=$('claude-shell-panel'),dialog=$('settings-dialog'),select=$('claude-shell-choice');
+          select.options=[];panel.open=dialog.open=true;await panel.ontoggle();
+          select.value='windows';select.onchange();const pending=$('claude-shell-apply').onclick();
+          dialog.open=false;for(const fn of dialog.listeners.close)fn();
+          assert.equal(panel.open,false);reply();await pending;assert.equal(reads,1);
+          dialog.open=panel.open=true;await panel.ontoggle();
+          assert.equal(reads,2);assert.equal(select.value,'windows');
+          assert.equal($('claude-shell-status').textContent,'');assert.equal($('claude-shell-apply').disabled,true);
         })()''')
 
     def test_classification_covers_known_messages_and_unknown_errors(self):
@@ -196,9 +286,9 @@ class WorkspaceErrorHelpTests(unittest.TestCase):
           error('기존 Claude Code의 인증을 확인하지 못했습니다.',null,'cli_authentication');$('error-help-open').onclick();
           steps=actionText();assert.ok(steps.some(s=>s.includes('PowerShell')&&s.includes('claude를 실행')&&s.includes('질문')));
           assert.ok(steps.every(s=>!s.includes('cmd /c')));
-          assert.ok(steps.some(s=>s.includes('터미널과 경로 비교')&&s.includes('설정 폴더')&&s.includes('실행 파일')));
+          assert.ok(steps.some(s=>s.includes('자동으로 찾기')&&s.includes('이 환경 사용')));
           assert.ok(steps.some(s=>s.includes('터미널에서도 인증 오류')&&s.includes('로그인')));
-          assert.match($('error-help-note').textContent,/파일의 위치/);
+          assert.match($('error-help-note').textContent,/실제 질문/);
           error('API error 403 team not allowed to access model',null,'task_failed');$('error-help-open').onclick();
           steps=actionText();assert.ok(steps.some(s=>s.includes('입력창')&&s.includes('모델 버튼')));
           assert.ok(steps.findIndex(s=>s.includes('파일 변경')) < steps.findIndex(s=>s.includes('필요한 내용만 요청')));

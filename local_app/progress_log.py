@@ -40,6 +40,7 @@ _MEDIA = re.compile(r'data:[^\s,;]{1,100};base64,[A-Za-z0-9+/=\r\n]*', re.I)
 _BINARY = re.compile(r'(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{512,}={0,2}(?![A-Za-z0-9+/])')
 _EMPTY_NOTICE = '저장된 상세 진행 기록이 없습니다. 이 기능을 사용하기 전의 진행 내용은 복원할 수 없습니다.'
 _ERROR_NOTICE = '상세 진행 기록을 저장하거나 읽을 수 없습니다. 대화 처리는 계속됩니다.'
+_PAIRING_NOTICE = '명령과 결과를 함께 읽지 못했어요. 저장된 개별 기록은 계속 표시합니다.'
 
 
 def _identifier(value):
@@ -94,6 +95,57 @@ def _result_text(value):
         return '\n'.join(block['text'] for block in value if isinstance(block, dict)
                          and block.get('type') == 'text' and isinstance(block.get('text'), str))
     return ''
+
+
+def _page_record(seq, identity, body):
+    """Expose correlation from the existing storage key, without rewriting history."""
+    row = dict(json.loads(body), seq=seq)
+    prefix = {'tool_input': 'tool:', 'tool_result': 'tool-result:'}.get(row.get('kind'))
+    if prefix and identity.startswith(prefix):
+        identifier = _identifier(identity[len(prefix):])
+        if identifier:
+            row['toolUseId'] = identifier
+    if row.get('kind') == 'tool_result':
+        # Older logs stored the error in this exact generated title only.
+        # Do not infer failure from arbitrary text in a successful result.
+        if type(row.get('isError')) is not bool:
+            row.pop('isError', None)
+            tool = row.get('tool')
+            if tool and row.get('title') in (tool + ' 결과', tool + ' 오류'):
+                row['isError'] = row['title'] == tool + ' 오류'
+    return row
+
+
+def _shell_companions(db, records):
+    """One bounded, indexed lookup for partners outside this primary page."""
+    present = {(row['runId'], row.get('kind'), row.get('toolUseId')) for row in records}
+    wanted = {}
+    for row in records:
+        kind, identifier = row.get('kind'), row.get('toolUseId')
+        if row.get('tool') not in {'Bash', 'PowerShell'} or not identifier or kind not in {'tool_input', 'tool_result'}:
+            continue
+        opposite = 'tool_result' if kind == 'tool_input' else 'tool_input'
+        if (row['runId'], opposite, identifier) in present:
+            continue
+        prefix = 'tool-result:' if opposite == 'tool_result' else 'tool:'
+        wanted[(row['runId'], prefix + identifier)] = row
+    if not wanted:
+        return []
+    # UNIQUE(run, identity) already exists in all progress-log versions. Using
+    # an OR of exact keys keeps the lookup on this index even for several runs.
+    query = 'SELECT seq,run,identity,body FROM records WHERE ' + ' OR '.join(
+        '(run=? AND identity=?)' for _ in wanted) + ' LIMIT ?'
+    args = [part for key in wanted for part in key]
+    companions = []
+    for seq, run, identity, body in db.execute(query, (*args, len(wanted))).fetchall():
+        original = wanted[(run, identity)]
+        row = _page_record(seq, identity, body)
+        if (row.get('runId') == original['runId'] and row.get('toolUseId') == original['toolUseId']
+                and row.get('tool') == original['tool']
+                and row.get('parentToolUseId') == original.get('parentToolUseId')
+                and row.get('kind') == ('tool_result' if original['kind'] == 'tool_input' else 'tool_input')):
+            companions.append(row)
+    return sorted(companions, key=lambda row: row['seq'])
 
 
 class ProgressStore:
@@ -164,11 +216,18 @@ class ProgressStore:
             self._metadata_cache.pop(sid, None)
         self.failures.discard(sid)
 
-    def metadata(self, sid):
+    def cached_metadata(self, sid):
+        """Return a detached in-memory value, or None; never open a database."""
         with self._metadata_lock:
             cached = self._metadata_cache.get(sid)
             if cached is not None:
                 return dict(cached, truncated=cached['truncated'] or sid in self.failures)
+        return None
+
+    def metadata(self, sid):
+        cached = self.cached_metadata(sid)
+        if cached is not None:
+            return cached
         with self.lock:
             try:
                 db = self._connect(sid)
@@ -199,6 +258,8 @@ class ProgressStore:
         for field in ('tool', 'parentToolUseId'):
             if _identifier(value.get(field)):
                 row[field] = value[field]
+        if value['kind'] == 'tool_result' and type(value.get('isError')) is bool:
+            row['isError'] = value['isError']
         if cut or value.get('truncated') is True:
             row['truncated'] = True
         body = json.dumps(row, ensure_ascii=False, separators=(',', ':'))
@@ -251,7 +312,7 @@ class ProgressStore:
         if run_id is not None and not safe_run_id(run_id):
             raise ValueError('요청 ID를 확인해 주세요.')
         with self.lock:
-            result = dict(records=[], hasMore=False, nextBefore=None)
+            result = dict(records=[], companions=[], hasMore=False, nextBefore=None)
             try:
                 db = self._connect(sid)
                 if db is None:
@@ -269,13 +330,19 @@ class ProgressStore:
                         clauses.append('run = ?')
                         args.append(run_id)
                     where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
-                    rows = db.execute('SELECT seq,body FROM records' + where + ' ORDER BY seq DESC LIMIT ?', (*args, int(limit) + 1)).fetchall()
+                    rows = db.execute('SELECT seq,identity,body FROM records' + where + ' ORDER BY seq DESC LIMIT ?', (*args, int(limit) + 1)).fetchall()
                     result['hasMore'] = len(rows) > int(limit)
-                    result['records'] = [dict(json.loads(body), seq=seq) for seq, body in reversed(rows[:int(limit)])]
+                    result['records'] = [_page_record(seq, identity, body) for seq, identity, body in reversed(rows[:int(limit)])]
                     result['nextBefore'] = result['records'][0]['seq'] if result['hasMore'] else None
+                    try:
+                        result['companions'] = _shell_companions(db, result['records'])
+                    except (OSError, ValueError, sqlite3.Error, TypeError):
+                        # An optional pairing read must not hide already read
+                        # evidence or change the original pagination cursor.
+                        result.update(pairingUnavailable=True, notice=_PAIRING_NOTICE)
                     result['progress'] = self._metadata(db)
                     if result['progress']['truncated']:
-                        result['notice'] = '저장 한도를 넘어 오래된 상세 진행 기록 일부를 지웠습니다.'
+                        result['notice'] = ' '.join(filter(None, [result.get('notice'), '저장 한도를 넘어 오래된 상세 진행 기록 일부를 지웠습니다.']))
                 if sid in self.failures:
                     result['progress']['truncated'] = True
                     result['notice'] = _ERROR_NOTICE
@@ -283,7 +350,7 @@ class ProgressStore:
                 return result
             except (OSError, ValueError, sqlite3.Error, TypeError):
                 self.failures.add(sid)
-                return dict(records=[], hasMore=False, nextBefore=None, progress=self.metadata(sid), notice=_ERROR_NOTICE)
+                return dict(records=[], companions=[], hasMore=False, nextBefore=None, progress=self.metadata(sid), notice=_ERROR_NOTICE)
 
 
 class ProgressCapture:
@@ -309,7 +376,7 @@ class ProgressCapture:
     def _digest(value):
         return hashlib.sha256(value.encode('utf-8', errors='replace')).hexdigest()
 
-    def _row(self, key, kind, title, text='', *, parent=None, tool=None, stamp=None, truncated=False):
+    def _row(self, key, kind, title, text='', *, parent=None, tool=None, stamp=None, truncated=False, is_error=None):
         clean, cut = clean_text(text)
         row = dict(key=key, runId=self.run_id, kind=kind, title=title, text=clean,
                    time=self.clock() if stamp is None else stamp)
@@ -317,6 +384,8 @@ class ProgressCapture:
             row['parentToolUseId'] = parent
         if tool:
             row['tool'] = tool
+        if kind == 'tool_result' and type(is_error) is bool:
+            row['isError'] = is_error
         if cut or truncated:
             row['truncated'] = True
         # Keep only a fingerprint, not a second copy of the detailed transcript.
@@ -440,7 +509,7 @@ class ProgressCapture:
                 if not tool or tool[1] != parent:
                     continue
                 text = _result_text(block.get('content'))
-                self._row('tool-result:' + tool_id, 'tool_result', tool[0] + (' 오류' if block.get('is_error') is True else ' 결과'), text, parent=parent, tool=tool[0])
+                self._row('tool-result:' + tool_id, 'tool_result', tool[0] + (' 오류' if block.get('is_error') is True else ' 결과'), text, parent=parent, tool=tool[0], is_error=block.get('is_error') is True)
         elif kind == 'tool_progress':
             tool_id = _identifier(data.get('tool_use_id'))
             tool = self.tools.get(tool_id)

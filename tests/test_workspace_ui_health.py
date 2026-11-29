@@ -46,6 +46,18 @@ class UiHealthTests(unittest.TestCase):
         self.assertNotIn('PRIVATE', self.log.path.read_text())
         self.assertNotIn('private.example', self.log.path.read_text())
 
+    def test_conversation_navigation_failure_is_accepted_and_survives_restart(self):
+        value = event(event='module', module='conversation-nav', reason='resource-error',
+                      missing=['conversation-nav'], message='PRIVATE REQUEST PREVIEW')
+        clean = frontend_row(value)
+        self.assertEqual('conversation-nav', clean['module'])
+        self.assertEqual(['conversation-nav'], clean['missing'])
+        self.assertTrue(self.log.frontend(value))
+        restarted = UiHealthLog(self.state, '0.23.49')
+        self.assertEqual('conversation-nav', restarted.rows[-1]['module'])
+        self.assertEqual(['conversation-nav'], restarted.rows[-1]['missing'])
+        self.assertNotIn('PRIVATE', self.log.path.read_text())
+
     def test_folder_load_failure_survives_restart_without_task_or_folder_names(self):
         self.assertTrue(self.log.frontend(event(event='module', module='session-groups',
             reason='resource-error', missing=['session-groups'],

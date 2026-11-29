@@ -126,6 +126,20 @@ class ParserTests(unittest.TestCase):
         self.assertLessEqual(len(encoded(merged)), MAX_HISTORY_BYTES)
         self.assertEqual('1.0.39', merged['releases'][0]['version'])
 
+    def test_current_deployment_replaces_native_notes_without_changing_other_versions(self):
+        current = {**entry(), 'noteSource': 'gitlab-release'}
+        older = {**entry('0.9.0', notes='이전 배포의 기록'), 'noteSource': 'gitlab-release'}
+        history = {'schema': 2, 'releases': [current, older]}
+        for notes in ('이번 배포에서 작성한 설명\n두 번째 줄', ''):
+            submitted = entry(title='이번 배포 제목', notes=notes, publishedAt='2026-11-28T01:02:03Z')
+            with self.subTest(notes=notes):
+                # Restoring an older verified channel does not override native edits.
+                self.assertEqual(history, merge_history(history, submitted))
+                result = merge_history(history, submitted, current_deployment=True)
+                self.assertEqual({**submitted, 'noteSource': 'deployment'}, result['releases'][0])
+                self.assertEqual(older, result['releases'][1])
+        self.assertEqual(current, history['releases'][0])
+
 
 class PublicationHistoryTests(unittest.TestCase):
     def setUp(self):
@@ -174,6 +188,92 @@ class PublicationHistoryTests(unittest.TestCase):
         self.assertTrue(again['verified'])
         self.assertEqual([], again['warnings'])
         self.assertFalse(any(method in {'PUT', 'POST', 'DELETE', 'PATCH'} for method, _, _ in self.gitlab.calls))
+
+    def test_same_version_republish_uses_submitted_notes_even_with_native_history(self):
+        self.publish()
+        original_release = deepcopy(self.gitlab.release)
+        original_files = json.loads(self.gitlab.files[self.channel_url])['files']
+        native = {**entry(notes='GitLab에 남은 다른 설명'), 'noteSource': 'gitlab-release'}
+        older = {**entry('0.9.0', notes='과거 배포 설명'), 'noteSource': 'gitlab-release'}
+        self.gitlab.files[self.history_url] = encoded({'schema': 2, 'releases': [native, older]})
+        imported = {'releases': [native], 'warnings': []}
+        with patch('workspace_publisher.history_import.import_history', return_value=imported):
+            for notes in ('배포 PY에서 수정한 내용\n여기에 입력한 내용만 표시합니다.', ''):
+                with self.subTest(notes=notes):
+                    config = {**CONFIG, 'title': '변경한 배포 제목', 'notes': notes}
+                    self.gitlab.calls.clear()
+                    result = publish(config, self.result, 'glpat-secret', transport=self.gitlab)
+                    self.assertTrue(result['verified'])
+                    self.assertTrue(result['releaseHistory']['verified'])
+                    latest = json.loads(self.gitlab.files[self.channel_url])
+                    rows = parse_history(self.gitlab.files[self.history_url])['releases']
+                    self.assertEqual(notes, latest['notes'])
+                    self.assertEqual(notes, rows[0]['notes'])
+                    self.assertEqual(config['title'], rows[0]['title'])
+                    self.assertEqual('deployment', rows[0]['noteSource'])
+                    self.assertEqual(older, rows[1])
+                    self.assertEqual(original_files, latest['files'])
+                    self.assertEqual(original_release, self.gitlab.release)
+                    self.assertEqual([self.channel_url, self.history_url],
+                                     [url for method, url, _ in self.gitlab.calls if method != 'GET'])
+                    stored = self.gitlab.files[self.history_url]
+                    self.gitlab.calls.clear()
+                    again = publish(config, self.result, 'glpat-secret', transport=self.gitlab)
+                    self.assertTrue(again['releaseHistory']['verified'])
+                    self.assertEqual(stored, self.gitlab.files[self.history_url])
+                    self.assertTrue(all(method == 'GET' for method, _, _ in self.gitlab.calls))
+
+    def test_next_version_publish_preserves_previous_submitted_notes(self):
+        next_version = '0.24.0'
+        with patch('tests.test_workspace_publisher_core.VERSION', next_version):
+            next_result = release_files(self.directory / 'next-version')
+        next_config = {**CONFIG, 'releaseTag': 'v' + next_version,
+                       'title': '다음 배포 제목', 'notes': '다음 버전에서 작성한 설명'}
+        for notes in ('PY에 새로 입력한 이전 버전 설명\n다음 게시에서도 유지합니다.', ''):
+            with self.subTest(notes=notes):
+                registry = GitLab()
+                publish(CONFIG, self.result, 'glpat-secret', transport=registry)
+                original_native = deepcopy(registry.release)
+                previous_config = {**CONFIG, 'title': 'PY에서 고친 이전 제목', 'notes': notes}
+                publish(previous_config, self.result, 'glpat-secret', transport=registry)
+                previous = parse_history(registry.files[self.history_url])['releases'][0]
+                native = {**entry(title=original_native['name'], notes=original_native['description']),
+                          'noteSource': 'gitlab-release'}
+                older = {**entry('0.9.0', notes='관계없는 이전 배포 설명'), 'noteSource': 'gitlab-release'}
+                registry.files[self.history_url] = encoded({'schema': 2, 'releases': [previous, older]})
+                next_release = None
+
+                def transport(method, url, **kwargs):
+                    nonlocal next_release
+                    if method == 'GET' and url == registry.api + '/releases/v' + next_version:
+                        registry.calls.append((method, url, kwargs))
+                        return Response(200, encoded(next_release)) if next_release else Response(404, b'missing')
+                    if method == 'POST' and url == registry.api + '/releases':
+                        registry.calls.append((method, url, kwargs))
+                        next_release = json.loads(kwargs['data'])
+                        return Response(201, encoded(next_release))
+                    return registry(method, url, **kwargs)
+
+                with patch('workspace_publisher.history_import.import_history',
+                           return_value={'releases': [native, older], 'warnings': []}):
+                    result = publish(next_config, next_result, 'glpat-secret', transport=transport)
+                    self.assertTrue(result['verified'])
+                    self.assertTrue(result['releaseHistory']['verified'])
+                    self.assertTrue(result['gitlabRelease']['verified'])
+                    self.assertEqual([], result['warnings'])
+                    rows = parse_history(registry.files[self.history_url])['releases']
+                    self.assertEqual([next_version, VERSION, '0.9.0'], [row['version'] for row in rows])
+                    self.assertEqual(next_config['notes'], rows[0]['notes'])
+                    self.assertEqual(previous, rows[1])
+                    self.assertEqual(older, rows[2])
+                    self.assertEqual(original_native, registry.release)
+                    self.assertEqual('v' + next_version, next_release['tag_name'])
+                    stored = registry.files[self.history_url]
+                    registry.calls.clear()
+                    again = publish(next_config, next_result, 'glpat-secret', transport=transport)
+                    self.assertTrue(again['releaseHistory']['unchanged'])
+                    self.assertEqual(stored, registry.files[self.history_url])
+                    self.assertTrue(all(method == 'GET' for method, _, _ in registry.calls))
 
     def test_missing_history_seeds_only_previous_verified_latest(self):
         self.publish()

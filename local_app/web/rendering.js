@@ -10,6 +10,11 @@ globalThis.WorkspaceStream = (() => {
   let intentUntil = 0, direction = 0, dragging = false, touchY = null;
   const atBottom = () => area.scrollHeight - area.scrollTop - area.clientHeight <= 4;
   const visible = () => !!active && !suspended && !globalThis.WorkspaceCapabilities?.isOpen() && !globalThis.WorkspaceExtensions?.isOpen?.();
+  const readingSelection = () => {
+    const selection = globalThis.getSelection?.();
+    return selection && !selection.isCollapsed &&
+      (area.contains?.(selection.anchorNode) || area.contains?.(selection.focusNode));
+  };
   function badge() { latest.hidden = !visible() || following; }
   function cancelScroll() {
     if (scrollFrame !== null) globalThis.cancelAnimationFrame?.(scrollFrame);
@@ -35,6 +40,8 @@ globalThis.WorkspaceStream = (() => {
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = null;
       if (ticket !== epoch || sid !== active?.id || document.hidden || !visible()) return;
+      // Selection change events can arrive after an already queued RAF.
+      if (readingSelection()) { pause(); return; }
       if (following && !dragging && touchY === null) area.scrollTop = area.scrollHeight;
       badge();
     });
@@ -83,11 +90,19 @@ globalThis.WorkspaceStream = (() => {
     suspended = false; readingTop = 0; following = true; latest.hidden = true;
   }
   function jump() {
+    if (readingSelection()) globalThis.getSelection?.().removeAllRanges();
     clearIntent(); following = true;
     if (visible() && !document.hidden) area.scrollTop = area.scrollHeight;
     changed();
   }
   function pause() { clearIntent(); following = false; cancelScroll(); badge(); }
+  // Find-in-page and drag/copy selection are reading intent too. Revealing an
+  // offscreen response may resize the transcript; do not pull that selection
+  // back to the latest response when the layout observer runs.
+  document.addEventListener?.("selectionchange", () => {
+    if (!visible() || document.hidden) return;
+    if (readingSelection()) pause();
+  });
   function suspend() {
     if (!suspended) readingTop = area.scrollTop;
     suspended = true; clearIntent(); observeLayout(); badge();

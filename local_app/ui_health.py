@@ -11,7 +11,7 @@ import uuid
 
 from .history import safe, read
 
-MODULES = frozenset(('app', 'stream', 'attachments', 'drafts', 'attachment-storage', 'archived-tasks', 'workflow', 'composer',
+MODULES = frozenset(('app', 'stream', 'conversation-nav', 'attachments', 'drafts', 'attachment-storage', 'archived-tasks', 'workflow', 'composer',
     'inline-controls', 'input-keys', 'chat-shortcuts', 'attention', 'desktop', 'session-import', 'session-groups', 'capabilities',
     'productivity', 'palette', 'layout', 'rich-content', 'execution-view', 'tool-activity', 'progress-view', 'path-picker', 'startup-health', 'upgrade-handoff', 'app-updates', 'release-history', 'row-drafts', 'result-explorer'))
 EVENTS = frozenset(('document', 'startup', 'module', 'resource', 'error', 'recovery'))

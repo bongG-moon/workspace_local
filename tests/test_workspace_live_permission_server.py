@@ -176,6 +176,8 @@ class LivePermissionServerTests(unittest.TestCase):
         finally: self.item['_permissionUpdating'] = False
 
     def test_unconfirmed_mode_blocks_direct_send_before_history_or_run_changes(self):
+        # Reconnect in an acknowledged mode before withholding the explicit Auto response.
+        self.app.set_permission_mode(self.sid, 'plan')
         self.bridge.close()
         with patch.dict(os.environ, {'WORKSPACE_PERMISSION_FIXTURE': 'timeout'}): self.app.connect(self.sid)
         self.bridge = self.item['bridge']

@@ -6,6 +6,7 @@ globalThis.WorkspaceStartupHealth = (() => {
   const definitions = {
     app:{file:"app.js",buttons:["new-chat","settings-open","shortcuts-open"]},
     stream:{file:"rendering.js",global:"WorkspaceStream"},
+    "conversation-nav":{file:"conversation-nav.js",global:"WorkspaceConversationNav"},
     attachments:{file:"attachments.js",global:"WorkspaceAttachments"},
     drafts:{file:"drafts.js",global:"WorkspaceDraftPersistence"},
     "row-drafts":{file:"row-drafts.js",global:"WorkspaceRowDrafts"},

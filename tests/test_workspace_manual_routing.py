@@ -90,7 +90,7 @@ class ManualRoutingTests(unittest.TestCase):
             self.assertIn(keyword, labels)
         guide_by_case = {case['summary']: case['body'] for case in guide.cases}
         shell = guide_by_case['터미널에서는 되는데 앱에서만 Claude가 열리지 않아요']
-        for action in ('선택한 환경 점검', '점검 후 적용', '진단 요약 복사'):
+        for action in ('자동으로 찾기', '찾은 위치 보기', '이 환경 사용', '점검 후 적용', '진단 요약 복사'):
             self.assertIn(action, shell)
         for label in ('모델 변경이 거절되었습니다', '403 team not allowed to access model', '사용할 모델을 다시 선택해 주세요'):
             with self.subTest(label=label):
@@ -101,7 +101,7 @@ class ManualRoutingTests(unittest.TestCase):
         for instruction in ('PowerShell', 'claude --version', '최신 버전으로 업데이트 해줘', '완전히 종료', '담당자'):
             self.assertIn(instruction, upgrade)
         auth = guide_by_case['기존 Claude Code의 인증을 확인하지 못했습니다']
-        for instruction in ('PowerShell', '로그인 또는 KEY 갱신', '모델 접근 권한', '터미널과 경로 비교', '설정 폴더', '실행 파일', 'Function', 'Alias', '점검 후 적용', 'Claude Code 재시작', '인증키'):
+        for instruction in ('PowerShell', '로그인 또는 KEY 갱신', '모델 접근 권한', 'Claude 위치 직접 지정', '설정 폴더', '실행 파일', 'Function', 'Alias', '점검 후 적용', 'Claude Code 재시작', '인증키'):
             self.assertIn(instruction, auth)
         self.assertIn('KEY나 토큰 값은 보내지 마세요', guide_by_case['403 team not allowed to access model'])
         self.assertIn('파일 변경을 먼저 확인', guide_by_case['Claude가 도구 처리 뒤 최종 답변을 완료하지 못했어요 (ede_diagnostic)'])

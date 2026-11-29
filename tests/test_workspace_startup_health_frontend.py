@@ -1,10 +1,12 @@
 """Readiness and explicit screen recovery with no model or approval replay."""
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import unittest
 
 from tests.test_workspace_frontend_state import HARNESS as APP_HARNESS
+from local_app.ui_health import MODULES
 
 ROOT = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
@@ -17,6 +19,7 @@ const modules={'row-drafts':'WorkspaceRowDrafts','result-explorer':'WorkspaceRes
 const controls=['new-chat','settings-open','shortcuts-open','workflow-open','schedule-open','composer-model','composer-effort','composer-permission','attention-open','desktop-open','import-open','capabilities-open','changes-open','branch-open','palette-open','sidebar-toggle','materials-button','input-history-close','app-update-check','app-update-notes-open','app-update-install','progress-open'];
 modules['session-groups']='WorkspaceSessionGroups';controls.push('task-group-create');
 modules['release-history']='WorkspaceReleaseHistory';controls.push('release-history-open','release-history-refresh');
+modules['conversation-nav']='WorkspaceConversationNav';
 const posted=[],restores=[],directCalls=[];
 const context={assert,console,URL,URLSearchParams,Math,JSON,Object,Map,Set,Date:{now:()=>now},location:{href:'http://127.0.0.1:1234/',hash:'#token=TEST_AUTH_SECRET',reload:()=>reloads++},
  crypto:{randomUUID:()=> '12345678-abcd-1234-abcd-123456789abc'},
@@ -46,6 +49,13 @@ class WorkspaceStartupHealthFrontendTests(unittest.TestCase):
             input=HARNESS, text=True, encoding="utf-8", capture_output=True, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+    def test_frontend_module_definitions_match_server_diagnostic_allowlist(self):
+        # Check the executed frontend definitions, not a second hand-maintained
+        # list. The collector itself is the server's one additional module.
+        expected = sorted(MODULES - {'startup-health'})
+        self.run_case('assert.equal(JSON.stringify(Object.keys(health.snapshot().modules).sort()), ' +
+                      'JSON.stringify(' + json.dumps(expected) + '));')
 
     def test_dom_loaded_does_not_claim_bootstrap_or_feature_ready(self):
         self.run_case(r"""(async()=>{

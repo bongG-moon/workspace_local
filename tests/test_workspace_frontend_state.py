@@ -101,7 +101,7 @@ class WorkspaceFrontendStateTests(unittest.TestCase):
     def test_managed_location_button_selects_parent_without_resetting_draft(self):
         self.run_case(r"""(async()=>{
           boot={defaultWorkspace:'C:/Desktop',managedWorkspaceRoot:'C:/Desktop/Company Workspace'};
-          $('prompt').value='작성 중 요청';chooseFolder();$('task-name').value='보고서';$('trust').checked=true;
+          $('prompt').value='작성 중 요청';chooseFolder();$('task-name').value='보고서';$('trust').checked=true;$('trust').onchange();
           let call;api=async(path,data)=>{call={path,data};return {status:'success',paths:['D:/업무 자료']};};
           await $('choose-managed').onclick();
           assert.equal(call.path,'/api/pick');assert.equal(call.data.initialDirectory,'C:/Desktop');
@@ -123,7 +123,7 @@ class WorkspaceFrontendStateTests(unittest.TestCase):
 
     def test_managed_creation_requires_resolved_or_selected_location(self):
         self.run_case(r"""(async()=>{
-          boot={managedWorkspaceRoot:null,workspaceLocationError:'위치 확인 필요'};chooseFolder();$('trust').checked=true;
+          boot={managedWorkspaceRoot:null,workspaceLocationError:'위치 확인 필요'};chooseFolder();$('trust').checked=true;$('trust').onchange();
           let calls=0;api=async()=>{calls++;};let message;toast=text=>message=text;
           const button=$('confirm-folder');button.value='ok';
           await $('folder-form').onsubmit({submitter:button,preventDefault(){}});
@@ -166,7 +166,7 @@ class WorkspaceFrontendStateTests(unittest.TestCase):
 
     def test_create_busy_feedback_and_cancellation_do_not_open_an_old_form(self):
         self.run_case(r"""(async()=>{
-          boot={managedWorkspaceRoot:'C:/managed'};chooseFolder();$('trust').checked=true;
+          boot={managedWorkspaceRoot:'C:/managed'};chooseFolder();$('trust').checked=true;$('trust').onchange();
           const button=$('confirm-folder');button.value='ok';const event={submitter:button,preventDefault(){}};
           const reads=[];api=(path,body)=>new Promise(resolve=>reads.push({path,body,resolve}));
           const first=$('folder-form').onsubmit(event);await $('folder-form').onsubmit(event);

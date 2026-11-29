@@ -37,16 +37,12 @@ class ShellSelectionTests(unittest.TestCase):
         with patch('local_app.server.resolve_cli', return_value=default), \
              patch('local_app.server.probe_discovered_cli', return_value=(default, {})) as default_probe, \
              patch('local_app.server.selected_command', return_value=(selected, diagnostic)) as discovery, \
-             patch('local_app.server.probe_cli', return_value={'version': 'fixture'}):
+             patch('local_app.server.probe_cli', return_value={'version': '2.1.326 (Claude Code)'}):
             app = self.app()
             self.assertEqual(1, default_probe.call_count)
             app.shell_snapshot()
             app.bootstrap()
             discovery.assert_not_called()
-            checked = app.check_shell({'choice': 'pwsh', 'checkOnly': True})
-            self.assertEqual('default', checked['choice'])
-            self.assertIs(app.command, default)
-            self.assertFalse(app.shell_preference.path.exists())
             item = app.create(str(self.state.parent), True)
             bridge = Mock(command=default, closed=False, _control_active=False, _effort_baselines={}, session_id=None)
             bridge.ready = threading.Event()
@@ -54,6 +50,22 @@ class ShellSelectionTests(unittest.TestCase):
             bridge.model_state.return_value = {}
             task = app.get(item['id'])
             task.update(bridge=bridge, state='running', importedConfigRoot=runtime_context(default)['configRoot'])
+            inventory, writer, completions = app.inventory_client, app.customizations, app.completion_discovery
+            checked = app.check_shell({'choice': 'pwsh', 'checkOnly': True})
+            self.assertEqual('default', checked['choice'])
+            self.assertEqual('pwsh', checked['checkedChoice'])
+            self.assertEqual({'entry': 'claude', 'configRoot': selected[-1]}, checked['checkedRuntime'])
+            self.assertEqual({key: runtime_context(default)[key] for key in ('entry', 'configRoot')}, checked['runtime'])
+            self.assertEqual('2.1.326 (Claude Code)', checked['checkedVersion'])
+            self.assertIs(app.command, default)
+            self.assertFalse(app.shell_preference.path.exists())
+            self.assertIs(app.inventory_client, inventory)
+            self.assertIs(app.customizations, writer)
+            self.assertIs(app.completion_discovery, completions)
+            self.assertIs(bridge, task['bridge'])
+            self.assertEqual('running', task['state'])
+            bridge.close.assert_not_called()
+            bridge.send.assert_not_called()
             self.assertEqual('pwsh', app.check_shell({'choice': 'pwsh'})['choice'])
             self.assertEqual('pwsh', json.loads(app.shell_preference.path.read_text()))
             self.assertEqual(selected[-1], runtime_context(app.command)['configRoot'])
@@ -103,8 +115,8 @@ class ShellSelectionTests(unittest.TestCase):
         self.assertIsNone(_launched_user_settings(command, elsewhere, self.state.parent))
 
     def test_shutdown_cancels_check_and_rejects_even_a_late_success(self):
-        for check_only in (True, False):
-            with self.subTest(check_only=check_only), patch('local_app.server.resolve_cli', return_value=['fixture']), \
+        for check_only, canceled in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(check_only=check_only, canceled=canceled), patch('local_app.server.resolve_cli', return_value=['fixture']), \
                  patch('local_app.server.probe_discovered_cli', return_value=(['fixture'], {})):
                 app = self.app()
                 entered = threading.Event()
@@ -114,7 +126,7 @@ class ShellSelectionTests(unittest.TestCase):
                     entered.set()
                     if not cancel_event.wait(3):
                         self.fail('Shutdown did not cancel the pending check')
-                    if check_only:
+                    if canceled:
                         raise CancelledError()
                     # Simulate a successful subprocess finishing just as quit wins.
                     return ['fixture-after-close'], {}, {'stage': 'help'}
@@ -129,6 +141,22 @@ class ShellSelectionTests(unittest.TestCase):
                 self.assertEqual('default', app.shell_preference.choice)
                 self.assertFalse(app.shell_preference.path.exists())
                 self.assertFalse(app._shell_check_running)
+
+    def test_checked_metadata_excludes_raw_probe_details(self):
+        command = ['fixture.exe']
+        with patch('local_app.server.resolve_cli', return_value=command), \
+             patch('local_app.server.probe_discovered_cli', return_value=(command, {})):
+            app = self.app()
+        private = 'private probe output must not leave the server'
+        info = {'version': '2.1.326 (Claude Code)\n' + private, 'help': private,
+                'environment': {'ANTHROPIC_AUTH_TOKEN': private}}
+        with patch.object(app, '_probe_shell', return_value=(command, info, {'stage': 'help'})):
+            checked = app.check_shell({'choice': 'default', 'checkOnly': True, 'configDir': '', 'executable': ''})
+        self.assertEqual('', checked['checkedVersion'])
+        self.assertEqual({'entry', 'configRoot'}, set(checked['checkedRuntime']))
+        self.assertNotIn(private, json.dumps(checked))
+        self.assertNotIn('environment', checked)
+        self.assertFalse(app.shell_preference.path.exists())
 
     def test_quit_retires_sleeping_probe_subprocess(self):
         with patch('local_app.server.resolve_cli', return_value=['fixture']), \

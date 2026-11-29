@@ -29,6 +29,9 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
             "Element.prototype.removeAttribute=function(name){delete this.attributes[name];};\n"
             "const updateTimers=new Map(),updateEvents=new Map(),updateWindowEvents=new Map(),startupRequests=[];let nextUpdateTimer=1;\nconst nodes=new Map();",
         ).replace(
+            "const get=id=>{if(!nodes.has(id))",
+            "const get=id=>{if(id==='app-update-release-link')return null;if(!nodes.has(id))",
+        ).replace(
             "setInterval(){},setTimeout(){return 1;},clearTimeout(){},",
             "setInterval(){},setTimeout(fn,delay){const id=nextUpdateTimer++;updateTimers.set(id,{fn,delay});return id;},"
             "clearTimeout(id){updateTimers.delete(id);},",
@@ -137,6 +140,7 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           const button=$('app-update-sidebar-badge');
           $('app-update-dismiss').onclick();WorkspaceAppUpdates.observe(available);
           assert.equal(button.hidden,false);assert.equal(button.disabled,false);
+          assert.equal($('app-update-sidebar-label').textContent,'신규 버전 업데이트');
           assert.equal(button.attributes.title,'새 버전 0.22.1 업데이트');
           assert.equal(button.attributes['aria-expanded'],'false');assert.equal(updateTimers.size,0);
           const calls=[];api=async(path,data)=>{calls.push(data);return available;};
@@ -340,7 +344,7 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           assert.notEqual($('app-update-dialog').open,true);
         })()""")
 
-    def test_release_notes_are_plain_text_and_only_fixed_github_release_link_is_used(self):
+    def test_release_notes_are_plain_text_without_an_external_release_link(self):
         self.run_case(r"""
           const unsafe='<script>globalThis.compromised=true</script>\n[악성 링크](javascript:alert(1))';
           WorkspaceAppUpdates.observe({...available,release:{...available.release,title:'<img src=x onerror=alert(1)>',notes:unsafe}});
@@ -348,7 +352,7 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           assert.equal($('app-update-dialog').open,true);assert.equal(document.activeElement,$('app-update-close'));
           assert.equal($('app-update-notes').textContent,unsafe);assert.equal($('app-update-notes').children.length,0);
           assert.equal($('app-update-title').textContent,'<img src=x onerror=alert(1)>');
-          assert.equal($('app-update-release-link').attributes.href,'https://github.com/bongG-moon/workspace_local/releases/tag/v0.22.1');
+          assert.equal(document.getElementById('app-update-release-link'),null);
           assert.equal(globalThis.compromised,undefined);
           let prevented=false;$('app-update-dialog').oncancel({preventDefault(){prevented=true;}});
           assert.equal(prevented,true);assert.equal($('app-update-dialog').open,false);assert.equal(document.activeElement,origin);
@@ -365,20 +369,17 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           assert.equal(calls,0);
         })()""")
 
-    def test_gitlab_and_unknown_sources_never_expose_remote_release_links(self):
+    def test_all_sources_keep_update_actions_without_an_external_release_link(self):
         self.run_case(r"""
-          for(const provider of ['gitlab','other']){
+          for(const provider of ['github','gitlab','other']){
             WorkspaceAppUpdates.observe({...available,source:{provider,label:'사내 배포 서버'},
               release:{...available.release,url:'https://private.example/releases?token=SECRET'}});
             assert.equal($('app-update-source').textContent,'사내 배포 서버');
-            assert.equal($('app-update-release-link').hidden,true);
-            assert.equal($('app-update-release-link').attributes.href,'#');
+            assert.equal(document.getElementById('app-update-release-link'),null);
+            assert.equal($('app-update-notes').textContent,available.release.notes);
             assert.equal($('app-update-sidebar-badge').hidden,false);
             assert.equal($('app-update-install').disabled,false);
           }
-          WorkspaceAppUpdates.observe({...available,source:{provider:'github',label:'공개 배포'}});
-          assert.equal($('app-update-release-link').hidden,false);
-          assert.equal($('app-update-release-link').attributes.href,'https://github.com/bongG-moon/workspace_local/releases/tag/v0.22.1');
         """)
 
     def test_install_is_explicit_locked_and_progress_does_not_interrupt_drafts(self):
@@ -410,6 +411,7 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           await $('app-update-install').onclick();
           assert.equal($('settings-dialog').open,false);assert.equal($('app-update-dialog').open,true);
           assert.equal($('app-update-dialog').dataset.progress,'true');
+          assert.equal($('app-update-sidebar-label').textContent,'업데이트 진행 중');
           assert.equal($('app-update-dismiss').textContent,'작업으로 돌아가기');
           assert.equal(WorkspaceAppUpdates.canYieldForHandoff(),true);assert.equal(appClosed,false);
         })()""", AVAILABLE)
@@ -422,6 +424,7 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           assert.equal(calls.length,1);assert.equal($('app-update-install').disabled,false);
           assert.equal($('app-update-retry').hidden,false);assert.match($('app-update-status').textContent,/다운로드 연결/);
           assert.equal($('app-update-title').textContent,'업데이트 실패');
+          assert.equal($('app-update-sidebar-label').textContent,'업데이트 실패');
           assert.equal($('app-update-dialog').dataset.progress,'false');assert.equal($('app-update-stages').hidden,true);
           assert.equal(updateTimers.size,1);await $('app-update-install').onclick();assert.equal(calls.length,2);
         })()""", AVAILABLE)
@@ -520,6 +523,7 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           api=async()=>({...available,status:'launching',attemptId:'f'.repeat(32)});await $('app-update-install').onclick();$('app-update-dismiss').onclick();
           WorkspaceAppUpdates.handoffChanged({requestId:'f'.repeat(32),targetVersion:'0.22.1',stage:'cancelled'},false);
           assert.equal($('app-update-title').textContent,'업데이트 취소됨');assert.equal($('app-update-activity').hidden,true);
+          assert.equal($('app-update-sidebar-label').textContent,'업데이트 취소됨');
           assert.equal($('app-update-dialog-retry').hidden,true);assert.equal($('app-update-install').disabled,true);
           WorkspaceAppUpdates.observe({...available,status:'cancelled',error:'버전 전환을 취소했습니다.'});
           assert.equal($('app-update-install').disabled,false);assert.equal(notices.length,0);
@@ -532,6 +536,7 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           api=async()=>({...available,status:'launching'});await $('app-update-install').onclick();$('app-update-dismiss').onclick();
           const calls=[];api=async(path,data)=>{calls.push(data);throw Error('상태 연결 끊김');};
           await runUpdateTimer();assert.equal($('app-update-title').textContent,'업데이트 상태 확인 필요');
+          assert.equal($('app-update-sidebar-label').textContent,'업데이트 상태 확인 필요');
           assert.equal($('app-update-activity').hidden,true);assert.equal($('app-update-stages').hidden,true);
           assert.equal($('app-update-install').disabled,true);assert.equal($('app-update-dialog-retry').disabled,false);
           api=async(path,data)=>{calls.push(data);return {...available,status:'launching'};};
@@ -683,14 +688,16 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
           WorkspaceAppUpdates.stop();assert.equal(updateTimers.size,0);
         })()""")
 
-    def test_shipped_markup_has_accessible_update_dialog_and_safe_link(self):
+    def test_shipped_markup_has_accessible_update_dialog_without_external_release_link(self):
         page = (ROOT / "local_app/web/index.html").read_text(encoding="utf-8")
         script = (ROOT / "local_app/web/app-updates.js").read_text(encoding="utf-8")
         css = (ROOT / "local_app/web/app-updates.css").read_text(encoding="utf-8")
         self.assertLess(page.index('/app-updates.js'), page.index('/app.js'))
         self.assertIn('/app-updates.css', page)
         self.assertIn('aria-labelledby="app-update-title"', page)
-        self.assertIn('id="app-update-release-link" class="app-update-release-link" target="_blank" rel="noopener noreferrer"', page)
+        self.assertNotIn('app-update-release-link', page)
+        self.assertNotIn('app-update-release-link', script)
+        self.assertNotIn('github.com/bongG-moon/workspace_local/releases/tag/', script)
         self.assertIn('진행 중인 업무가 있으면 완료를 기다리거나, ‘작업 중지 후 업데이트’를 선택할 수 있습니다. 작성 중인 내용과 첨부 자료는 보관합니다.', page)
         self.assertIn('white-space:pre-wrap', css)
         self.assertNotIn('innerHTML', script)
@@ -706,16 +713,16 @@ class WorkspaceAppUpdatesFrontendTests(unittest.TestCase):
         self.assertIn('aria-label="새 버전 업데이트"', button.group())
         self.assertIn(' hidden', button.group())
         self.assertIn('<svg', button.group(1))
-        self.assertNotIn('새 버전', button.group(1))
+        self.assertIn('id="app-update-sidebar-label"', button.group(1))
+        self.assertIn('신규 버전 업데이트', button.group(1))
         self.assertNotIn('tabindex="-1"', button.group())
         settings = re.search(r'<button\b[^>]*\bid="settings-open"[^>]*>.*?</button>', page, re.S)
         self.assertIsNotNone(settings)
         self.assertNotIn('app-update-sidebar-badge', settings.group())
         self.assertLess(button.start(), settings.start())
-        self.assertEqual('<div class="sidebar-footer-actions" role="group" aria-label="앱 메뉴">',
-                         page[button.end():settings.start()].strip())
-        # A usage card may precede this button. Check its real parent instead
-        # of requiring it to be the footer's very first child.
+        self.assertLess(button.end(), page.index('id="llm-usage"'))
+        # The update row precedes the usage card and collapses out of layout
+        # when hidden, so the flexible task list retains the available height.
         class Structure(HTMLParser):
             def __init__(self):
                 super().__init__()

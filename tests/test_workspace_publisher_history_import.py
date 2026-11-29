@@ -115,13 +115,13 @@ class SchemaTests(unittest.TestCase):
                     'publishedAt': '2025-01-01T01:00:00Z'}]
         merged, warnings = merge_imported(history, changes)
         rows = {row['version']: row for row in merged['releases']}
-        self.assertEqual('더 낮은 릴리스 설명', rows['0.20.0']['notes'])
+        self.assertEqual(deployed, rows['0.20.0'])
         self.assertEqual('관리자가 수정한 실제 설명', rows['0.19.0']['notes'])
         self.assertEqual('검증된 채널 설명', rows['0.18.0']['notes'])
         self.assertEqual('2025-01-01T01:00:00Z', rows['0.18.0']['publishedAt'])
         self.assertTrue(warnings)
-        current = merge_history(merged, entry('0.20.0', notes='방금 검증한 최신 채널'))
-        self.assertEqual('더 낮은 릴리스 설명', current['releases'][0]['notes'])
+        current = merge_history(merged, entry('0.20.0', notes='방금 검증한 최신 채널'), current_deployment=True)
+        self.assertEqual('방금 검증한 최신 채널', current['releases'][0]['notes'])
         self.assertEqual(deployed['publishedAt'], current['releases'][0]['publishedAt'])
 
 
@@ -215,7 +215,7 @@ class ImportTests(unittest.TestCase):
         result = self.read()
         existing = {'schema': 2, 'releases': [{**entry('0.11.0', notes='저장된 실제 설명'), 'noteSource': 'deployment'}]}
         merged, _ = merge_imported(existing, result['releases'])
-        self.assertEqual('첫 설명', merged['releases'][0]['notes'])
+        self.assertEqual(existing, merged)
 
     def test_same_description_different_dates_is_not_a_conflict(self):
         self.channel()
@@ -225,14 +225,11 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(1, len(result['releases']))
         self.assertEqual([], result['warnings'])
 
-    def test_edited_gitlab_description_wins_over_saved_deployment(self):
-        old = {'schema': 2, 'releases': [{**entry('0.11.0', notes='old'), 'noteSource': 'deployment'}]}
+    def test_saved_deployment_survives_later_gitlab_description_edits(self):
+        old = {'schema': 2, 'releases': [{**entry('0.11.0', notes='PY에서 작성한 배포 설명'), 'noteSource': 'deployment'}]}
         self.gitlab.native = [native('0.11.0', description='운영자가 고친 설명')]
         merged, warnings = merge_imported(old, self.read()['releases'])
-        self.assertEqual('운영자가 고친 설명', merged['releases'][0]['notes'])
-        from workspace_publisher.release_history import merge_history
-        merged = merge_history(merged, entry('0.11.0', notes='old bundled default'))
-        self.assertEqual('운영자가 고친 설명', merged['releases'][0]['notes'])
+        self.assertEqual(old, merged)
         self.assertEqual([], warnings)
 
     def test_excluded_record_warning_identifies_version_without_echoing_secrets(self):

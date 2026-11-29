@@ -15,6 +15,7 @@ globalThis.WorkspaceAttention = (() => {
     try { const saved = JSON.parse(sessionStorage.getItem("workspaceAttentionSeen:" + value) || "[]"); if (Array.isArray(saved)) seen = new Set(saved.filter(id => typeof id === "string").slice(-300)); } catch (_) {}
   }
   function notificationSettings() {
+    if(!$("notifications-toggle"))return;
     if (boot.window?.mode === "desktop") {
       $("notifications-toggle").hidden = true;
       $("notifications-message").textContent = "PC 알림은 아래 ‘데스크톱 알림’ 설정에서 관리할 수 있어요. 브라우저 알림 권한은 필요하지 않습니다.";
@@ -111,7 +112,7 @@ globalThis.WorkspaceAttention = (() => {
       if (!running || ticket !== generation || appClosed) return;
       apply(snapshot); await bindIfFocused(); await globalThis.WorkspaceDesktop?.presence();
     } catch (err) {
-      if (err.name !== "AbortError" && running && ticket === generation) { settingsKey=""; $("native-attention-message").textContent = "대기 알림 연결을 다시 확인하고 있어요. 업무 요청을 다시 보내지는 않습니다."; }
+      if (err.name !== "AbortError" && running && ticket === generation) { settingsKey=""; if($("native-attention-message"))$("native-attention-message").textContent = "대기 알림 연결을 다시 확인하고 있어요. 업무 요청을 다시 보내지는 않습니다."; }
     } finally { if (readInFlight === request) readInFlight = null; if (running && ticket === generation && !appClosed) timer = setTimeout(refresh, 2000); }
   }
   function stop() {
@@ -127,7 +128,7 @@ globalThis.WorkspaceAttention = (() => {
   }
   $("attention-open").onclick = () => { if(globalThis.WorkspaceDesktop?.open)return WorkspaceDesktop.open("attention"); showDialog("attention-dialog");render(); };
   $("attention-close").onclick = () => $("attention-dialog").close();
-  $("notifications-toggle").onclick = async () => {
+  if($("notifications-toggle"))$("notifications-toggle").onclick = async () => {
     if (typeof globalThis.Notification !== "function") return;
     if (enabled) { enabled = false; for (const notice of notifications.values()) notice.close(); notifications.clear(); }
     else {

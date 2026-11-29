@@ -463,6 +463,10 @@ globalThis.WorkspaceRichContent = (() => {
     for(const label of columns){const th=make("th");th.setAttribute("scope","col");if(options.markdown)copyColumns.push(appendInline(th,label,options));else {th.textContent=label;copyColumns.push(label);}head.append(th);}
     thead.append(head);grid.append(thead);
     for(const row of rows){const tr=make("tr"),plainRow=[];for(const value of row){const td=make("td");if(options.markdown)plainRow.push(appendInline(td,value,options));else {td.textContent=value;plainRow.push(value);}tr.append(td);}copyRows.push(plainRow);tbody.append(tr);}
+    // Twelve nonempty rows exceed the 390px viewport even at the table's
+    // minimum one-line cell height (13px * 1.6 + 20px vertical padding).
+    // Empty/short tables must not use a guessed height when kept offscreen.
+    if(columns.length&&copyRows.filter(row=>row.some(value=>/\S/.test(value))).length>=12)scroll.setAttribute("data-bounded-grid","true");
     grid.append(tbody);scroll.append(grid);card.append(header,scroll);
     if(truncated)card.append(make("p",`최대 ${LIMITS.rows}행 · ${LIMITS.columns}열까지 표시합니다. 복사는 표시된 범위에 적용됩니다.`,"rich-limit"));
     parent.append(card);return card;

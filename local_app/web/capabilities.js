@@ -27,10 +27,10 @@ globalThis.WorkspaceCapabilities = (() => {
   const kinds = ["skills", "tools", "mcp", "commands"];
   const names = {skills:"스킬", tools:"실행 기능", mcp:"연결된 기능(MCP)", commands:"빠른 요청(/명령)"};
   const descriptions = {
-    skills:"스킬은 보고서 작성처럼 여러 단계를 따라 일하는 업무 절차예요.",
-    tools:"실행 기능은 AI가 수행하는 개별 동작이에요. 예: 파일 읽기, 화면 읽기. 실제 제공되는 항목만 아래에 표시해요.",
-    mcp:"연결된 기능(MCP)은 외부 앱이나 자료를 AI와 이어 주는 기능 묶음이에요. 개별 동작은 ‘실행 기능’에서 확인하고, 연결 상태는 여기서 확인해요.",
-    commands:"빠른 요청은 입력창에서 /이름으로 부르는 요청이나 기능이에요. 예: /help. PC에서 코드를 실행하는 ‘실행 명령’과는 달라요."
+    skills:"보고서 작성처럼 여러 단계를 도와주는 업무 절차예요.",
+    tools:"파일 읽기처럼 AI가 수행하는 동작이에요.",
+    mcp:"외부 앱이나 자료를 AI에 연결하는 기능이에요.",
+    commands:"입력창에서 /이름으로 부르는 기능이에요. 예: /help"
   };
   const sources = {
     company:"회사 배포", corporate:"회사 배포", unknown:"출처 미확인", managed:"회사 관리", user:"사용자 설치", personal:"개인 설치",
@@ -167,9 +167,9 @@ globalThis.WorkspaceCapabilities = (() => {
     $("capabilities-folder-label").textContent = scope === "common" ? "연결 기준 업무" : "업무 폴더";
     $("capabilities-context").textContent = data?.schemaVersion === 1 ? active
       ? `${active.title} · ${basename(active.workspace)}`
-      : "선택된 업무가 없어요. 업무 폴더에 따라 사용할 수 있는 기능이 달라집니다."
-      : scope === "common" ? `사용자 공통 설치 스킬${commonSession ? ` · 연결 근거: ${commonSession.title} · ${commonSession.workspace}` : " · 연결 기준 업무 없음"}`
-      : selectedFolder ? `${selectedFolder}${selectedSession ? ` · 연결 근거: ${selectedSession.title}` : " · 설치 정보만 조회"}`
+      : "기준 업무를 선택하세요."
+      : scope === "common" ? `공통 설치 스킬${commonSession ? ` / 기준 업무: ${commonSession.title}` : " / 기준 업무 없음"}`
+      : selectedFolder ? `폴더별 설치 스킬${selectedSession ? ` / 기준 업무: ${selectedSession.title}` : " / 설치 정보만 조회"}`
       : emptyFolderNotice();
   }
   function statusLine() {
@@ -179,19 +179,28 @@ globalThis.WorkspaceCapabilities = (() => {
     $("capabilities-connect").textContent=preparing ? "연결 목록 확인 중…" : "연결 다시 확인";
     const attention = active && ["approval", "question"].includes(active.state)
       ? " 현재 업무가 답변을 기다리고 있어요. ‘업무로 돌아가기’에서 확인하세요." : "";
-    $("capabilities-status").textContent = loading || preparing
-      ? (kind === "skills" && !preparing ? "설치된 스킬 목록을 확인하고 있어요. AI 요청은 보내지 않습니다." : "선택한 폴더의 설정·후크·MCP로 목록을 자동 확인합니다. AI 요청은 보내지 않습니다.") + attention
-      : (data?.notice || (scope === "folder" ? selectedFolder ? "선택한 업무 폴더의 기능 목록을 확인합니다." : emptyFolderNotice() : "공통 설치 스킬과 선택한 업무 연결의 보고 목록을 구분해 확인합니다.")) + attention;
-    if (!loading && !preparing && kind === "skills" && data?.runtime?.state !== "live" && selected) {
-      $("capabilities-status").textContent += " 설치 스킬은 파일에서 바로 확인하고, 선택한 업무의 실행 기능·MCP·빠른 요청도 자동으로 확인합니다.";
-    }
+    const statusCopy = {
+      live:kind === "skills" ? "설치 목록과 연결 목록을 구분해 표시해요."
+        : group().reported ? "기준 업무가 연결될 때 받은 목록이에요." : "기준 업무의 현재 연결 정보예요.",
+      "last-seen":"연결이 종료되어 마지막 목록을 표시해요.",
+      demo:"체험용 목록이에요. 실제 설치 정보는 조회하지 않아요.",
+      "no-session":"기준 업무를 고르면 연결된 기능도 확인할 수 있어요.",
+      "installed-only":scope === "folder" ? "이 폴더의 업무를 먼저 시작하면 연결 목록도 확인할 수 있어요."
+        : "연결 목록은 기준 업무를 선택하면 확인할 수 있어요.",
+      "awaiting-runtime":"선택한 업무의 연결 목록을 확인하고 있어요."
+    };
+    $("capabilities-status").textContent = (loading || preparing
+      ? "목록을 확인하고 있어요. AI 요청은 보내지 않아요."
+      : scope === "folder" && !selectedFolder ? emptyFolderNotice()
+      : statusCopy[data?.status] || data?.notice || "설치 스킬과 연결 목록을 확인해요.") + attention;
     const overview = $("capabilities-overview");
     overview.textContent = loading || preparing ? "목록 확인 중…"
       : connectionErrors.has(contextKey()) ? kind === "skills" && installedAvailable()
         ? "설치 목록 확인됨 · 연결 확인 필요" : "연결 확인 필요"
       : kind === "skills" && installedAvailable() ? installedPartial() ? "설치 목록 일부 확인" : "설치 목록 확인됨"
-      : data?.runtime?.state === "live" ? "현재 연결에서 확인"
-      : group().reported ? "마지막 연결 정보"
+      : data?.status === "demo" ? "체험용 목록"
+      : group().reported ? data?.runtime?.state === "live" ? "현재 연결에서 확인" : "마지막 연결 정보"
+      : data?.runtime?.state === "live" ? "목록 미확인"
       : !selected ? "기준 업무를 선택하세요." : "연결 목록 확인 필요";
     if (!loading && !preparing && connectionErrors.has(contextKey())) {
       $("capabilities-status").textContent = connectionErrors.get(contextKey());
@@ -397,28 +406,31 @@ globalThis.WorkspaceCapabilities = (() => {
       : kind === "skills" && installedAvailable() ? installedPartial()
         ? "설치 목록의 일부를 확인하지 못했어요. 현재 확인된 일반 스킬은 없지만 전체가 0개라는 뜻은 아닙니다."
         : "확인한 설치 목록에 일반 스킬이 없어요."
-      : current.reported ? `CLI가 보고한 ${names[kind]} 목록이 비어 있어요.`
-      : data?.schemaVersion === 2 && data?.status === "installed-only" ? "이 범위의 업무 연결 보고가 없어요. 설치 정보와 실제 연결 목록은 별도로 확인합니다."
-      : beforeConnection() ? `선택한 업무의 Claude 연결을 자동으로 확인합니다. 연결에 실패하면 ‘조회 정보’에서 ‘연결 다시 확인’을 눌러 주세요.`
-      : `현재 Claude 연결에서 ${names[kind]} 목록을 전달받지 못했어요. 항목이 없다는 뜻은 아닙니다.`;
+      : current.reported ? `연결에서 확인한 ${names[kind]} 목록이 비어 있어요.`
+      : data?.schemaVersion === 2 && data?.status === "installed-only" ? scope === "folder"
+        ? "이 폴더의 업무를 먼저 시작하면 연결 목록을 확인할 수 있어요."
+        : "위에서 기준 업무를 선택하면 연결 목록을 확인할 수 있어요."
+      : beforeConnection() ? "선택한 업무의 Claude 연결을 자동으로 확인합니다. 다시 시도하려면 ‘조회 정보 → 연결 다시 확인’을 누르세요."
+      : `${names[kind]} 목록을 아직 전달받지 못했어요. 항목이 없다는 뜻은 아닙니다.${kind === "tools" ? " 첫 요청 후 표시될 수 있어요." : ""}`;
     const notes = [...(data?.warnings || [])];
     const connectionError = connectionErrors.get(contextKey());
     if (connectionError) notes.push(`연결 목록을 확인하지 못했어요. ${connectionError} ‘조회 정보’에서 ‘연결 다시 확인’을 눌러 주세요.`);
     if (kind === "skills" && data?.installed?.diagnostics?.summary && !["ready", "metadata_read"].includes(data.installed.diagnostics.code)) notes.push(data.installed.diagnostics.summary);
     if (current.limited) notes.push("목록이 길어 일부 항목만 표시합니다.");
     if (kind === "skills" && data?.installed?.limited) notes.push("설치 정보는 확인 범위 내의 일부 항목입니다.");
-    if (data && !current.reported && active && !beforeConnection() && !(kind === "skills" && data.installed?.state === "discovered")) {
+    // The empty state already explains an omitted list. Keep the notice only
+    // when another inventory supplies visible items, and keep real warnings.
+    if (data && !current.reported && active && !beforeConnection() && visibleCount > 0 && !(kind === "skills" && installedAvailable())) {
       notes.push(`현재 Claude 연결에서 ${names[kind]} 목록을 제공하지 않았어요. 항목이 없다는 뜻은 아닙니다.`);
     }
-    $("capabilities-warning").textContent = notes.join(" ");
+    $("capabilities-warning").textContent = [...new Set(notes)].join(" ");
     $("capabilities-warning").hidden = notes.length === 0;
     const installedNotice = !installedAvailable() && data?.installed?.notice;
     $("capabilities-installed-note").textContent = kind === "skills"
       ? installedNotice ? `${installedNotice} 이 화면에서는 목록만 조회합니다.`
-        : data?.schemaVersion !== 1 ? "설치 후보와 연결 보고를 별도로 표시합니다. 설치 발견은 실행 가능 여부를 뜻하지 않습니다. 이 화면에서는 목록만 조회합니다."
-        : "설치 정보와 연결에서 확인한 스킬을 함께 보여드려요. 설치만 확인한 스킬은 실제 연결에 로드되지 않을 수 있어요. 이 화면에서는 목록만 조회합니다."
-      : kind === "commands" ? "원본 Claude Code에서만 쓸 수 있는 /명령도 포함될 수 있어요. 이 화면에서는 목록만 확인하며, 자동으로 요청을 보내지 않습니다."
-      : "목록에 표시돼도 실행 권한이나 성공을 보장하지 않습니다. 실제 사용 시 기존 승인과 회사 정책을 따릅니다.";
+        : "설치 목록과 연결 목록은 별도로 표시해요. 설치만 확인한 스킬은 아직 연결에 로드되지 않았을 수 있어요."
+      : kind === "commands" ? "Claude Code에서만 쓰는 명령도 포함될 수 있어요. 여기서는 자동으로 요청을 보내지 않아요."
+      : "목록만으로 실행 권한이나 성공을 보장하지 않아요. 사용 시 기존 승인과 회사 정책을 따라요.";
     if (kind === "skills" && data?.installed?.context?.actualCliContextVerified === false) {
       const roots = {explicit:"앱에 지정된", environment:"앱 환경에서 지정된", default:"사용자 기본"};
       $("capabilities-installed-note").textContent += ` ${roots[data.installed.context.configRootSource] || "서버에서 확인한"} 설정 기준이며 실제 Claude 실행 환경과의 설정 일치는 미확인입니다.`;
@@ -427,8 +439,14 @@ globalThis.WorkspaceCapabilities = (() => {
     summary.replaceChildren(); summary.hidden = !data;
     const model = data?.runtime?.model;
     const source = data?.runtime?.source;
-    if (source) summary.append(el("span", `연결 기준 · ${source.title || source.sessionId} · ${source.workspace || ""}`, "capability-summary-item"));
-    if (model) summary.append(el("span", `모델 · ${model}`, "capability-summary-item"));
+    const field = (label, value) => {
+      if (!value) return;
+      const row = el("div", "", "capability-summary-item");
+      row.append(el("span", label, "capability-summary-label"), el("span", value));
+      summary.append(row);
+    };
+    field("폴더", source?.workspace || (scope === "folder" ? selectedFolder : ""));
+    field("모델", model);
     if (kind === "skills") {
       if (data?.schemaVersion === 2) {
         if (installedAvailable()) summary.append(el("span", installedPartial()
@@ -436,18 +454,16 @@ globalThis.WorkspaceCapabilities = (() => {
           : `일반 설치 후보 ${inventory.skills.length}개`, "capability-summary-item"));
         if (current.reported) summary.append(el("span", `연결 보고 ${current.items.length}개`, "capability-summary-item"));
         summary.append(el("span", installedAvailable()
-          ? "일반 설치 스킬 수예요. 내부 보조·참고 자료와 연결 보고는 별도로 표시합니다."
-          : current.reported ? "설치 후보 수를 확인하지 못해 연결 보고 수를 표시합니다. 미확인은 0개라는 뜻이 아닙니다."
-          : "설치 후보와 연결 보고 수를 확인하지 못했습니다. 미확인은 0개라는 뜻이 아닙니다.", "capability-count-note"));
+          ? "스킬 수에는 내부 보조 기능과 참고 자료를 포함하지 않아요."
+          : current.reported ? "설치 수는 미확인이어서 연결에서 받은 수를 표시해요."
+          : "설치 수와 연결 목록 모두 미확인이에요. 0개라는 뜻은 아닙니다.", "capability-count-note"));
       } else if (installedAvailable() || current.reported) {
         summary.append(el("span", `일반 스킬 ${inventory.skills.length}개`, "capability-summary-item"));
         for (const [type, label] of [["internal", "내부 보조"], ["reference", "참고 자료"]]) {
           if (inventory[type].length) summary.append(el("span", `${label} ${inventory[type].length}개`, "capability-summary-item"));
         }
       }
-      if (data?.schemaVersion !== 2) summary.append(el("span", "스킬 숫자는 설치·연결 목록의 중복을 합친 일반 스킬 수예요. 내부 보조와 참고 자료는 아래에 따로 표시해요.", "capability-count-note"));
-    } else {
-      summary.append(el("span", "숫자는 선택한 업무의 Claude 연결이 보고한 항목 수예요. ‘CLI 미제공’은 0개라는 뜻이 아닙니다. 실행 기능 목록은 첫 실제 요청 후 제공될 수 있어요.", "capability-count-note"));
+      if (data?.schemaVersion !== 2) summary.append(el("span", "중복 스킬을 합친 수예요. 내부 보조 기능과 참고 자료는 제외해요.", "capability-count-note"));
     }
     for (const paragraph of descriptionViews.keys()) descriptionObserver.observe(paragraph);
   }

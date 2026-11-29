@@ -56,7 +56,7 @@ from .chat_attachments import prepare_chat_content, chat_attachment_policy, vali
 ASSETS = Path(__file__).parent / "web"
 SAFE_FILES = REFERENCE_FILE_TYPES
 MAX_BODY = 256 * 1024
-WORKSPACE_VERSION = "0.23.49"
+WORKSPACE_VERSION = "0.23.50"
 from .execution_mode import EXECUTION_MODE_PROTOCOL
 MANUAL_FILENAME = "WORKSPACE_USER_GUIDE.html"
 STORY_FILENAME = "AX_WORKSPACE_STORY.html"
@@ -153,12 +153,15 @@ class LocalApp:
         from .ui_health import UiHealthLog
         self.ui_health = UiHealthLog(state, WORKSPACE_VERSION)
         self.lock = threading.RLock()
+        from .history_read_window import HistoryReadWindow
+        self._history_reads = HistoryReadWindow()
         from .project_preview import ProjectPreviewManager
         self.project_previews = ProjectPreviewManager()
         self._external_sync_probe_cache = {}
         from .execution_mode import checked_mode
         self.execution_mode = checked_mode(execution_mode)
         self._execution_peer = None
+        self._execution_peer_lock = threading.Lock()
         self._lifecycle = threading.Condition()
         self._active_operations = 0
         self._active_observations = 0
@@ -693,7 +696,17 @@ class LocalApp:
                     # newer in-memory result eligible for replacement by old disk data.
                     item['_historySaved'] = False
             try:
-                self.history.save(self.sessions.values(), sid)
+                # Keep app.lock and the original transaction/rollback order.
+                # Only loaded, committed *other* tasks may be read while this
+                # transaction waits for disk. Closing the window drains readers
+                # before any subsequent mutation or rollback can run.
+                touches = {}
+                try:
+                    with self._history_reads.writing(sid,
+                            enabled=not migrated and sid is not None) as touches:
+                        self.history.save(self.sessions.values(), sid)
+                finally:
+                    self._history_access.update(touches)
             except (OSError, ValueError):
                 # Invalidating an older background save must not discard the
                 # only retry marker when its synchronous replacement fails.
@@ -743,19 +756,68 @@ class LocalApp:
                 loaded.remove(old)
             return item
 
-    def poll_events(self, sid, after, *, timeout=20, wait_for_disconnect=None):
+    @contextmanager
+    def _history_read_access(self, sid):
+        # The ordinary uncontended path stays immediate. A timed acquire covers
+        # a save opening its window just after a reader misses admission.
+        while True:
+            if self.lock.acquire(blocking=False):
+                break
+            if self._history_reads.acquire(sid):
+                try:
+                    yield True
+                finally:
+                    self._history_reads.release()
+                return
+            if self.lock.acquire(timeout=.01):
+                break
+        try:
+            yield False
+        finally:
+            self.lock.release()
+
+    def _leased_session(self, sid):
+        """Caller owns a read lease, not app.lock. Never hydrate or perform I/O."""
+        item = self._session_entry_locked(sid)
+        if item.get('_historyUnloaded') or not item.get('_historySaved'):
+            return None
+        return item
+
+    def session_response(self, sid):
+        with self._history_read_access(sid) as leased:
+            if not leased:
+                return self._public(self.get(sid))
+            item = self._leased_session(sid)
+            progress = self.progress_logs.cached_metadata(sid) if item is not None else None
+            if progress is not None and self._history_reads.touch(sid):
+                return json.dumps(self._public_snapshot(item, progress=progress), ensure_ascii=False).encode('utf-8')
+        # Cold/unloaded views retain the original hydration, LRU and storage path.
+        return self.public(self.get(sid))
+
+    def poll_events(self, sid, after, *, timeout=20, wait_for_disconnect=None, _encoded=False):
         deadline = time.monotonic() + timeout
         while True:
-            with self.lock:
+            fallback = False
+            with (self._history_read_access(sid) if _encoded else self.lock) as leased:
+                leased = bool(_encoded and leased)
                 # The cursor and buffered events survive history eviction.
-                item = self._session_entry_locked(sid)
-                if needs_recovery(item, after):
+                item = self._leased_session(sid) if leased else self._session_entry_locked(sid)
+                if item is None or leased and needs_recovery(item, after):
+                    fallback = True
+                elif needs_recovery(item, after):
                     return {"events": [], "state": item["state"], "seq": item["seq"],
                             "recovery": snapshot_recovery(item, self.public(item), after)}
                 remaining = deadline - time.monotonic()
-                if item["seq"] != after or remaining <= 0:
+                if not fallback and (item["seq"] != after or remaining <= 0):
                     events = [row for row in item["events"] if row["seq"] > after]
-                    return {"events": deepcopy(events), "state": item["state"], "seq": item["seq"]}
+                    response = {"events": events if leased else deepcopy(events), "state": item["state"], "seq": item["seq"]}
+                    # Complete the copy before releasing the lease. The ordinary
+                    # path keeps HTTP JSON encoding outside the global lock.
+                    return json.dumps(response, ensure_ascii=False).encode('utf-8') if leased else response
+            if fallback:
+                # Release the lease before waiting for app.lock or recovering.
+                return self.poll_events(sid, after, timeout=max(0, remaining),
+                    wait_for_disconnect=wait_for_disconnect)
             # Preserve the delivery cadence and release the lock while this view waits.
             interval = min(.15, remaining)
             if wait_for_disconnect is None:
@@ -1050,6 +1112,12 @@ class LocalApp:
 
     def _public(self, item):
         item = self.get(item['id'])
+        return self._public_snapshot(item)
+
+    def _public_snapshot(self, item, *, progress=None):
+        # Project an already-hydrated item. Unlike public(), this does not touch
+        # the conversation LRU. Leased reads supply cached progress metadata so
+        # this projection never enters a disk path or waits for app.lock.
         result = {key: item.get(key) for key in ("id", "title", "workspace", "created", "updated", "pinned", "messages", "state", "trusted", "sessionId", "seq", "lastRunId", "modelOverride", "permissionModeOverride", "permissionDefaultNotice", "permissionPreferenceNotice", "choice", "verification", "branch") } | {
             'kind': item.get('kind', 'work'), 'runtimeProfile': item.get('runtimeProfile', 'work'),
             'lastActivityAt': last_activity_at(item),
@@ -1071,7 +1139,7 @@ class LocalApp:
             "observedChanges": list(item.get("observedChanges", [])),
             "executions": list(item.get("executions", [])),
             "toolActivity": list(item.get("toolActivity", [])),
-            "progress": self.progress_logs.metadata(item['id']),
+            "progress": self.progress_logs.metadata(item['id']) if progress is None else progress,
             "runActivity": (item.get('runActivity') if item.get('state') in {'starting', 'running', 'approval', 'question'}
                             and not item.get('_connecting') and not item.get('_modelUpdating')
                             and (item.get('runActivity') or {}).get('runId') == item.get('lastRunId') else None),
@@ -2198,8 +2266,17 @@ class LocalApp:
             message = ('선택한 환경에서 Claude를 실행하고 대화 연결에 필요한 옵션을 확인했습니다.' if check_only else
                        'Claude 실행 환경을 저장했습니다. 새로 시작하는 연결부터 적용됩니다.')
             from .bridge import chat_runtime_capability
-            return self.shell_snapshot() | {'ok': True, 'diagnostic': diagnostic, 'message': message,
-                                            'chatSupported': chat_runtime_capability(info)['available']}
+            checked_runtime = runtime_context(command)
+            checked_version = info.get('version', '')
+            if not isinstance(checked_version, str) or not re.fullmatch(r'[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6} \(Claude Code\)', checked_version):
+                checked_version = ''
+            with self.lock, self._lifecycle:
+                # A canceled probe may still finish successfully while quit wins.
+                self._require_running()
+                return self.shell_snapshot() | {'ok': True, 'diagnostic': diagnostic, 'message': message,
+                                                'chatSupported': chat_runtime_capability(info)['available'],
+                                                'checkedChoice': choice, 'checkedVersion': checked_version,
+                                                'checkedRuntime': {key: checked_runtime[key] for key in ('entry', 'configRoot')}}
         except CancelledError:
             raise AppClosing('앱을 종료하여 실행 환경 확인을 마쳤습니다.') from None
         finally:
@@ -3898,11 +3975,17 @@ class Handler(BaseHTTPRequestHandler):
         if os.name != 'nt':
             return False
         try:
-            with app.lock:
-                if app._execution_peer is None:
-                    from .windows_peer import WindowsPeer
-                    app._execution_peer = WindowsPeer()
-                peer = app._execution_peer
+            peer = app._execution_peer
+            if peer is None:
+                # The immutable native helper is created once. Do not put every
+                # administrator request behind a conversation's disk commit.
+                # The actual client identity/privilege check still runs below
+                # for each request, outside both locks, exactly as before.
+                with app._execution_peer_lock:
+                    if app._execution_peer is None:
+                        from .windows_peer import WindowsPeer
+                        app._execution_peer = WindowsPeer()
+                    peer = app._execution_peer
             return peer.check(self.connection.getsockname(), self.client_address, identity_only=identity_only)
         except (OSError, AttributeError, ValueError):
             return False
@@ -4008,12 +4091,12 @@ class Handler(BaseHTTPRequestHandler):
             if route.path == "/api/events":
                 after = int(query.get("after", ["0"])[0])
                 wait = self._wait_for_event_disconnect if query.get('cancelOnDisconnect') == ['1'] else None
-                response = app.poll_events(sid, after, wait_for_disconnect=wait)
+                response = app.poll_events(sid, after, wait_for_disconnect=wait, _encoded=True)
                 if response is not None:
                     self.reply(response)
                 return
             if route.path == "/api/session":
-                return self.reply(app.public(app.get(sid)))
+                return self.reply(app.session_response(sid))
             if route.path == '/api/progress':
                 return self.reply(app.progress_page(sid,
                     before=query.get('before', [None])[0], limit=query.get('limit', ['50'])[0],
@@ -4143,6 +4226,8 @@ class Handler(BaseHTTPRequestHandler):
                       "/execution-mode.js": ("execution-mode.js", "text/javascript; charset=utf-8"),
                       "/app-updates.css": ("app-updates.css", "text/css; charset=utf-8"),
                       "/rendering.js": ("rendering.js", "text/javascript; charset=utf-8"),
+                      "/conversation-nav.js": ("conversation-nav.js", "text/javascript; charset=utf-8"),
+                      "/conversation-nav.css": ("conversation-nav.css", "text/css; charset=utf-8"),
                       "/attachments.js": ("attachments.js", "text/javascript; charset=utf-8"),
                       "/drafts.js": ("drafts.js", "text/javascript; charset=utf-8"),
                       "/attachment-storage.js": ("attachment-storage.js", "text/javascript; charset=utf-8"),

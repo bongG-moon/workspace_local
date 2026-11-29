@@ -263,7 +263,7 @@ globalThis.WorkspaceProductivityActions = (() => {
     const run = runs.find(row => row.runId === $("changes-run").value);
     $("changes-run").title = run?.runId || "";
     $("changes-intro").textContent = !run ? "" : run.attribution === "observed"
-      ? "명령 실행 중 확인된 폴더 변경이에요. 다른 업무나 외부 편집의 변경이 포함될 수 있으며, 아직 이 업무 결과로 확정하지 않았어요."
+      ? "명령 실행 중 발견한 변경이며, 아직 이 업무의 결과로 확정되지 않았어요. 다른 업무나 외부 편집 내용일 수 있어요."
       : !["tool","confirmed"].includes(run.attribution) ? "이전 버전에서 폴더 전체를 비교한 기록이에요. 다른 업무에서 바꾼 파일도 있을 수 있어요."
       : "요청 시작과 종료 시점에 저장한 내용이에요. 같은 파일을 함께 편집했다면 다른 작업의 변경도 포함될 수 있어요.";
     $("changes-files").replaceChildren(); resetComparison(); $("changes-file-name").textContent = "";

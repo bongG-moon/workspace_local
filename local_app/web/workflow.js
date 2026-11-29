@@ -93,7 +93,7 @@ globalThis.WorkspaceWorkflow = (() => {
     if($("inline-queue-notice-text").textContent!==notice)$("inline-queue-notice-text").textContent=notice;
     $("inline-queue-review").title = hasStale && !deliveryUnknown ? "최신 표에서 인용할 행 확인하기" : uncertain ? "전송 여부와 대화 결과를 확인하고 대기 요청 정리하기" : "대기 요청이 멈춘 이유 확인하고 이어 실행하기";
     $("workflow-paused").hidden = !snapshot?.paused && !uncertain;
-    $("workflow-paused").textContent = deliveryUnknown ? "전송 여부를 확인할 요청이 있습니다. 대화에서 결과를 확인하고 해당 항목을 대기에서 제거한 뒤 이어 실행해 주세요. 확인 없이 자동 재전송하지 않습니다."
+    $("workflow-paused").textContent = deliveryUnknown ? "전송 여부가 불확실해요. 대화 결과를 확인하고 해당 요청을 대기에서 제거한 뒤 이어 실행하세요. 자동 재전송하지 않아요."
       : hasStale ? "‘인용 수정’에서 최신 행을 선택해 저장한 뒤 ‘이어 실행’을 눌러 주세요."
       : snapshot?.pauseReason || "오류·중지·연결 종료 또는 앱 재시작으로 대기 요청을 멈췄습니다. 내용을 확인하고 이어 실행해 주세요.";
     $("workflow-resume").hidden = !(snapshot?.paused || uncertain);

@@ -302,25 +302,14 @@ dialog .eyebrow{font-size:9px;font-weight:600;letter-spacing:1.2px;line-height:1
 .app:not(.sidebar-collapsed) .sidebar-launchers .workspace-extension-menu span{min-width:0;white-space:normal!important;overflow:visible!important;overflow-wrap:anywhere;text-align:left}
 .app:not(.sidebar-collapsed):not(.mini-mode) .sidebar{padding:11px 12px 8px}
 .app:not(.sidebar-collapsed) .sidebar-head{min-height:34px;margin-bottom:8px}
-/* Static frosted glass with a restrained satin star; no backdrop blur or motion. */
+/* Match the quiet, flat surfaces of the adjacent header controls. */
 .sidebar .brand-mark{
-  --brand-star-top:#9377e9;--brand-star-middle:#8368d8;--brand-star-bottom:#775ec8;
-  color:#8065d5;
-  background:linear-gradient(145deg,rgba(255,255,255,.28),rgba(255,255,255,.04) 52%,rgba(160,136,229,.1)),#e2dcf5;
-  border-color:rgba(135,115,182,.22);
-  box-shadow:inset 0 1px 1px rgba(255,255,255,.2),inset 0 -1px 1px rgba(114,88,177,.09),0 2px 4px rgba(78,64,125,.1);
+  color:var(--accent-ink);
+  background:var(--theme-surface,#f2f3fa);
+  border-color:var(--theme-line,#dce0ec);
+  box-shadow:none;
 }
-.sidebar .brand-mark>.icon{display:block;stroke:url(#brand-spark-satin)}
-.sidebar .brand-mark .brand-satin-start{stop-color:var(--brand-star-top)}
-.sidebar .brand-mark .brand-satin-middle{stop-color:var(--brand-star-middle)}
-.sidebar .brand-mark .brand-satin-end{stop-color:var(--brand-star-bottom)}
-:root[data-theme="dark"] .sidebar .brand-mark{
-  --brand-star-top:#d2c2f7;--brand-star-middle:#c5b2ed;--brand-star-bottom:#b9a5e3;
-  color:#c5b2ed;
-  background:linear-gradient(145deg,rgba(224,213,255,.18),rgba(215,201,255,.025) 54%,rgba(167,143,223,.08)),#39394f;
-  border-color:rgba(202,186,239,.38);
-  box-shadow:inset 0 1px 1px rgba(238,228,255,.23),inset 0 -1px 1px rgba(183,161,230,.09),0 2px 5px rgba(6,8,18,.24);
-}
+.sidebar .brand-mark>.icon{display:block;stroke:currentColor}
 @media(forced-colors:active){
   :root[data-theme] .sidebar .brand-mark{background:Canvas;color:CanvasText;border-color:ButtonBorder;box-shadow:none}
   .sidebar .brand-mark>.icon{stroke:CanvasText}
@@ -449,18 +438,47 @@ dialog .eyebrow{font-size:9px;font-weight:600;letter-spacing:1.2px;line-height:1
 #settings-dialog .settings-explainer>p{font-size:12px;line-height:1.75;margin:8px 0;color:var(--muted)}
 #settings-dialog .settings-explainer[open]{padding-bottom:2px}
 #settings-dialog .settings-detail{margin-top:8px}
+#settings-dialog #claude-shell-panel .shell-intro{margin:4px 0 12px;font-size:12px;line-height:1.7;color:var(--muted)}
+#settings-dialog .shell-auto-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#settings-dialog .shell-auto-controls .icon{width:16px;height:16px}
+#settings-dialog .shell-manual{margin-top:12px;font-size:12px}
+#settings-dialog .shell-manual>summary{cursor:pointer;color:var(--muted);padding:6px 0}
+#settings-dialog .shell-manual .shell-manual-hint{margin:4px 0 10px;font-size:12px;line-height:1.65;color:var(--muted)}
+#settings-dialog .shell-candidates{display:grid;gap:8px;margin-top:10px}
+#settings-dialog .shell-candidate{min-width:0;padding:12px;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--theme-surface)}
+#settings-dialog .shell-candidate-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#settings-dialog .shell-candidate-heading strong{font-size:12px;color:var(--ink)}
+#settings-dialog .shell-candidate-heading button{font-size:12px;min-height:30px;padding:4px 10px}
+#settings-dialog .shell-candidate p{font-size:12px;line-height:1.65;margin:6px 0 0;color:var(--muted);overflow-wrap:anywhere}
+#settings-dialog .shell-candidate details{font-size:12px;margin-top:6px}
+#settings-dialog .shell-candidate summary{cursor:pointer;color:var(--accent-ink)}
+#settings-dialog .shell-primary-controls{display:flex;align-items:center;gap:8px;min-width:0}
+#settings-dialog .shell-primary-controls .settings-select{flex:1;max-width:none}
+#settings-dialog .shell-primary-controls>button{flex:none}
+#settings-dialog .shell-custom-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;background:var(--theme-surface-hover);color:var(--muted);font-size:10px;font-weight:400;vertical-align:middle}
 #settings-dialog .shell-path-comparison{margin:14px 0;padding:0 12px;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--theme-surface)}
 #settings-dialog .shell-path-comparison>summary{cursor:pointer;padding:8px 0;color:var(--accent-ink);font-weight:550}
 #settings-dialog .shell-path-comparison p{font-size:12px;line-height:1.7;margin:4px 0 8px;color:var(--muted);overflow-wrap:anywhere}
+#settings-dialog .shell-path-help{margin:2px 0 10px;font-size:12px;line-height:1.7;color:var(--muted)}
+#settings-dialog .shell-path-help>summary{cursor:pointer;padding:3px 0;color:var(--accent-ink)}
+#settings-dialog .shell-path-help ol{margin:6px 0;padding-left:20px}
+#settings-dialog .shell-path-help li+li{margin-top:4px}
 #settings-dialog .shell-path-field{border-top:1px solid var(--line);padding:10px 0}
 #settings-dialog .shell-path-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 8px}
 #settings-dialog .shell-path-heading label{margin:0;color:var(--ink);font-weight:600}
+#settings-dialog .shell-path-field .shell-field-hint{margin:4px 0 0;font-size:11px}
 #settings-dialog .shell-path-comparison .shell-small-action{min-height:28px;height:auto;padding:3px 1px;background:transparent;border-color:transparent;color:var(--accent-ink);font-size:12px}
 #settings-dialog .shell-path-comparison .shell-small-action:hover:not(:disabled){text-decoration:underline}
-#settings-dialog .shell-current-path samp{display:block;color:var(--ink);font-family:inherit;overflow-wrap:anywhere;user-select:text}
+#settings-dialog .shell-current-path{display:flex;gap:6px;align-items:baseline}
+#settings-dialog .shell-current-path samp{display:block;flex:1;min-width:0;color:var(--ink);font-family:inherit;overflow-wrap:anywhere;user-select:text}
 #settings-dialog .shell-path-commands{border-top:1px solid var(--line);padding:6px 0}
 #settings-dialog .shell-path-commands summary{cursor:pointer}
 #settings-dialog .shell-path-commands pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;user-select:text;color:var(--ink);margin:4px 0 10px}
+#settings-dialog .shell-apply-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px}
+#settings-dialog .shell-apply-row>p{margin:0;color:var(--muted);font-size:11px;line-height:1.65}
+#settings-dialog .shell-report-details{margin-top:10px;font-size:12px;line-height:1.7}
+#settings-dialog .shell-report-details>summary{padding:5px 0;cursor:pointer;color:var(--muted)}
+@media(max-width:520px){#settings-dialog .shell-primary-controls{flex-wrap:wrap}#settings-dialog .shell-primary-controls .settings-select{flex-basis:100%}#settings-dialog .shell-primary-controls>button{width:100%}#settings-dialog .shell-current-path{display:block}}
 #settings-dialog .runtime-info{font-family:inherit;line-height:1.7}
 #settings-dialog .advanced-settings{padding:0 4px 14px}
 #settings-dialog .notification-options{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px}
@@ -570,6 +588,19 @@ dialog.path-picker .path-picker-location .quiet-button{
 }
 /* The reading scale applies to both sent and received conversation messages. */
 #conversation .message{font-size:13px;line-height:25px}
+/* Large completed tables already reach rich-content.css's 390px scroll cap.
+   Skip only that offscreen grid, preserving its exact outer height and all
+   DOM text for find/copy. Do not estimate whole message heights: revealing
+   those estimates can move the paragraph the user is reading. */
+@supports (content-visibility:auto) and (contain-intrinsic-block-size:auto 390px){
+  #conversation>.message.assistant:not(.streaming):not(.pending):not(:nth-last-child(-n+4)) .rich-table-scroll[data-bounded-grid="true"]:not(:focus-within):not(:has([hidden])){
+    content-visibility:auto;
+    contain-intrinsic-block-size:auto var(--rich-table-scroll-cap);
+  }
+}
+@media print{
+  #conversation .rich-table-scroll{content-visibility:visible!important;contain-intrinsic-block-size:none!important}
+}
 
 /* File-result summaries stay compact without changing shared attachment previews. */
 #conversation .run-results{margin:8px 0 12px;padding:10px 12px;border-radius:12px;line-height:20px}

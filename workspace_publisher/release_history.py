@@ -109,12 +109,12 @@ def _rows(history):
     return {row['version']: row for row in entries}
 
 
-def merge_history(history, manifest):
-    """Current/previous verified latest wins, retaining a known deployment date."""
+def merge_history(history, manifest, *, current_deployment=False):
+    """Keep historical provenance; the current publisher input owns its notes."""
     row = _entry({**{key: manifest[key] for key in BASE_FIELDS}, 'noteSource': 'deployment'})
     rows = _rows(history)
     old = rows.get(row['version'])
-    if old and old['noteSource'] == 'gitlab-release':
+    if old and old['noteSource'] == 'gitlab-release' and not current_deployment:
         return _bounded(rows)
     if old and old['noteSource'] == 'deployment':
         row['publishedAt'] = old['publishedAt']
@@ -125,9 +125,14 @@ def merge_history(history, manifest):
 def merge_imported(history, imported):
     """Upgrade evidence and refresh native edits, preserving deployment notes."""
     rows, warnings = _rows(history), []
+    saved_deployments = {version for version, row in rows.items() if row['noteSource'] == 'deployment'}
     for value in imported:
         row = _entry(value)
         old = rows.get(row['version'])
+        # Publisher-entered notes stay authoritative on later releases too.
+        # Keep discovery precedence for versions not yet stored in history.
+        if row['version'] in saved_deployments and row['noteSource'] == 'gitlab-release':
+            continue
         if old is None or SOURCE_RANK[row['noteSource']] > SOURCE_RANK[old['noteSource']]:
             rows[row['version']] = row
         elif old['noteSource'] == row['noteSource'] == 'gitlab-release':
@@ -159,7 +164,10 @@ def publish_history(config, manifest, previous, *, transport, headers, cancel=No
     # A prior deployment may have advanced latest.json while its auxiliary
     # write failed. Recover that known deployment even when older history exists.
     candidate = merge_history(candidate, previous) if previous is not None else candidate
-    merged = merge_history(candidate, manifest)
+    # This verified deployment is an explicit publisher submission. Imported
+    # GitLab descriptions must not replace its title/notes, including a blank
+    # description. The previous manifest above only recovers historical data.
+    merged = merge_history(candidate, manifest, current_deployment=True)
     if response.status == 200 and merged == history and not legacy:
         return {'verified': True, 'url': url, 'unchanged': True, 'warnings': warnings}
     # Generic Packages has no conditional PUT. Detect an intervening writer

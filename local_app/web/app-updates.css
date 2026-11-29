@@ -1,17 +1,17 @@
-/* Update entry stays immediately above Settings and only appears for a new release. */
+/* The update row is part of the footer only while a newer release is available. */
 .app-update-badge{flex:none;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--accent-tint);color:var(--accent-ink);font-size:9px;font-weight:650;line-height:1.3;white-space:nowrap}
 .sidebar .sidebar-footer{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;align-items:center}
 .sidebar .sidebar-footer .nav-button{grid-column:1;min-width:0}
-.app-update-sidebar-button{grid-column:1;justify-self:start;display:inline-grid;place-items:center;position:relative;width:42px;height:38px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--accent-ink)}
-.app-update-sidebar-button::before{content:"";grid-area:1/1;box-sizing:border-box;width:30px;height:30px;border:1px solid var(--line);border-radius:10px;background:var(--accent-tint);transition:background .15s,border-color .15s}
-.app-update-sidebar-button::after{content:"";position:absolute;top:4px;right:5px;width:6px;height:6px;border:2px solid var(--surface);border-radius:50%;background:var(--accent)}
-.app-update-sidebar-button .icon{grid-area:1/1;z-index:1;width:16px;height:16px;stroke-width:1.8}
-:root[data-theme] .app-update-sidebar-button:hover:not(:disabled)::before{background:var(--accent-tint);border-color:var(--accent)}
+.app-update-sidebar-button{grid-column:1;justify-self:stretch;display:flex;align-items:center;justify-content:center;gap:6px;position:relative;width:100%;min-width:0;height:32px;min-height:32px;padding:4px 8px;border:1px solid var(--theme-line-accent,#737be0);border-radius:8px;background:var(--accent);color:var(--theme-text-on-accent,#fff);text-align:center;font:inherit;font-size:12px;font-weight:600;line-height:20px;box-shadow:none;transition:background .15s,border-color .15s}
+.app-update-sidebar-button .icon{flex:none;width:20px;height:20px;stroke-width:1.65}
+.app-update-sidebar-label{max-width:100%;min-width:0;font:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root[data-theme] .app-update-sidebar-button:hover:not(:disabled){background:var(--theme-primary,#555dc8)}
 .app-update-sidebar-button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.app-update-sidebar-button[data-state="updating"]::after{animation:update-breathe 1.6s ease-in-out infinite}
 .app-update-sidebar-button[hidden]{display:none}
 .sidebar-collapsed .sidebar .sidebar-footer{grid-template-columns:42px;justify-items:center}
-.sidebar-collapsed .sidebar .app-update-sidebar-button{justify-self:center}
+.sidebar-collapsed .sidebar .app-update-sidebar-button{justify-self:center;width:42px;padding-inline:8px}
+.sidebar-collapsed .sidebar .app-update-sidebar-label{display:none}
+@media(pointer:coarse){.app-update-sidebar-button{height:38px;min-height:38px}}
 
 .app-update-heading{display:flex;align-items:center;gap:9px}
 .app-update-versions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px 16px;margin:0 0 18px}
@@ -43,8 +43,6 @@
 .app-update-dialog .icon-button{flex:none}
 .app-update-release-meta{font-size:11px;line-height:1.7;color:var(--muted);margin:5px 0 0}
 .app-update-notes{max-height:35dvh;min-height:64px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.8;padding:16px 18px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
-.app-update-release-link{display:inline-flex;align-items:center;gap:5px;margin-top:12px;color:var(--accent-ink);font-size:11px;text-decoration:none}
-.app-update-release-link:hover{text-decoration:underline}
 .app-update-dialog .app-update-transition-note{font-size:12px;line-height:1.85;margin:20px 0 0;color:var(--ink)}
 .app-update-dialog .app-update-install-note{font-size:11px;line-height:1.8;color:var(--muted);margin:7px 0 0}
 .app-update-dialog-state .text-button{font-size:11px;margin-top:6px}
@@ -58,7 +56,7 @@
 .app-update-progress-wrap progress::-webkit-progress-value{border-radius:999px;background:var(--accent)}
 .app-update-progress-wrap progress::-moz-progress-bar{border-radius:999px;background:var(--accent)}
 .app-update-progress-wrap span{display:block;margin-top:7px;color:var(--muted);font-size:11px}
-.app-update-notes:focus-visible,.app-update-dialog a:focus-visible,.app-update-auto input:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.app-update-notes:focus-visible,.app-update-auto input:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 .app-update-offer-intro{margin:-4px 0 17px;font-size:12px;line-height:1.8;color:var(--muted)}
 .app-update-dialog[data-offer="startup"] .app-update-release-meta{color:var(--accent-ink)}
 .app-update-dialog footer #app-update-dismiss{min-width:88px;padding:9px 13px;border:1px solid transparent;border-radius:10px;color:var(--muted)}
@@ -67,7 +65,7 @@
 
 /* Keep a progress surface until the draft-capture modal replaces it. */
 .app-update-dialog[data-progress="true"]{width:min(440px,calc(100vw - 32px))}
-.app-update-dialog[data-progress="true"] :is(.app-update-notes,.app-update-release-link,.app-update-offer-intro,.app-update-transition-note,#app-update-install){display:none}
+.app-update-dialog[data-progress="true"] :is(.app-update-notes,.app-update-offer-intro,.app-update-transition-note,#app-update-install){display:none}
 .app-update-dialog[data-progress="true"] .app-update-mark>.icon{display:none}
 .app-update-dialog[data-progress="true"] .app-update-mark>.update-spinner{display:block}
 .app-update-dialog[data-progress="true"] .app-update-status{margin:0;font-size:13px;line-height:1.75}
@@ -87,7 +85,6 @@
 .app-update-activity p{font-size:11px;color:var(--muted);line-height:1.6;margin:3px 0 0;overflow-wrap:anywhere}
 .app-update-activity .text-button{flex:none;font-size:11px;padding:6px;color:var(--accent-ink)}
 @keyframes update-spin{to{transform:rotate(360deg)}}
-@keyframes update-breathe{50%{opacity:.35}}
-@media(prefers-reduced-motion:reduce){.update-spinner,.app-update-sidebar-button[data-state="updating"]::after{animation:none}.app-update-sidebar-button::before{transition:none}}
+@media(prefers-reduced-motion:reduce){.update-spinner{animation:none}.app-update-sidebar-button{transition:none}}
 @media(max-width:480px){.app-update-dialog{padding:20px}.app-update-dialog footer{gap:9px}.app-update-notes{padding:13px;max-height:32dvh}.app-update-dialog footer .app-update-install{flex:1}.app-update-activity{right:16px;bottom:16px}.app-update-stages{gap:5px}.app-update-stages li{font-size:9px;gap:4px}}
-@media(forced-colors:active){.app-update-badge,.app-update-install,.app-update-notes,.app-update-dialog{border:1px solid ButtonBorder;box-shadow:none}.app-update-sidebar-button{color:ButtonText}.app-update-mark,.app-update-activity,.app-update-sidebar-button::before{background:Canvas;border-color:ButtonText}.app-update-sidebar-button::after{background:Highlight}.app-update-sidebar-button:hover:not(:disabled){color:HighlightText}.app-update-sidebar-button:hover:not(:disabled)::before{background:Highlight;border-color:Highlight}.app-update-sidebar-button:focus-visible{outline-color:Highlight}.update-spinner{border-color:GrayText;border-top-color:Highlight}.app-update-stages li[data-state="active"]::before{border-color:Highlight}.app-update-stages li[data-state="done"]::before{border:1px solid ButtonText}}
+@media(forced-colors:active){.app-update-badge,.app-update-install,.app-update-notes,.app-update-dialog{border:1px solid ButtonBorder;box-shadow:none}.app-update-sidebar-button{background:ButtonFace;color:ButtonText;border-color:ButtonBorder}.app-update-mark,.app-update-activity{background:Canvas;border-color:ButtonText}:root[data-theme] .app-update-sidebar-button:hover:not(:disabled){background:Highlight;color:HighlightText;border-color:Highlight}.app-update-sidebar-button:focus-visible{outline-color:Highlight}.update-spinner{border-color:GrayText;border-top-color:Highlight}.app-update-stages li[data-state="active"]::before{border-color:Highlight}.app-update-stages li[data-state="done"]::before{border:1px solid ButtonText}}

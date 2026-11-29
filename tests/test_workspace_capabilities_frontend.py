@@ -288,15 +288,15 @@ class WorkspaceCapabilitiesFrontendTests(unittest.TestCase):
           assert.equal($('chat-title').textContent,'스킬과 기능');
           assert.match($('capabilities-kind-description').textContent,/업무 절차/);
           for(const [type,label,meaning,canonical] of [
-            ['tools','실행 기능','개별 동작','Read'],
-            ['mcp','연결된 기능(MCP)','기능 묶음','synthetic-server'],
+            ['tools','실행 기능','동작','Read'],
+            ['mcp','연결된 기능(MCP)','연결하는 기능','synthetic-server'],
             ['commands','빠른 요청(/명령)','/이름','/test-command']]){
             $('capabilities-'+type+'-tab').onclick();
             assert.ok($('capabilities-'+type+'-tab').attributes['aria-label'].startsWith(label+' · '));
             assert.ok($('capabilities-kind-description').textContent.includes(meaning));
             assert.ok(flatText($('capabilities-list')).includes(canonical));
           }
-          assert.match($('capabilities-kind-description').textContent,/실행 명령.*달라요/);
+          assert.match($('capabilities-kind-description').textContent,/입력창에서/);
           assert.match($('capabilities-installed-note').textContent,/자동으로 요청을 보내지/);
           assert.equal(calls.length,1);assert.equal(calls[0].body,undefined);
         })()""")
@@ -737,7 +737,9 @@ class WorkspaceCapabilitiesFrontendTests(unittest.TestCase):
           },installed:{state:'unavailable',skills:[]}});
           WorkspaceCapabilities.open();await flush();
           assert.match($('capabilities-empty').textContent,/전달받지 못/);
-          assert.match($('capabilities-warning').textContent,/없다는 뜻은 아닙니다/);
+          assert.match($('capabilities-empty').textContent,/없다는 뜻은 아닙니다/);
+          assert.equal($('capabilities-warning').hidden,true);
+          assert.equal($('capabilities-overview').textContent,'목록 미확인');
           assert.equal($('capabilities-skills-tab').querySelector('[data-count]').textContent,'CLI 미제공');
           $('capabilities-tools-tab').onclick();
           assert.match($('capabilities-empty').textContent,/목록이 비어/);
@@ -908,9 +910,10 @@ class WorkspaceCapabilitiesFrontendTests(unittest.TestCase):
           for(const type of ['tools','mcp','commands']){
             $('capabilities-'+type+'-tab').onclick();
             assert.equal($('capabilities-'+type+'-tab').querySelector('[data-count]').textContent,'1');
-            assert.match(flatText($('capabilities-summary')),/연결 기준 · 업무 A/);
+            assert.match($('capabilities-context').textContent,/기준 업무: 업무 A/);
+            assert.match(flatText($('capabilities-summary')),/폴더.*fixture.*A/);
           }
-          assert.match($('capabilities-context').textContent,/공통 설치 스킬.*연결 근거: 업무 A/);
+          assert.match($('capabilities-context').textContent,/공통 설치 스킬.*기준 업무: 업무 A/);
           assert.ok(calls.every(call=>call.body===undefined));assert.equal(active.id,'A');
         })()""")
 
@@ -1044,7 +1047,7 @@ class WorkspaceCapabilitiesFrontendTests(unittest.TestCase):
           const count=calls.length;WorkspaceCapabilities.contextChanged();await flush();
           await $('capabilities-refresh').onclick();
           assert.equal(calls.length,count+1);assert.match(calls.at(-1),/id=A$/);
-          assert.match($('capabilities-context').textContent,/연결 근거: 업무 A/);
+          assert.match($('capabilities-context').textContent,/기준 업무: 업무 A/);
           sessions=sessions.filter(item=>item.id!=='A');
           WorkspaceCapabilities.contextChanged();await flush();
           assert.match(calls.at(-1),/id=A2$/);

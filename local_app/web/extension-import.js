@@ -6,9 +6,9 @@
   let phase = "idle", review = null, external = false;
   const busy = () => phase !== "idle";
   const available = () => !stopped && !hooks?.isClosed?.();
-  const message = (id, text) => { $(id).textContent = text; $(id).hidden = !text; };
+  const message = (id, text) => { const node=$(id);if(node){node.textContent=text;node.hidden=!text;} };
   function controls() {
-    $("extension-import-open").disabled = busy() || !available();
+    if($("extension-import-open"))$("extension-import-open").disabled = busy() || !available();
     $("extension-import-confirm").disabled = phase !== "review";
     $("extension-import-cancel").disabled = phase === "installing";
     $("extension-import-close").disabled = phase === "installing";
@@ -27,7 +27,7 @@
     if ($("extension-import-dialog").open) $("extension-import-dialog").close();
     controls();
     void discard(token);
-    if (available() && $("settings-dialog").open) $("extension-import-open").focus({preventScroll:true});
+    if (available() && $("settings-dialog").open) ($("extension-import-open")||$("settings-close"))?.focus({preventScroll:true});
   }
   function renderReview(result) {
     $("extension-import-name").textContent = result.extension.name;
@@ -118,7 +118,7 @@
       phase = "idle";
       $("extension-import-dialog").close();
       controls();
-      if ($("settings-dialog").open) $("extension-import-open").focus({preventScroll:true});
+      if ($("settings-dialog").open) ($("extension-import-open")||$("settings-close"))?.focus({preventScroll:true});
     } catch (error) {
       // A lost confirm response is ambiguous: never resubmit automatically.
       // A new explicit import obtains a fresh preview of the installed state.

@@ -118,7 +118,7 @@ function renderStopFeedback(){
   if(stopState()==="failed")error("이전 작업의 중지를 확인하지 못했어요. 작성한 요청은 그대로 보관했습니다. 중지 상태를 정리한 뒤 직접 다시 보내 주세요.","stop");
   else if(stopNoticeOwner)error("");
 }
-let managedRootChoice = null, folderChoiceGeneration = 0;
+let managedRootChoice = null, folderChoiceGeneration = 0, folderContext = null, trustedFolderScope = null;
 let previewContext = null, previewGeneration = 0, previewData = null;
 let attachmentPicking = false, pathInputContext = null;
 let choiceView = null, choiceSubmission = null, modelChanging = false, permissionChanging = false, effortChanging = false, connectionPreparing = false;
@@ -764,7 +764,11 @@ function boundConversation(keep,updateHistory=true){
     if(count>CONVERSATION_MESSAGE_LIMIT)discard(node);
   }
   if(removed&&!conversation.querySelector(".conversation-limit"))conversation.prepend(el("p","최근 대화 일부만 표시하고 있어요. 표시 범위는 최대 150개 메시지·50만 자이며 Claude 기록은 변경하지 않아요.","message-interrupted conversation-limit"));
-  if(removed)globalThis.WorkspaceRequestTiming?.prune();
+  if(removed){
+    globalThis.WorkspaceRequestTiming?.prune();
+    globalThis.WorkspaceExecutionView?.syncActivityVisibility?.();
+    globalThis.WorkspaceProgressView?.activityChanged?.();
+  }
   if(updateHistory&&Array.isArray(active?.messages)){
     const messages=active.messages.slice(-CONVERSATION_MESSAGE_LIMIT).map(message=>typeof message.text==="string"&&message.text.length>MESSAGE_TEXT_LIMIT?{...message,text:message.text.slice(0,MESSAGE_TEXT_LIMIT),uiTruncated:true}:message);
     const size=message=>String(message.text||"").length+(Array.isArray(message.files)?message.files:[]).reduce((sum,path)=>sum+String(path).length,0);
@@ -784,7 +788,7 @@ function mountMessage(message){
   const raw=String(message.text||""),text=raw.slice(0,MESSAGE_TEXT_LIMIT),truncated=!!message.uiTruncated||raw.length>MESSAGE_TEXT_LIMIT;
   const sk=streamKey(message),existing=message.messageId?streaming.get(sk):null;
   if(existing){renderBoundedMessageText(existing.querySelector(".message-body"),text,message.role);existing.classList.remove("streaming");delete existing.dataset.streamText;delete existing.dataset.streamTruncated;existing.dataset.messageSize=String(text.length);if(message.runId)existing.dataset.runId=message.runId;streaming.delete(sk);messageTruncation(existing,truncated);return existing;}
-  const article=el("article",null,`message ${message.role}`),fileText=Array.isArray(message.files)?message.files.slice(0,12).map(basename).join(" · "):"";article.dataset.messageSize=String(text.length+fileText.length);const label=el("div",message.role==="user"?"나":"AX Workspace","message-label");if(message.source==="claude")label.append(el("span","다른 곳에서 이어 쓴 대화","message-external-source"));article.append(label);const body=el("div",null,"message-body");if(message.role!=="user" || !globalThis.WorkspaceRowDrafts?.renderSent?.(body,text))renderBoundedMessageText(body,text,message.role);article.append(body);if(fileText){if(globalThis.WorkspaceRichContent&&!message.pending)WorkspaceRichContent.files(article,message.files,{sessionId:active?.id,workspace:active?.workspace});else article.append(el("div",fileText,"message-files"));}if(message.role==="user")renderAttachmentReads(article,message.attachmentReads);article.dataset.runId=message.runId||"";messageTruncation(article,truncated);$("conversation").append(article);return article;
+  const article=el("article",null,`message ${message.role}`),fileText=Array.isArray(message.files)?message.files.slice(0,12).map(basename).join(" · "):"";article.dataset.messageSize=String(text.length+fileText.length);const label=el("div",message.role==="user"?"나":"AX Workspace","message-label");if(message.source==="claude")label.append(el("span","다른 곳에서 이어 쓴 대화","message-external-source"));article.append(label);const body=el("div",null,"message-body");if(message.role!=="user" || !globalThis.WorkspaceRowDrafts?.renderSent?.(body,text))renderBoundedMessageText(body,text,message.role);article.append(body);if(fileText){if(globalThis.WorkspaceRichContent&&!message.pending)WorkspaceRichContent.files(article,message.files,{sessionId:active?.id,workspace:active?.workspace});else article.append(el("div",fileText,"message-files"));}if(message.role==="user"){renderAttachmentReads(article,message.attachmentReads);article.dataset.navPreview=(text.slice(0,120).replace(/\s+/g," ").trim()||fileText||"첨부 자료 요청").slice(0,120);}article.dataset.runId=message.runId||"";messageTruncation(article,truncated);$("conversation").append(article);return article;
 }
 function renderMessage(message){
   const article=mountMessage(message);
@@ -859,6 +863,7 @@ function permissionNotice(){return [active?.permissionDefaultNotice,active?.perm
 function applyPermissionNotices(session){if(!active||!session)return;for(const name of ["permissionDefaultNotice","permissionPreferenceNotice"])if(name in session)active[name]=String(session[name]||"");}
 function effortOptions(){return (Array.isArray(active?.connection?.availableEfforts)?active.connection.availableEfforts:[]).filter(item=>item&&["low","medium","high","xhigh","max"].includes(item.value));}
 function renderConnectionOptions(){
+  if(!$("model-select")||!$("permission-mode-select"))return;
   const model=$("model-select"),previousModel=model.value;model.replaceChildren();const custom=el("option","직접 입력");custom.value="";model.append(custom);
   const seen=new Set();for(const item of modelOptions()){if(seen.has(item.value))continue;seen.add(item.value);const option=el("option",item.displayName||item.value);option.value=item.value;model.append(option);}model.value=seen.has(previousModel)?previousModel:"";
   globalThis.WorkspaceAppearance?.enhanceSelect?.(model);
@@ -867,8 +872,9 @@ function renderConnectionOptions(){
   for(const item of permissionOptions()){const option=el("option",item.displayName||item.value);option.value=item.value;mode.append(option);}mode.value=permissionOptions().some(item=>item.value===previousMode)?previousMode:"";
   globalThis.WorkspaceAppearance?.enhanceSelect?.(mode);
 }
-function updateModelControls(){const capable=!!active?.connection?.capabilities?.setModel,disabled=connectionLocked()||!capable;$("model-apply").disabled=disabled;$("model-reset").disabled=disabled||(!active?.modelOverride&&!hasControlRestoreIssue("model"));$("model-input").disabled=disabled;$("model-select").disabled=disabled;$("model-message").textContent=modelChanging?"모델 변경을 확인하고 있어요.":!active?"업무를 시작하면 이 대화에서 사용할 모델을 확인할 수 있어요.":!capable?"현재 연결에서 모델 변경을 확인하지 못했어요. 기존 모델을 그대로 사용합니다.":busyStates.has(active.state)?"진행 중인 요청이 끝나면 모델을 바꿀 수 있어요.":`현재: ${active.connection?.model||"기존 모델"} · 이 연결에만 적용하며 Claude 기본 설정은 바꾸지 않아요.`;}
+function updateModelControls(){if(!$("model-apply"))return;const capable=!!active?.connection?.capabilities?.setModel,disabled=connectionLocked()||!capable;$("model-apply").disabled=disabled;$("model-reset").disabled=disabled||(!active?.modelOverride&&!hasControlRestoreIssue("model"));$("model-input").disabled=disabled;$("model-select").disabled=disabled;$("model-message").textContent=modelChanging?"모델 변경을 확인하고 있어요.":!active?"업무를 시작하면 이 대화에서 사용할 모델을 확인할 수 있어요.":!capable?"현재 연결에서 모델 변경을 확인하지 못했어요. 기존 모델을 그대로 사용합니다.":busyStates.has(active.state)?"진행 중인 요청이 끝나면 모델을 바꿀 수 있어요.":`현재: ${active.connection?.model||"기존 모델"} · 이 연결에만 적용하며 Claude 기본 설정은 바꾸지 않아요.`;}
 function updatePermissionControls(){
+  if(!$("permission-mode-select"))return;
   const info=active?.connection,capable=info?.capabilities?.setPermissionMode===true,locked=permissionConnectionLocked();
   $("permission-mode-select").disabled=$("permission-mode-apply").disabled=locked||!capable;
   $("permission-mode-reset").disabled=locked||(!info?.permissionModeOverride&&!hasControlRestoreIssue("permissionMode"))||info?.permissionModeResetAvailable===false||(busyStates.has(active?.state)&&info?.permissionModeResetRequiresReconnect===true);
@@ -898,7 +904,7 @@ function renderRequestRecovery(){
   box.replaceChildren();box.dataset.runId=`${sid}:${run}`;
   const copy=el("div",null,"request-recovery-copy");
   copy.append(el("strong","이전 요청의 완료 기록을 확인하지 못했어요"),el("p","대화와 파일을 확인한 뒤 계속 요청해 주세요. 이전 요청은 자동으로 다시 보내지 않습니다."));
-  const actions=el("div",null,"request-recovery-actions"),progress=el("button","진행 내용 보기","text-button");progress.type="button";
+  const actions=el("div",null,"request-recovery-actions"),progress=el("button","요청 기록 보기","text-button");progress.type="button";
   progress.onclick=()=>{if(active?.id===sid)globalThis.WorkspaceProgressView?.open(run);};actions.append(progress);
   if(!isGeneralChat()){const files=el("button","자료에서 파일 확인","text-button");files.type="button";files.onclick=()=>{if(active?.id===sid){setPanel("sources");globalThis.WorkspaceLayout?.openInspector();refreshFiles("");}};actions.append(files);}
   box.append(copy,actions);
@@ -939,7 +945,7 @@ async function submitWorkspaceChoice(answer,expectedKey){
     const response=await api("/api/choice",{id:sid,choiceId:view.choiceId,...answer});answeredChoices.add(view.key);
     if(active?.id===sid&&selectionGeneration===ticket){
       const message=[...(response.session?.messages||[])].reverse().find(item=>item.role==="user");
-      if(message&&anchor.dataset.recoveredConfirmed!=="true"){anchor.hidden=false;anchor.append(el("div","나","message-label"));const body=el("div",null,"message-body");renderText(body,message.text);anchor.append(body);}else anchor.remove();
+      if(message&&anchor.dataset.recoveredConfirmed!=="true"){anchor.hidden=false;anchor.append(el("div","나","message-label"));const body=el("div",null,"message-body");renderText(body,message.text);anchor.append(body);anchor.dataset.navPreview=String(message.text||"선택한 답변").slice(0,120).replace(/\s+/g," ").trim();globalThis.WorkspaceConversationNav?.refresh();}else anchor.remove();
       if(active.choice?.id===view.choiceId)active.choice=null;renderWorkspaceChoice();
     }
   }catch(e){anchor.remove();if(active?.id===sid&&selectionGeneration===ticket)error(e.message);}
@@ -1017,6 +1023,16 @@ function setPendingSelection(request){
   status.hidden=!request;
   $("task-view").setAttribute("aria-busy",String(!!request));
   for(const node of [$("task-view"),document.querySelector(".composer-wrap"),document.querySelector(".topbar-context"),$("source-panel"),$("results-panel"),$("result-explorer"),$("restart-connection"),$("workspace-button"),$("progress-open")])if(node)node.inert=!!request;
+}
+function cancelPendingSessionSelection(){
+  const request=pendingSelection;if(!request)return;
+  // A new-task dialog keeps the current task. Invalidate even an HTTP reply
+  // that ignores abort, then resume the view suspended by selectSession.
+  selectionGeneration++;request.controller.abort();setPendingSelection(null);renderSessions();
+  if(active&&!appClosed){
+    globalThis.WorkspaceResultReceipts?.resume(request.receiptView);
+    pollController=new AbortController();poll(active.id,active.seq||0,pollController.signal);
+  }
 }
 async function selectSession(id,{keepDraft=false,canActivate=null}={}){
   if(appClosed)return false;
@@ -1692,8 +1708,15 @@ async function preview(path, {view, opener = document.activeElement, referenceRe
   }
   if (!useExplorer) showDialog("preview-dialog");
 }
+function folderScope(){
+  const resume=$("folder-form").dataset.resume==="yes",managed=!resume&&$("folder-mode-new").checked;
+  const path=managed?managedRootChoice||boot.managedWorkspaceRoot||"":$("folder-input").value.trim();
+  return JSON.stringify([resume,managed,path,resume?active?.id:null,resume?active?.workspace:null]);
+}
+function clearFolderTrust(){trustedFolderScope=null;$("trust").checked=false;}
+function folderLocationChanged(){if(trustedFolderScope!==folderScope())clearFolderTrust();}
 function folderMode(){const managed=$("folder-mode-new").checked;$("folder-existing-fields").hidden=managed;$("folder-new-fields").hidden=!managed;$("folder-input").required=!managed;$("new-workspace-location").textContent=managedRootChoice||boot.managedWorkspaceRoot||boot.workspaceLocationError||"저장 위치를 선택해 주세요.";$("managed-location-note").textContent="이 위치 아래에 이번 업무 전용 폴더를 만듭니다. 기존 업무는 이동하지 않아요.";}
-function chooseFolder(resume=false){if(appClosed)return;if(isGeneralChat())return ensureChatSession();$("import-open").hidden=resume;$("folder-title").textContent=resume?"이전 업무 폴더에서 이어갈까요?":"새 업무를 시작해 볼까요?";$("folder-description").textContent=resume?"기존 대화와 폴더를 그대로 사용합니다. 이 폴더의 Claude 설정·후크·MCP 실행을 확인해 주세요.":"이름을 정하면, 대화와 결과를 함께 모아둘게요.";$("folder-dialog").setAttribute("aria-label",resume?"기존 업무 폴더 확인":"새 업무 시작");$("confirm-folder-label").textContent=resume?"확인하고 이어가기":"업무 시작";folderChoiceGeneration++;$("confirm-folder").disabled=false;$("confirm-folder").setAttribute("aria-busy","false");managedRootChoice=null;$("folder-input").value=active?.workspace||boot.defaultWorkspace||"";$("trust").checked=false;$("folder-form").dataset.resume=resume?"yes":"no";$("folder-form").dataset.afterTrust="";$("folder-input").readOnly=resume;$("browse-folder").disabled=resume;$("choose-managed").disabled=resume;$("folder-mode-new").disabled=$("folder-mode-existing").disabled=resume;$("folder-mode-new").checked=!resume;$("folder-mode-existing").checked=resume;$("task-name").value=resume?active.title:"";$("task-name").disabled=resume;folderMode();showDialog("folder-dialog");}
+function chooseFolder(resume=false,{fresh=false}={}){if(appClosed)return;if(isGeneralChat())return ensureChatSession();folderContext={id:active?.id||null,generation:selectionGeneration,fresh};$("import-open").hidden=resume;$("folder-title").textContent=resume?"이전 업무 폴더에서 이어갈까요?":"새 업무를 시작해 볼까요?";$("folder-description").textContent=resume?"기존 대화와 폴더를 그대로 사용합니다. 이 폴더의 Claude 설정·후크·MCP 실행을 확인해 주세요.":"업무를 시작할 폴더를 고르세요.";$("folder-dialog").setAttribute("aria-label",resume?"기존 업무 폴더 확인":"새 업무 시작");$("confirm-folder-label").textContent=resume?"확인하고 이어가기":"업무 시작";folderChoiceGeneration++;$("confirm-folder").disabled=false;$("confirm-folder").setAttribute("aria-busy","false");managedRootChoice=null;$("folder-input").value=(!fresh&&active?.workspace)||boot.defaultWorkspace||"";clearFolderTrust();$("folder-form").dataset.resume=resume?"yes":"no";$("folder-form").dataset.afterTrust="";$("folder-input").readOnly=resume;$("browse-folder").disabled=resume;$("choose-managed").disabled=resume;$("folder-mode-new").disabled=$("folder-mode-existing").disabled=resume;$("folder-mode-new").checked=!resume;$("folder-mode-existing").checked=resume;$("task-name").value=resume?active.title:"";$("task-name").disabled=resume;folderMode();showDialog("folder-dialog");}
 async function submit(){
   if(pendingSelection)return;
   if(active&&taskOperations.get(active.id)?.has("session-sync"))return;
@@ -1770,7 +1793,12 @@ $("folder-form").onsubmit=async e=>{
   if(e.submitter?.value!=="ok")return;
   e.preventDefault();
   const form=$("folder-form"),dialog=$("folder-dialog"),button=e.submitter;
+  const origin=folderContext;
+  if(!dialog.open||appClosed||!origin||origin.id!==(active?.id||null)||origin.generation!==selectionGeneration)return;
   if(!$("trust").checked||button.disabled)return;
+  if(trustedFolderScope!==folderScope()){
+    clearFolderTrust();toast("업무 위치가 바뀌었어요. 폴더를 다시 확인하고 신뢰를 선택해 주세요.");$("trust").focus();return;
+  }
   const resume=form.dataset.resume==="yes",afterTrust=form.dataset.afterTrust,label=$("confirm-folder-label").textContent;
   const trustContext={id:active?.id,generation:selectionGeneration,folderGeneration:folderChoiceGeneration};
   const sameDialog=()=>trustContext.folderGeneration===folderChoiceGeneration&&dialog.open&&!appClosed;
@@ -1781,14 +1809,20 @@ $("folder-form").onsubmit=async e=>{
       if(!sameDialog()||active?.id!==trustContext.id||selectionGeneration!==trustContext.generation)return;
       active.trusted=true;
     }else{
-      const draft={text:composerText(),attachments:[...attachments]},managed=$("folder-mode-new").checked;
+      const draft=origin.fresh?{text:"",attachments:[]}:{text:composerText(),attachments:[...attachments]},managed=$("folder-mode-new").checked;
       if(managed&&!managedRootChoice&&!boot.managedWorkspaceRoot)throw Error("새 업무를 저장할 위치를 먼저 선택해 주세요.");
       const item=await api("/api/create",{workspace:managed?undefined:$("folder-input").value,managed,managedRoot:managed?managedRootChoice||undefined:undefined,title:$("task-name").value.trim()||undefined,trusted:true});
       sessions.unshift(item);drafts.set(item.id,draft);renderSessions();
       if(!sameDialog()||selectionGeneration!==trustContext.generation)return;
       $("confirm-folder-label").textContent="업무 여는 중…";
-      if(!await selectSession(item.id,{canActivate:sameDialog})||!sameDialog())return;
-      drafts.delete("home");
+      try{if(!await selectSession(item.id,{canActivate:sameDialog})||!sameDialog())return;}
+      catch(e){
+        if(sameDialog()&&(active?.id||null)===origin.id&&selectionGeneration===trustContext.generation+1){
+          dialog.close();toast("업무는 만들어졌지만 열지 못했어요. 목록에서 다시 선택해 주세요. "+e.message);
+        }
+        throw e;
+      }
+      if(!origin.id)drafts.delete("home");
     }
     dialog.close();
     if(afterTrust==="choice"){renderWorkspaceChoice();toast("폴더 확인을 마쳤어요. 원하는 디자인을 선택해 주세요.");}
@@ -1800,14 +1834,16 @@ $("folder-form").onsubmit=async e=>{
   }catch(e){if(sameDialog())toast(e.message);}
   finally{if(trustContext.folderGeneration===folderChoiceGeneration){button.disabled=false;button.setAttribute("aria-busy","false");$("confirm-folder-label").textContent=label;}}
 };
-$("folder-mode-new").onchange=$("folder-mode-existing").onchange=folderMode;
-async function browseWorkspace(managed){const button=$(managed?"choose-managed":"browse-folder"),label=button.textContent,ticket=folderChoiceGeneration;button.disabled=true;button.textContent="선택 창 열림…";try{const initial=managed?managedRootChoice||boot.defaultWorkspace:$("folder-input").value||boot.defaultWorkspace;const options={kind:"folder",initialDirectory:initial||undefined};const d=await (globalThis.WorkspacePathPicker?WorkspacePathPicker.open(options):api("/api/pick",options));if(ticket!==folderChoiceGeneration||!$("folder-dialog").open)return;if(d.paths.length){if(managed){managedRootChoice=d.paths[0];folderMode();}else $("folder-input").value=d.paths[0];$("trust").checked=false;}}catch(e){toast(e.message);}finally{button.textContent=label;button.disabled=$("folder-form").dataset.resume==="yes";if($("folder-dialog").open&&ticket===folderChoiceGeneration)button.focus();}}
+$("trust").onchange=()=>{trustedFolderScope=$("trust").checked?folderScope():null;};
+$("folder-input").oninput=folderLocationChanged;
+$("folder-mode-new").onchange=$("folder-mode-existing").onchange=()=>{folderLocationChanged();folderMode();};
+async function browseWorkspace(managed){const button=$(managed?"choose-managed":"browse-folder"),label=button.textContent,ticket=folderChoiceGeneration;button.disabled=true;button.textContent="선택 창 열림…";try{const initial=managed?managedRootChoice||boot.defaultWorkspace:$("folder-input").value||boot.defaultWorkspace;const options={kind:"folder",initialDirectory:initial||undefined};const d=await (globalThis.WorkspacePathPicker?WorkspacePathPicker.open(options):api("/api/pick",options));if(ticket!==folderChoiceGeneration||!$("folder-dialog").open)return;if(d.paths.length){if(managed){managedRootChoice=d.paths[0];folderMode();}else $("folder-input").value=d.paths[0];clearFolderTrust();}}catch(e){toast(e.message);}finally{button.textContent=label;button.disabled=$("folder-form").dataset.resume==="yes";if($("folder-dialog").open&&ticket===folderChoiceGeneration)button.focus();}}
 $("browse-folder").onclick=()=>browseWorkspace(false);
 $("choose-managed").onclick=()=>browseWorkspace(true);
 $("attach").onclick=async()=>{if(attachmentPicking||sending||choiceSubmission||appClosed)return;if(isGeneralChat()){$("chat-file-input").click();return;}const ticket=selectionGeneration,sid=active?.id||null;attachmentPicking=true;$("attach").disabled=true;try{toast("파일 선택 창을 열고 있어요.");const options={kind:"files",initialDirectory:active?.workspace||boot.defaultWorkspace,existingPaths:[...attachments]};const d=await (globalThis.WorkspacePathPicker?WorkspacePathPicker.open(options):api("/api/pick",{kind:"files"}));if(ticket!==selectionGeneration||sid!==(active?.id||null)||appClosed)return;attachments=[...new Set([...attachments,...d.paths])].slice(0,12);renderAttachments();saveDraft();}catch(e){if(ticket===selectionGeneration&&sid===(active?.id||null))error(e.message);}finally{attachmentPicking=false;setStatus(active?.state||"idle");}};
 $("path-form").onsubmit=e=>{if(appClosed||e.submitter?.value!=="ok")return;if(!pathInputContext||pathInputContext.id!==(active?.id||null)||pathInputContext.generation!==selectionGeneration)return;const p=$("path-input").value.trim().replace(/^"|"$/g,"");if(p)attachments=[...new Set([...attachments,p])].slice(0,12);renderAttachments();saveDraft();$("path-input").value="";};
 $("tasks-open").onclick=()=>{$("task-search").value="";showDialog("tasks-dialog");$("task-search").focus();};$("tasks-close").onclick=()=>$("tasks-dialog").close();$("task-search").oninput=renderAllSessions;$("tasks-dialog").onclose=()=>{if(!$("tasks-dialog").open)$("all-sessions").replaceChildren();};
-$("new-chat").onclick=()=>{showHome(true);modeViews[currentMode].selected=null;persistMode();if(!isGeneralChat())chooseFolder();else $("prompt").focus();};$("home-button").onclick=event=>{event.preventDefault();showHome();modeViews[currentMode].selected=null;persistMode();};$("session-search").oninput=()=>{modeViews[currentMode].search=$("session-search").value;renderSessions();};
+$("new-chat").onclick=()=>{if(!isGeneralChat()){cancelPendingSessionSelection();return chooseFolder(false,{fresh:true});}showHome(true);modeViews[currentMode].selected=null;persistMode();$("prompt").focus();};$("home-button").onclick=event=>{event.preventDefault();showHome();modeViews[currentMode].selected=null;persistMode();};$("session-search").oninput=()=>{modeViews[currentMode].search=$("session-search").value;renderSessions();};
 $("mode-chat").onclick=()=>switchMode("chat");$("mode-work").onclick=()=>switchMode("work");
 $("chat-file-input").onchange=event=>{const files=[...event.target.files];event.target.value="";void globalThis.WorkspaceAttachments?.uploadFiles(files);};
 $("choose-folder").onclick=$("workspace-button").onclick=$("workspace-summary").onclick=()=>chooseFolder(!!active);
@@ -1934,7 +1970,7 @@ function renderExtensionWarning(){
   extensionWarningElement.id="extension-install-warning";extensionWarningElement.setAttribute("role","status");
   container.prepend(extensionWarningElement);
 }
-function openSettings(){renderExtensionWarning();$("hide-window").hidden=boot.window?.hideSupported!==true;$("window-behavior-note").textContent=boot.window?.hideSupported===true?"창을 닫아도 진행 중인 업무와 예약은 계속됩니다. ‘최소화하기’를 누르면 창을 숨기고 작업 표시줄의 알림 영역(트레이)에서 다시 열 수 있습니다. 작업을 멈추고 앱을 종료하려면 ‘완전히 종료’를 선택하세요.":"창을 닫아도 진행 중인 업무와 예약은 계속됩니다. 실행기로 다시 열 수 있습니다. 작업을 멈추고 앱을 종료하려면 ‘완전히 종료’를 선택하세요.";$("model-input").value=active?.modelOverride||"";renderConnection(active?.connection);$("model-select").value=modelOptions().some(item=>item.value===$("model-input").value)?$("model-input").value:"";$("permission-mode-select").value=active?.connection?.permissionModeOverride||"";updatePermissionControls();showDialog("settings-dialog");globalThis.WorkspaceAppUpdates?.settingsOpened();}
+function openSettings(){renderExtensionWarning();$("hide-window").hidden=boot.window?.hideSupported!==true;renderConnection(active?.connection);showDialog("settings-dialog");globalThis.WorkspaceAppUpdates?.settingsOpened();}
 globalThis.WorkspaceErrorHelp?.bindShell?.({
   api:(...args)=>api(...args), toast, openSettings,
   context:()=>({version:boot.workspaceVersion,build:boot.buildIdentity,root:boot.appRoot,demo:boot.demo}),
@@ -2054,15 +2090,15 @@ async function setModel(model){
   const operation=beginTaskOperation("model",id);setStatus(active.state);let failure="";
   try{
     const response=await api("/api/model",{id,model});if(!stillCurrent())return null;
-    applyConnectionState(response);renderConnection(active.connection);$("model-input").value=active.modelOverride||"";
-    $("model-select").value=modelOptions().some(item=>item.value===$("model-input").value)?$("model-input").value:"";
+    applyConnectionState(response);renderConnection(active.connection);
+    if($("model-input")){ $("model-input").value=active.modelOverride||"";$("model-select").value=modelOptions().some(item=>item.value===$("model-input").value)?$("model-input").value:""; }
     toast("이 연결의 모델을 변경했어요. 기존 기본 설정은 유지됩니다.");return {ok:true,response};
   }catch(e){if(!stillCurrent())return null;failure=e.message;return {ok:false,error:failure};}
-  finally{endTaskOperation(operation);setStatus(active?.state||"idle");if(stillCurrent()&&failure)$("model-message").textContent=failure;}
+  finally{endTaskOperation(operation);setStatus(active?.state||"idle");if(stillCurrent()&&failure&&$("model-message"))$("model-message").textContent=failure;}
 }
-$("model-apply").onclick=()=>{const model=$("model-input").value.trim();if(!model)return toast("회사에서 사용할 수 있는 모델 이름을 입력해 주세요.");setModel(model);};$("model-reset").onclick=()=>setModel(null);
-$("model-select").onchange=()=>{if($("model-select").value)$("model-input").value=$("model-select").value;else $("model-input").focus();};
-$("model-input").oninput=()=>{$("model-select").value=modelOptions().some(item=>item.value===$("model-input").value)?$("model-input").value:"";};
+if($("model-apply"))$("model-apply").onclick=()=>{const model=$("model-input").value.trim();if(!model)return toast("회사에서 사용할 수 있는 모델 이름을 입력해 주세요.");setModel(model);};if($("model-reset"))$("model-reset").onclick=()=>setModel(null);
+if($("model-select"))$("model-select").onchange=()=>{if($("model-select").value)$("model-input").value=$("model-select").value;else $("model-input").focus();};
+if($("model-input"))$("model-input").oninput=()=>{$("model-select").value=modelOptions().some(item=>item.value===$("model-input").value)?$("model-input").value:"";};
 async function setPermissionMode(mode,{notifySuccess=true}={}){
   if(permissionConnectionLocked()||(!active?.connection?.capabilities?.setPermissionMode&&mode!==null))return null;
   if(mode!==null)mode=permissionOptionValue(mode);
@@ -2078,14 +2114,14 @@ async function setPermissionMode(mode,{notifySuccess=true}={}){
   const operation=beginTaskOperation("permission",id);setStatus(active.state,$("status-text").textContent,active.lastRunId);let failure="";
   try{
     const response=await api("/api/permission-mode",{id,mode,...(bypassConfirmed?{bypassConfirmed:true}:{})});if(!stillCurrent())return null;
-    applyConnectionState(response);renderConnection(active.connection);$("permission-mode-select").value=active.connection?.permissionModeOverride||"";
+    applyConnectionState(response);renderConnection(active.connection);if($("permission-mode-select"))$("permission-mode-select").value=active.connection?.permissionModeOverride||"";
     if(notifySuccess)toast(response.reconnectRequired?"다음 요청에서 기존 승인 설정으로 다시 연결합니다.":"이 연결의 승인 모드를 변경했어요. 기존 설정은 유지됩니다.");return {ok:true,response};
   }catch(e){if(!stillCurrent())return null;if(e.connection){applyConnectionState(e.connection);renderConnection(active.connection);}failure=e.message;return {ok:false,error:failure};}
-  finally{endTaskOperation(operation);setStatus(active?.state||"idle",$("status-text").textContent,active?.lastRunId);if(stillCurrent()&&failure)$("permission-mode-message").textContent=failure;}
+  finally{endTaskOperation(operation);setStatus(active?.state||"idle",$("status-text").textContent,active?.lastRunId);if(stillCurrent()&&failure&&$("permission-mode-message"))$("permission-mode-message").textContent=failure;}
 }
-$("permission-mode-select").onchange=updatePermissionControls;
-$("permission-mode-apply").onclick=()=>setPermissionMode($("permission-mode-select").value||null);
-$("permission-mode-reset").onclick=()=>setPermissionMode(null);
+if($("permission-mode-select"))$("permission-mode-select").onchange=updatePermissionControls;
+if($("permission-mode-apply"))$("permission-mode-apply").onclick=()=>setPermissionMode($("permission-mode-select").value||null);
+if($("permission-mode-reset"))$("permission-mode-reset").onclick=()=>setPermissionMode(null);
 async function setEffort(effort){
   if(connectionLocked())return null;
   const info=active.connection||{};
@@ -2343,7 +2379,9 @@ globalThis.WorkspaceUpgrade?.attach({
   failed:message=>toast(message),restored:outcome=>toast(outcome?.missingSession?"작성 중이던 내용을 업무 홈에 복원했어요.":"이전 창의 작성 내용과 첨부 자료를 이어서 사용할 수 있어요.")
 });
 globalThis.WorkspaceProgressView?.attach({api:(path,signal)=>api(path,undefined,signal),
-  legacy:(id,runId)=>active?.id===id?(active.toolActivity||[]).filter(row=>!runId||row.runId===runId):[]});
+  legacy:(id,runId)=>active?.id===id?(active.toolActivity||[]).filter(row=>!runId||row.runId===runId):[],
+  executions:(id,runId)=>active?.id===id?(globalThis.WorkspaceExecutionView?.records?.(runId)||(active.executions||[]).filter(row=>!runId||row.runId===runId)):[],
+  isRunning:(id,runId)=>active?.id===id&&active?.lastRunId===runId&&busyStates.has(active?.state)});
 globalThis.WorkspaceReleaseHistory?.attach({api:(path,data,signal)=>api(path,data,signal),openDialog:id=>showDialog(id)});
 globalThis.WorkspaceRegistration?.attach({api:(path,data)=>api(path,data),openDialog:id=>showDialog(id),isClosed:()=>appClosed||quitting,
   canPrompt:()=>!hasTaskOperations()&&!restartingConnections.size&&!appClosed&&!quitting&&!sending&&!choiceSubmission&&!modelChanging&&!permissionChanging&&!effortChanging&&!connectionPreparing&&!pendingConfirmation&&!busyStates.has(active?.state)&&!globalThis.WorkspaceUpgrade?.isLocked(),
@@ -2365,7 +2403,7 @@ async function extensionImporter(){
     refresh:async()=>{const catalog=await api("/api/extensions");if(appClosed)return;boot.extensions=catalog.extensions;boot.extensionWarnings=catalog.warnings;renderExtensionWarning();await loadExtensions(catalog.extensions,true);}});
   return globalThis.WorkspaceExtensionImport;
 }
-$("extension-import-open").onclick=async()=>{
+if($("extension-import-open"))$("extension-import-open").onclick=async()=>{
   if(appClosed||$("extension-import-open").disabled)return;
   $("extension-import-open").disabled=true;
   try{const importer=await extensionImporter();if($("settings-dialog").open)await importer?.open();}

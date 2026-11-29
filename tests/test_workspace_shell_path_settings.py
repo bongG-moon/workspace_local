@@ -75,6 +75,11 @@ else {
         checked = self.request(choice='default', checkOnly=True, **paths)
         self.assertTrue(checked['ok'])
         self.assertEqual(original, checked['runtime'])
+        self.assertEqual(selected, checked['checkedRuntime'])
+        self.assertEqual('default', checked['checkedChoice'])
+        self.assertEqual('2.1.326 (Claude Code)', checked['checkedVersion'])
+        self.assertNotIn('private fixture value', json.dumps(checked))
+        self.assertNotIn('--input-format', json.dumps(checked))
         self.assertFalse(self.app.shell_preference.path.exists())
         observed = Path(str(self.custom_entry) + '.seen')
         self.assertEqual([str(self.manual)] * 2, observed.read_text(encoding='utf-8-sig').splitlines())
@@ -92,6 +97,18 @@ else {
 
         # A missing target cannot replace the saved command or change live clients.
         saved = self.app.shell_preference.path.read_bytes()
+        command = self.app.command
+        inventory, writer, completions = self.app.inventory_client, self.app.customizations, self.app.completion_discovery
+        automatic_check = self.request(choice='default', checkOnly=True, configDir='', executable='')
+        self.assertEqual(original, automatic_check['checkedRuntime'])
+        self.assertEqual(selected, automatic_check['runtime'])
+        self.assertEqual(('default', str(self.manual), str(self.custom_entry)),
+                         (automatic_check['choice'], automatic_check['configDir'], automatic_check['executable']))
+        self.assertEqual(saved, self.app.shell_preference.path.read_bytes())
+        self.assertIs(command, self.app.command)
+        self.assertIs(inventory, self.app.inventory_client)
+        self.assertIs(writer, self.app.customizations)
+        self.assertIs(completions, self.app.completion_discovery)
         with self.assertRaises(HTTPError) as response:
             self.request(choice='default', executable=str(self.root / '없는 경로.exe'))
         self.assertEqual(400, response.exception.code)
