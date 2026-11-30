@@ -2,7 +2,8 @@
 
 // A bounded view of CLI evidence, never an inferred plan or a tool runner.
 globalThis.WorkspaceToolActivity = (() => {
-  const LIMIT=80, PREVIEW=6, records=new Map(), groups=new Map();
+  const LIMIT=80, PREVIEW=6, records=new Map(), groups=new Map(), assignments=new Map(), placements=new Map();
+  let messageInfo=new WeakMap(), messageSequence=0;
   const states={requested:"요청됨",running:"실행 중",completed:"결과 수신",error:"오류",interrupted:"결과 미확인"};
   const pending=record=>record.state==="requested"||record.state==="running";
   const text=(value,limit)=>typeof value==="string"?value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,"").slice(0,limit):"";
@@ -32,14 +33,39 @@ globalThis.WorkspaceToolActivity = (() => {
   const forRun=run=>[...records.values()].filter(record=>runKey(record)===run);
   const busyRun=run=>["starting","running","stopping","approval","question"].includes(active?.state)&&
     (run==="legacy"||run===active?.lastRunId||run===liveRun);
-  const hasCompactRun=run=>{
-    const group=groups.get(run||"legacy");
-    return !!(current()&&group?.compact&&group.card.isConnected);
-  };
+  // Kept for execution-view compatibility: completion never hides evidence.
+  const hasCompactRun=()=>false;
+  const stamp=value=>typeof value==="number"&&Number.isFinite(value)&&value>0&&value<1e12?value:null;
+  function messageRendered(article,message){
+    if(!current()||!article||!["user","assistant"].includes(message?.role))return;
+    const previous=messageInfo.get(article)||{id:++messageSequence};
+    const createdAt=stamp(message.createdAt);
+    messageInfo.set(article,{...previous,createdAt:createdAt??previous.createdAt??null});
+  }
   function reset(id=null){
-    sessionId=id;liveRun=null;previousState="idle";baseLabel="";reportedLabel="";actualActivity=null;ignoredRuns=new Set();records.clear();groups.clear();
+    sessionId=id;liveRun=null;previousState="idle";baseLabel="";reportedLabel="";actualActivity=null;ignoredRuns=new Set();
+    for(const group of groups.values())group.card.remove();
+    records.clear();groups.clear();assignments.clear();placements.clear();messageInfo=new WeakMap();messageSequence=0;
     for(const id of ["tool-activity-badge","tool-activity-open"]){const node=$(id);if(node){node.hidden=true;node.textContent="";}}
     if($("status-text"))$("status-text").title="";
+  }
+  function placementFor(record,restoring){
+    const run=runKey(record),messages=[...$("conversation").children].filter(node=>
+      (node.classList.contains("user")||node.classList.contains("assistant"))&&(run==="legacy"?!node.dataset.runId:node.dataset.runId===run));
+    const replies=messages.filter(node=>node.classList.contains("assistant")),time=stamp(record.startedAt);
+    let anchor=null,before=null,uncertain=false;
+    if(restoring&&(!time||replies.some(node=>!stamp(messageInfo.get(node)?.createdAt)))){
+      // Old transcripts have no message timestamps. Keep their recorded tool
+      // order beside the request, without pretending to know the interleave.
+      before=replies[0]||null;anchor=messages.find(node=>node.classList.contains("user"))||null;uncertain=true;
+    }else{
+      const eligible=messages.filter(node=>node.classList.contains("user")||!time||!stamp(messageInfo.get(node)?.createdAt)||messageInfo.get(node).createdAt<=time);
+      anchor=eligible[eligible.length-1]||null;before=anchor?null:messages[0]||null;
+    }
+    if(anchor&&!messageInfo.has(anchor))messageInfo.set(anchor,{id:++messageSequence,createdAt:null});
+    const id=run+":"+(anchor?messageInfo.get(anchor).id:"before");
+    if(!placements.has(id))placements.set(id,{id,run,anchor,before,uncertain,restoring});
+    return id;
   }
   function row(record,view){
     if(!view){
@@ -68,43 +94,68 @@ globalThis.WorkspaceToolActivity = (() => {
   }
   function openDetails(group){
     if(!current())return;
-    if(globalThis.WorkspaceProgressView?.open(group.run==="legacy"?null:group.run))return;
-    group.note.hidden=false;setText(group.note,"작업 상세 기록을 열지 못했어요. 앱을 다시 열어 주세요.");
+    if(group.run!=="legacy"&&globalThis.WorkspaceProgressView?.open(group.run))return;
+    group.collapsed=false;setCollapsed(group);group.note.hidden=false;
+    setText(group.note,"이 요청의 상세 기록을 찾지 못했어요. 남아 있는 도구 활동을 아래에서 확인해 주세요.");
   }
-  function place(card,run){
-    // Keep one activity group alongside its request when restoring history.
-    const conversation=$("conversation"),children=[...conversation.children],reply=children.find(node=>node.dataset.runId===run&&node.classList.contains("assistant"));
-    if(reply){conversation.insertBefore(card,reply);return;}
-    // A stopped request may have no assistant text. Keep its tools before the
-    // next request rather than attaching them to the end of restored history.
-    const last=children.map(node=>node.dataset.runId===run).lastIndexOf(true);
-    if(last>=0&&children[last+1])conversation.insertBefore(card,children[last+1]);else conversation.append(card);
+  function place(group){
+    const conversation=$("conversation"),children=[...conversation.children];let position=children.indexOf(group.anchor);
+    if(position>=0){
+      // The independent request reader stays directly with its user message.
+      if(group.anchor.classList.contains("user")&&children[position+1]?.classList.contains("request-record-slot")&&children[position+1].dataset.runId===group.card.dataset.runId)position++;
+      if(children[position+1]!==group.card)conversation.insertBefore(group.card,children[position+1]||null);
+    }
+    else if(group.before&&children.includes(group.before)){if(children[children.indexOf(group.before)-1]!==group.card)conversation.insertBefore(group.card,group.before);}
+    else if(!children.includes(group.card))conversation.append(group.card);
   }
-  function refreshGroup(run){
-    const rows=forRun(run);let group=groups.get(run);
-    if(!rows.length){group?.card.remove();groups.delete(run);globalThis.WorkspaceExecutionView?.syncActivityVisibility?.();globalThis.WorkspaceProgressView?.activityChanged?.();return;}
+  function summaryTools(group,rows){
+    const unique=new Map();
+    for(const record of rows){const id=record.tool+"\u001f"+(record.tool==="Skill"?record.target:"");if(!unique.has(id))unique.set(id,record);}
+    const values=[...unique.values()],signature=JSON.stringify(values.slice(0,3).map(record=>[record.tool,record.target]))+values.length;
+    if(group.tools.dataset.signature===signature)return;
+    group.tools.dataset.signature=signature;group.tools.replaceChildren();
+    for(const record of values.slice(0,3)){
+      const label=el("span",null,"tool-activity-summary-tool");setToolLabel(label,record.tool);
+      if(record.tool==="Skill"&&record.target){label.append(el("span",record.target,"tool-activity-summary-skill"));label.title=`Skill: ${record.target}`;}
+      group.tools.append(label);
+    }
+    if(values.length>3)group.tools.append(el("span",`+${values.length-3}`,"tool-activity-summary-more"));
+  }
+  function refreshGroup(id,rows){
+    let group=groups.get(id);
+    if(!rows.length){group?.card.remove();groups.delete(id);placements.delete(id);return;}
     if(!group){
-      const card=el("article",null,"message tool-activity-card"),panel=el("section",null,"tool-activity-detail"),heading=el("div",null,"tool-activity-summary");
-      const symbol=el("span",null,"tool-activity-symbol"),title=el("span","도구·스킬 활동","tool-activity-title"),count=el("span",null,"tool-activity-count"),status=el("span",null,"tool-activity-group-state"),list=el("ol",null,"tool-activity-list");symbol.append(icon("activity"));
-      const footer=el("div",null,"tool-activity-footer"),note=el("span",null,"tool-activity-note"),button=el("button","입력·결과 자세히 보기","text-button tool-activity-details-open");button.type="button";button.setAttribute("aria-controls","progress-view");
-      symbol.setAttribute("aria-hidden","true");card.dataset.runId=run==="legacy"?"":run;heading.append(symbol,title,document.createTextNode(" · "),count,document.createTextNode(" · "),status);footer.append(note,button);panel.append(heading,list,footer);card.append(panel);
-      const recordsButton=el("button","기록 보기","text-button tool-activity-records-open");recordsButton.type="button";recordsButton.hidden=true;recordsButton.setAttribute("aria-controls","progress-view");
-      heading.append(recordsButton);
-      group={run,card,title,count,status,list,note,button,footer,recordsButton,views:new Map(),clipped:false};groups.set(run,group);button.onclick=recordsButton.onclick=()=>openDetails(group);place(card,run);
+      const location=placements.get(id),card=el("article",null,"message tool-activity-card"),panel=el("section",null,"tool-activity-detail"),heading=el("div",null,"tool-activity-summary");
+      const toggle=el("button",null,"tool-activity-toggle"),symbol=el("span",null,"tool-activity-symbol"),title=el("span","도구/스킬 활동","tool-activity-title"),count=el("span",null,"tool-activity-count"),status=el("span",null,"tool-activity-group-state"),list=el("ol",null,"tool-activity-list");symbol.append(icon("activity"));
+      const footer=el("div",null,"tool-activity-footer"),note=el("span",null,"tool-activity-note"),button=el("button","상세 기록","text-button tool-activity-details-open tool-activity-records-open"),tools=el("div",null,"tool-activity-summary-tools");
+      toggle.type=button.type="button";button.setAttribute("aria-label","이 요청의 도구와 스킬 상세 기록 보기");symbol.setAttribute("aria-hidden","true");
+      card.dataset.runId=location.run==="legacy"?"":location.run;card.dataset.activityGroup=id;
+      toggle.append(symbol,title,document.createTextNode(" · "),count,document.createTextNode(" · "),status);heading.append(toggle,button,tools);footer.append(note);panel.append(heading,list,footer);card.append(panel);
+      group={...location,card,title,count,status,list,note,button,footer,toggle,tools,views:new Map(),clipped:false,collapsed:location.restoring&&!busyRun(location.run)};
+      groups.set(id,group);button.onclick=()=>openDetails(group);toggle.onclick=()=>{group.collapsed=!group.collapsed;setCollapsed(group);};place(group);
     }
     setText(group.count,`${rows.length}건${group.clipped?" 이상":""}`);
     const open=rows.filter(pending),errors=rows.filter(record=>record.state==="error"),unknown=rows.filter(record=>record.state==="interrupted");
     setText(group.status,open.length?`${open.some(record=>record.state==="running")?"진행·대기":"요청"} ${open.length}건`:errors.length?`오류 ${errors.length}건`:unknown.length?"일부 결과 미확인":"결과 수신");
     group.card.dataset.activityState=open.length?"pending":errors.length?"error":unknown.length?"interrupted":"completed";
     group.card.dataset.messageSize=String(rows.reduce((sum,record)=>sum+record.tool.length+record.action.length+record.target.length,0));
-    group.compact=!!globalThis.WorkspaceProgressView?.supportsExecutionDetails&&!busyRun(run);
-    group.card.classList.toggle("is-compact",group.compact);
-    setText(group.title,group.compact?"요청 기록":"도구·스킬 활동");
-    group.list.hidden=group.footer.hidden=group.compact;group.recordsButton.hidden=!group.compact;
-    if(group.compact){group.list.replaceChildren();group.views.clear();}else preview(group,rows);
+    summaryTools(group,rows);preview(group,rows);
+    if(group.uncertain){group.note.hidden=false;setText(group.note,"이전 기록에는 메시지 시각이 없어 요청 안의 정확한 순서를 확인할 수 없어요.");}
+    setCollapsed(group);
     if(typeof boundConversation==="function")boundConversation(group.card);
+  }
+  function setCollapsed(group){
+    group.card.classList.toggle("is-collapsed",group.collapsed);group.toggle.setAttribute("aria-expanded",String(!group.collapsed));
+    group.list.hidden=group.footer.hidden=group.collapsed;
+  }
+  function refreshRun(run){
+    const selected=new Map();
+    for(const record of forRun(run)){const id=assignments.get(key(record));if(id){if(!selected.has(id))selected.set(id,[]);selected.get(id).push(record);}}
+    for(const [id,group]of groups)if(group.run===run&&!selected.has(id))refreshGroup(id,[]);
+    for(const [id,rows]of selected)refreshGroup(id,rows);
     globalThis.WorkspaceExecutionView?.syncActivityVisibility?.();
     globalThis.WorkspaceProgressView?.activityChanged?.();
+    globalThis.WorkspaceRequestTiming?.sync?.(run==="legacy"?undefined:run);
   }
   function sync(){
     const badge=$("tool-activity-badge"),button=$("tool-activity-open"),status=$("status-text");
@@ -112,8 +163,8 @@ globalThis.WorkspaceToolActivity = (() => {
     badge.hidden=true;button.hidden=true;status.title="";
     if(!current())return;
     const run=liveRun||(!["starting","running","approval","question"].includes(active.state)?active.lastRunId:null),rows=run?forRun(run):[];
-    if(rows.length&&!hasCompactRun(run)){button.hidden=false;button.textContent=globalThis.WorkspaceProgressView?"요청 기록":`활동 ${rows.length}`;button.setAttribute("aria-label","이번 요청 기록 보기");button.onclick=()=>{
-      if(!current())return;const group=groups.get(run);if(!group)return;
+    if(rows.length&&!hasCompactRun(run)){button.hidden=false;button.textContent=globalThis.WorkspaceProgressView?"이번 요청 기록":`활동 ${rows.length}`;button.setAttribute("aria-label","이번 요청 기록 보기");button.onclick=()=>{
+      if(!current())return;const group=[...groups.values()].find(group=>group.run===run);if(!group)return;
       openDetails(group);
     };}
     // Waiting for a person, a terminal state, and setting changes always win.
@@ -147,11 +198,11 @@ globalThis.WorkspaceToolActivity = (() => {
     if(["done","stopped","error","idle"].includes(state)){
       reportedLabel="";actualActivity=null;if(active)active.runActivity=null;
       const changed=new Set();for(const [id,record]of records)if(pending(record)){records.set(id,{...record,state:"interrupted"});changed.add(runKey(record));}
-      for(const run of changed)refreshGroup(run);
+      for(const run of changed)refreshRun(run);
       if(active)active.toolActivity=[...records.values()];
     }
-    // Fold only finished requests. Approval/questions keep their live evidence.
-    if(stateChanged)for(const run of groups.keys())refreshGroup(run);
+    // Status changes keep every segment and the user-selected disclosure state.
+    if(stateChanged)for(const run of new Set([...records.values()].map(runKey)))refreshRun(run);
     sync();
   }
   function runActivity(value){
@@ -169,21 +220,25 @@ globalThis.WorkspaceToolActivity = (() => {
     const id=key(record),old=records.get(id);if(old&&!pending(old))return;
     if(old?.state==="running"&&record.state==="requested")return;
     records.set(id,record);
+    if(!assignments.has(id))assignments.set(id,placementFor(record,restoring));
     if(!restoring&&active.state==="running"&&!ignoredRuns.has(runKey(record))&&(!liveRun||liveRun===runKey(record)))liveRun=runKey(record);
     if(!restoring&&liveRun===runKey(record))reportedLabel="";
     const changed=new Set([runKey(record)]);
     while(records.size>LIMIT){
       const oldest=[...records.keys()].find(id=>!pending(records.get(id)))||records.keys().next().value;
-      const run=runKey(records.get(oldest));changed.add(run);if(groups.has(run))groups.get(run).clipped=true;records.delete(oldest);
+      const run=runKey(records.get(oldest)),group=groups.get(assignments.get(oldest));changed.add(run);if(group)group.clipped=true;records.delete(oldest);assignments.delete(oldest);
     }
-    for(const run of changed)refreshGroup(run);
+    for(const run of changed)refreshRun(run);
     active.toolActivity=[...records.values()];sync();
   }
   function restore(values,activity=null){
     previousState=active?.state||"idle";liveRun=active?.lastRunId||null;
-    for(const record of(Array.isArray(values)?values:[]).slice(-LIMIT))render(record,true);
+    const saved=(Array.isArray(values)?values:[]).slice(-LIMIT);
+    // Stable sort only when both stamps exist; unknown legacy positions retain input order.
+    if(saved.every(record=>stamp(record.startedAt)))saved.sort((a,b)=>a.startedAt-b.startedAt);
+    for(const record of saved)render(record,true);
     if(!["starting","running","approval","question"].includes(previousState))statusChanged(previousState);
     else if(activity)runActivity(activity);
   }
-  return {reset,render,restore,statusChanged,sync,runActivity,hasCompactRun,toolKind,setToolLabel};
+  return {reset,render,restore,statusChanged,sync,runActivity,hasCompactRun,toolKind,setToolLabel,messageRendered};
 })();

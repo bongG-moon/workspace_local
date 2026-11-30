@@ -144,6 +144,47 @@ class ExecutionViewTests(unittest.TestCase):
           assert.equal($('conversation').children.length,1);
         ''')
 
+    def test_timestamped_terminal_history_follows_each_explanation_and_preserves_gallery(self):
+        self.run_case(r'''
+          active={id:'A',workspace:'C:/task',messages:[]};WorkspaceExecutionView.reset('A');
+          const conversation=$('conversation');
+          conversation.insertBefore=function(node,next){node.remove();const index=next?this.children.indexOf(next):this.children.length;node.parent=this;this.children.splice(index,0,node);};
+          Object.defineProperty(Object.getPrototypeOf(conversation),'nextSibling',{get(){return this.parent?.children[this.parent.children.indexOf(this)+1]||null;}});
+          globalThis.WorkspaceRichContent={render(){return false;},files(){},code(){}};
+          const user=renderMessage({role:'user',text:'request',runId:'run-a',createdAt:90});
+          const first=renderMessage({role:'assistant',text:'자료를 읽습니다',runId:'run-a',createdAt:95});
+          const second=renderMessage({role:'assistant',text:'값을 계산합니다',runId:'run-a',createdAt:105});
+          const final=renderMessage({role:'assistant',text:'완료했습니다',runId:'run-a',createdAt:115});
+          renderMessage({role:'user',text:'next request',runId:'run-b',createdAt:120});
+          WorkspaceExecutionView.restore([
+            {id:'later',runId:'run-a',tool:'Bash',state:'completed',command:'python calculate.py',startedAt:110},
+            {id:'earlier',runId:'run-a',tool:'Bash',state:'completed',command:'python read.py',startedAt:100}
+          ],[{path:'C:/task/report.html',runId:'run-a',observedAt:116,attribution:'tool'}]);
+          const order=conversation.children.filter(node=>!node.classList.contains('request-record-slot')).map(node=>
+            node.classList.contains('execution-card')?node.dataset.executionId:node.classList.contains('run-results')?'files':node===first?'first':node===second?'second':node===final?'final':'user');
+          assert.equal(order.join(','),'user,first,earlier,second,later,final,files,user');
+          const cards=conversation.children.filter(node=>node.classList.contains('execution-card'));
+          assert.ok(cards.every(card=>card.querySelector('details').open===false));
+          const earlier=cards[0];earlier.querySelector('details').open=true;earlier.querySelector('details').ontoggle();
+          WorkspaceExecutionView.render({id:'earlier',runId:'run-a',tool:'Bash',state:'completed',command:'python read.py',output:'late detail',startedAt:100});
+          assert.equal(conversation.children.filter(node=>node.classList.contains('execution-card'))[0],earlier);
+          assert.equal(earlier.querySelector('details').open,true);
+          assert.equal(earlier.querySelector('.execution-output').textContent,'late detail');
+        ''')
+
+    def test_stopped_terminal_history_stays_after_its_request_reader_before_next_question(self):
+        self.run_case(r'''
+          active={id:'A',workspace:'C:/task',messages:[]};WorkspaceExecutionView.reset('A');
+          const conversation=$('conversation');
+          renderMessage({role:'user',text:'stopped request',runId:'run-a',createdAt:90});
+          const slot=el('section',null,'request-record-slot');slot.dataset.runId='run-a';conversation.append(slot);
+          renderMessage({role:'user',text:'next request',runId:'run-b',createdAt:120});
+          WorkspaceExecutionView.restore([{id:'stopped',runId:'run-a',tool:'Bash',state:'interrupted',command:'python report.py',startedAt:100}],[]);
+          const index=conversation.children.indexOf(slot),card=conversation.children[index+1];
+          assert.equal(card.dataset.executionId,'stopped');assert.equal(conversation.children[index+2].dataset.runId,'run-b');
+          assert.equal(card.hidden,false);assert.equal(card.querySelector('.execution-state').textContent,'결과 미확인');
+        ''')
+
     def test_result_gallery_is_deduplicated_and_uses_its_own_run(self):
         self.run_case(r'''
           active={id:'A',workspace:'C:/task',messages:[]};WorkspaceExecutionView.reset('A');

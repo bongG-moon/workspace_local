@@ -20,13 +20,28 @@ internal static class DesktopProgram
 {
     internal static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16384 };
     private static readonly object OutputLock = new object();
+    private static DesktopOutputQueue output;
+    private static Action outputFailure;
     internal static void Emit(object value)
     {
         lock (OutputLock)
         {
-            try { Console.Out.WriteLine(Json.Serialize(value)); Console.Out.Flush(); }
-            catch (IOException) { /* Parent pipe has closed. EOF ends the host. */ }
+            // Only bounded serialization/enqueue runs on the UI thread. A slow
+            // parent pipe must not hold up Windows/WebView input processing.
+            if (output != null) output.TryWrite(Json.Serialize(value));
         }
+    }
+    internal static void OnOutputFailure(Action closeOwnedWindow)
+    {
+        bool failed;
+        lock (OutputLock) { outputFailure = closeOwnedWindow; failed = output != null && output.Failed; }
+        if (failed) closeOwnedWindow();
+    }
+    private static void OutputFailed()
+    {
+        Action handler;
+        lock (OutputLock) { handler = outputFailure; }
+        if (handler != null) handler();
     }
     internal static string ReadLine()
     {
@@ -42,30 +57,114 @@ internal static class DesktopProgram
     [STAThread]
     private static int Main()
     {
+        int exitCode = 0;
         try
         {
             // A winexe has no console code page. Set stream encodings without
             // calling SetConsoleCP, which fails for redirected GUI processes.
             Console.SetIn(new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)));
             Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
+            output = new DesktopOutputQueue(Console.Out, OutputFailed);
             WorkspaceTaskbar.SetProcessIdentity();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var input = ReadLine();
-            if (input == null) return 0;
-            var config = Json.Deserialize<Dictionary<string, object>>(input);
-            Application.Run(new DesktopWindow(config));
-            return 0;
+            if (input != null)
+            {
+                var config = Json.Deserialize<Dictionary<string, object>>(input);
+                Application.Run(new DesktopWindow(config));
+            }
         }
         catch (Exception e)
         {
             // No exception text, URL, environment, auth fragment or file paths.
             Emit(new { type = "error", code = 47, hresult = e.HResult, stage = "host_startup" });
-            return 47;
+            exitCode = 47;
         }
+        finally
+        {
+            // This is after the UI loop has ended. Preserve queued ready/error/
+            // acknowledgement order without hanging shutdown on a broken reader.
+            if (output != null && (!output.Complete(500) || output.Failed)) exitCode = 47;
+        }
+        return exitCode;
     }
 }
 
+
+// One FIFO writer owns stdout. A full/failed private channel is reported once,
+// never repaired by silently dropping acknowledgements or blocking the UI.
+internal sealed class DesktopOutputQueue
+{
+    internal const int MaximumRows = 128, MaximumCharacters = 256 * 1024;
+    private readonly object gate = new object();
+    private readonly Queue<string> rows = new Queue<string>();
+    private readonly TextWriter sink;
+    private readonly Action onFailure;
+    private readonly Thread worker;
+    private int characters;
+    private bool accepting = true, failed;
+
+    internal DesktopOutputQueue(TextWriter sink, Action onFailure)
+    {
+        if (sink == null) throw new ArgumentNullException("sink");
+        this.sink = sink; this.onFailure = onFailure;
+        worker = new Thread(WriteRows) { IsBackground = true, Name = "Workspace desktop output" };
+        worker.Start();
+    }
+    internal bool Failed { get { lock (gate) return failed; } }
+    internal int PendingRows { get { lock (gate) return rows.Count; } }
+    internal bool TryWrite(string line)
+    {
+        bool notify = false;
+        lock (gate)
+        {
+            if (!accepting) return false;
+            if (line == null || line.Length > 16384 || rows.Count >= MaximumRows ||
+                characters + line.Length + 1 > MaximumCharacters)
+            {
+                failed = true; accepting = false; notify = true;
+                Monitor.PulseAll(gate);
+            }
+            else
+            {
+                rows.Enqueue(line); characters += line.Length + 1;
+                Monitor.Pulse(gate); return true;
+            }
+        }
+        if (notify && onFailure != null) onFailure();
+        return false;
+    }
+    private void WriteRows()
+    {
+        while (true)
+        {
+            string line;
+            lock (gate)
+            {
+                while (rows.Count == 0 && accepting) Monitor.Wait(gate);
+                if (failed || rows.Count == 0) return;
+                // Include the in-flight write in both capacity limits.
+                line = rows.Peek();
+            }
+            try { sink.WriteLine(line); sink.Flush(); }
+            catch (Exception e)
+            {
+                if (!(e is IOException) && !(e is ObjectDisposedException)) throw;
+                bool notify;
+                lock (gate) { notify = !failed; failed = true; accepting = false; Monitor.PulseAll(gate); }
+                if (notify && onFailure != null) onFailure();
+                return;
+            }
+            lock (gate) { rows.Dequeue(); characters -= line.Length + 1; }
+        }
+    }
+    internal bool Complete(int milliseconds)
+    {
+        lock (gate) { accepting = false; Monitor.PulseAll(gate); }
+        return worker.Join(Math.Max(0, milliseconds));
+    }
+}
 
 // One stable, version-independent identity for the entry EXE and visible host.
 // Shell properties are written once per handle, with no process polling.
@@ -238,6 +337,12 @@ internal sealed class DesktopWindow : Form
         {
             ApplyAppearance();
             WorkspaceTaskbar.Apply(Handle);
+            DesktopProgram.OnOutputFailure(delegate
+            {
+                // The parent can no longer receive reliable protocol replies.
+                // Close only this owned view, as for control-pipe EOF.
+                try { BeginInvoke((Action)Exit); } catch (InvalidOperationException) { }
+            });
             if (controlReaderStarted) return;
             controlReaderStarted = true;
             var reader = new Thread(ReadCommands) { IsBackground = true, Name = "Workspace desktop control" };

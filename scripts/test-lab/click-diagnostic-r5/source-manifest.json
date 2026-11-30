@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "edition": "click-diagnostic-5",
+  "appVersion": "0.23.49",
+  "baseCommit": "eddd06b2d083c1e80928df70ffa2bc34779c8d3a",
+  "changes": [
+    {
+      "path": "Build-ClickDiagnostic.ps1",
+      "baseSha256": null,
+      "diagnosticSha256": "f90c028e242b683541a8bad2c6e42fa5a733749b3badc3de1fc2a10094a8131f",
+      "bytes": 1839
+    },
+    {
+      "path": "Check-Workspace.ps1",
+      "baseSha256": "8f965b01a81566a91a4aa39f675b2b038183ae1a5b2336822164bd1048c7ec5d",
+      "diagnosticSha256": "49d605a624453b65f50147c8acffdea8f08af20178055955be8bfb3056ae840e",
+      "bytes": 10783
+    },
+    {
+      "path": "deploy/CompanyWorkspace.Standalone.cs",
+      "baseSha256": "292af754b13855d602aa38ee41f45e3348273ad4d47c9a6b97ead9660982bdf3",
+      "diagnosticSha256": "18bd996997c6762cae9d771ba3fe23900761f8eb107c82a6a845b929b328c5d5",
+      "bytes": 29408
+    },
+    {
+      "path": "deploy/New-WorkspaceBundle.ps1",
+      "baseSha256": "8bcd5461dd59c5b42022dd777780c4391c3fefca177cb7c637e7130e36cd2742",
+      "diagnosticSha256": "de8def33daa348bf6748ed8d3041b90d48bc84fb0482dcd5af2e1daaf3a63449",
+      "bytes": 11327
+    },
+    {
+      "path": "deploy/New-WorkspaceStandalone.ps1",
+      "baseSha256": "ff04c64b00cc92998a91eb271dddbe5fda15b5e9efb1d34945cd142c12817cf9",
+      "diagnosticSha256": "f397756d00431de2500bd97c9d99ed5a63254b4bb74fd78f0e4a01c861b5936e",
+      "bytes": 6221
+    },
+    {
+      "path": "deploy/Start-CompanyWorkspace.ps1",
+      "baseSha256": "83df1bf310f94853004c08fee83c0653c1e19ef09e267fcbcdff08fed3b6692f",
+      "diagnosticSha256": "8aa8bc20e49a509715a256d40018a72d0120ebf2f86b64781003da0fc8aeac7e",
+      "bytes": 50414
+    },
+    {
+      "path": "deploy/Workspace.Desktop.cs",
+      "baseSha256": "7d89f634d44935d65fcf71ad14c1160ef31321d509a2f4d89536ede944326be9",
+      "diagnosticSha256": "64024430b488d848fdd83a4555a1ee5082c4514d6aeb5319e812f21d194ea4dd",
+      "bytes": 163508
+    },
+    {
+      "path": "local_app/attention.py",
+      "baseSha256": "e80111362eba4f5b1f7681c77deb2ea29cabbdf4384204719cbcd6d9434b9be8",
+      "diagnosticSha256": "b23899d67e09e46ad7712cdfb0c6fc9d950adfebb9bc206f32d57bfbe119c473",
+      "bytes": 21308
+    },
+    {
+      "path": "local_app/server.py",
+      "baseSha256": "ef287f71ffd51e7b0faa1c812986a0e666fb90936e89d99ad5775dd9ec020ebc",
+      "diagnosticSha256": "695fcb1ee137c9bf98a049ced91d5c563fc1a924dff2b2c5256f04ceab0472f9",
+      "bytes": 300256
+    },
+    {
+      "path": "local_app/tray.py",
+      "baseSha256": "74c83bc665fb15e54c8be26b658749dee2ddf9cba873a928da65dfadcc130d2a",
+      "diagnosticSha256": "ab7d3e4e51419eef7aca80cf24efb3b1c73ec9828c91290da1d6f6693cc66886",
+      "bytes": 22970
+    },
+    {
+      "path": "local_app/web/click-diagnostic.css",
+      "baseSha256": null,
+      "diagnosticSha256": "fd1a7f464fe0f731671ba3c7743550b467e2d54509e0ac404e74ff626cc310e4",
+      "bytes": 2999
+    },
+    {
+      "path": "local_app/web/click-diagnostic.js",
+      "baseSha256": null,
+      "diagnosticSha256": "bc08cad29a18348d38b96c8ae1a651da5b3547eaab66cb497cbf9247c82ee2a0",
+      "bytes": 54909
+    },
+    {
+      "path": "local_app/web/index.html",
+      "baseSha256": "253d5cb740442a22b11b7aa1753a28e49c68a13d66a86d38b32df7d877c27a86",
+      "diagnosticSha256": "a2dcee0f30b0cc390c80a051bde40259b5265322cde2691bd4b76d98bf970c05",
+      "bytes": 125036
+    }
+  ],
+  "patchEncoding": "UTF-8 text without BOM. Overlay files preserve exact BOM and bytes."
+}

@@ -1,6 +1,6 @@
 "use strict";
 
-// Completed request metadata only: no polling, clocks, or per-token rendering.
+// Stable request metadata: reported completion times and current state, no polling clocks.
 globalThis.WorkspaceRequestTiming = (() => {
   const LIMIT=150, records=new Map(), views=new Map();
   const outcomes={done:"",stopped:"답변 중지",error:"오류로 종료"};
@@ -23,30 +23,56 @@ globalThis.WorkspaceRequestTiming = (() => {
   }
   function reset(id=null){for(const node of views.values())node.remove();records.clear();views.clear();sessionId=id;}
   function forget(id){views.get(id)?.remove();views.delete(id);records.delete(id);}
+  const liveLabels={starting:"응답 준비 중",running:"응답 중",stopping:"중지 중",approval:"승인 대기",question:"답변 대기",stopped:"답변 중지",error:"오류로 종료"};
   function sync(runId){
-    if(!current()||!records.size||runId&&!records.has(runId))return;
-    const conversation=$("conversation"),children=[...conversation.children];
-    const anchors=new Map();
-    for(const child of children)if(child.classList.contains("message")&&child.dataset.runId)anchors.set(child.dataset.runId,child);
-    for(const [id,record]of records){
+    if(!current())return;
+    const reading=typeof requestReadingAnchor==="function"?requestReadingAnchor():null;
+    if(typeof syncRequestRecordLayout==="function")syncRequestRecordLayout(runId);
+    const conversation=$("conversation"),children=[...conversation.children],anchors=new Map(),slots=new Map();
+    for(const child of children){
+      if((child.classList.contains("assistant")||child.classList.contains("user"))&&child.dataset.runId)anchors.set(child.dataset.runId,child);
+      else if(child.classList.contains("request-record-slot"))slots.set(child.dataset.runId,child);
+    }
+    const ids=new Set([...records.keys(),...views.keys()]);
+    if(active?.lastRunId&&liveLabels[active.state])ids.add(active.lastRunId);
+    for(const id of ids){
       if(runId&&id!==runId)continue;
-      const anchor=anchors.get(id);if(!anchor){views.get(id)?.remove();views.delete(id);continue;}
+      const record=records.get(id),anchor=anchors.get(id),metadata=slots.get(id)?.querySelector(".request-metadata");
+      // A live run may announce completion before its real duration arrives.
+      // Keep that known state in the same node; restored history with no live
+      // metadata still receives neither an invented time nor a guessed state.
+      const completedLive=active.state==="done"&&views.get(id)?.dataset.completed==="false";
+      const live=!record&&id===active?.lastRunId?liveLabels[active.state]||(completedLive?"응답 완료":""):"";
+      if(!anchor||!record&&(!live||!metadata)){
+        views.get(id)?.remove();views.delete(id);if(metadata)metadata.hidden=true;continue;
+      }
       let footer=views.get(id);
       if(!footer){
-        footer=el("div",null,"request-timing");footer.dataset.runId=id;
+        footer=el("span",null,"request-timing");footer.dataset.runId=id;
         const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),use=document.createElementNS("http://www.w3.org/2000/svg","use");
         icon.setAttribute("class","icon");icon.setAttribute("aria-hidden","true");use.setAttribute("href","#i-clock");icon.append(use);
         footer.append(icon,el("span",null,"request-timing-duration"),el("span",null,"request-timing-outcome"));views.set(id,footer);
       }
-      const duration=`${format(record.durationMs)} 소요`,outcome=outcomes[record.status];
-      footer.dataset.state=record.status;
+      const duration=record?`${format(record.durationMs)} 소요`:live,outcome=record?outcomes[record.status]:"";
+      footer.dataset.state=record?.status||active.state;
+      footer.dataset.completed=record?"true":"false";
       const label=footer.querySelector(".request-timing-duration"),status=footer.querySelector(".request-timing-outcome");
       if(label.textContent!==duration)label.textContent=duration;
       status.hidden=!outcome;if(status.textContent!==outcome)status.textContent=outcome;
-      const explanation="요청 실행부터 종료까지의 시간입니다. 승인·답변 대기를 포함하며, 이어 할 일의 대기 시간은 제외합니다.";
-      footer.title=explanation;footer.setAttribute("aria-label",`${duration}${outcome?` · ${outcome}`:""}. ${explanation}`);
-      if(anchor.nextSibling!==footer)conversation.insertBefore(footer,anchor.nextSibling);
+      const icon=footer.querySelector(".icon");if(record)icon.removeAttribute("hidden");else icon.setAttribute("hidden","");
+      const explanation=record?"요청 실행부터 종료까지의 시간입니다. 승인·답변 대기를 포함하며, 이어 할 일의 대기 시간은 제외합니다.":live;
+      footer.title=explanation;footer.setAttribute("aria-label",record?`${duration}${outcome?` / ${outcome}`:""}. ${explanation}`:live);
+      if(metadata){
+        if(footer.parentElement!==metadata&&footer.parent!==metadata)metadata.append(footer);
+        metadata.hidden=false;
+      }else{
+        // Older hosts without request readers keep their standalone duration.
+        const last=children.filter(node=>node.dataset.runId===id&&!node.classList.contains("request-timing")).at(-1)||anchor;
+        if(last.nextSibling!==footer)conversation.insertBefore(footer,last.nextSibling);
+      }
     }
+    for(const [id,slot]of slots){const metadata=slot.querySelector(".request-metadata");if(metadata&&!views.has(id))metadata.hidden=true;}
+    if(typeof restoreRequestReadingAnchor==="function")restoreRequestReadingAnchor(reading);
   }
   function render(value){
     if(!current())return false;const record=normalize(value);if(!record)return false;

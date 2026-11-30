@@ -533,7 +533,7 @@ class ProgressCapture:
                 text = ''
             duration = data.get('duration_ms')
             if type(duration) in (int, float) and math.isfinite(duration) and 0 <= duration < 1e12:
-                text = (text + '\n' if text else '') + f'CLI 보고 소요 시간: {duration:g}ms'
+                text = (text + '\n' if text else '') + f'CLI 보고 소요 시간: {duration / 1000:g}초'
             identity = frame or self._digest(str(parent) + ':' + str(data.get('subtype')) + ':' + text)
             self._row('result:' + identity, 'error' if error else 'result', 'CLI 오류' if error else 'CLI 결과', text, parent=parent)
 

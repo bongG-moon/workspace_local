@@ -146,7 +146,28 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(['First block', 'Second block'], [r['text'] for r in self.rows])
         self.capture.handle({'type': 'result', 'result': 'Second block', 'duration_ms': 10})
         self.assertEqual(1, sum(r['text'] == 'Second block' for r in self.rows))
-        self.assertEqual('CLI 보고 소요 시간: 10ms', self.rows[-1]['text'])
+        self.assertEqual('CLI 보고 소요 시간: 0.01초', self.rows[-1]['text'])
+
+    def test_cli_summary_duration_uses_seconds_without_rewriting_tool_payloads(self):
+        for duration, expected in ((0, '0'), (10, '0.01'), (1500, '1.5'), (12345, '12.345')):
+            with self.subTest(duration=duration):
+                rows = []
+                capture = ProgressCapture(rows.append, run_id='duration-run', clock=lambda: 4.0)
+                capture.handle({'type': 'result', 'result': 'Finished', 'duration_ms': duration})
+                self.assertEqual('Finished\nCLI 보고 소요 시간: ' + expected + '초', rows[-1]['text'])
+        self.capture.handle(assistant(tool('timed', 'Bash', command='echo duration_ms=1500', timeout=1500)))
+        self.capture.handle(result('timed', 'CLI 보고 소요 시간: 1500ms'))
+        self.assertIn('"timeout": 1500', self.rows[-2]['text'])
+        self.assertIn('duration_ms=1500', self.rows[-2]['text'])
+        self.assertEqual('CLI 보고 소요 시간: 1500ms', self.rows[-1]['text'])
+
+    def test_invalid_cli_summary_duration_is_not_presented_as_elapsed_seconds(self):
+        for duration in (True, -1, float('nan'), float('inf'), '1500', 1e12):
+            with self.subTest(duration=duration):
+                rows = []
+                capture = ProgressCapture(rows.append, run_id='duration-run', clock=lambda: 4.0)
+                capture.handle({'type': 'result', 'result': 'Finished', 'duration_ms': duration})
+                self.assertEqual('Finished', rows[-1]['text'])
 
     def test_split_credentials_private_thinking_and_control_frames_never_stored(self):
         self.stream({'type': 'message_start', 'message': {'id': 'message-one'}})

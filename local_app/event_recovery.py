@@ -81,6 +81,8 @@ def track_display_event(item, kind, data):
         row = streams[key] = {'messageId': identifier, 'index': index,
             'runId': data.get('runId'), '_anchor': anchor,
             '_chunks': [], '_size': 0, 'uiTruncated': False}
+        if type(data.get('createdAt')) in (int, float):
+            row['createdAt'] = data['createdAt']
     incoming = str(data.get('text') or '')
     available = min(TEXT_LIMIT - row['_size'],
                     TOTAL_TEXT_LIMIT - sum(value['_size'] for value in streams.values()))
@@ -99,6 +101,7 @@ def display_streams(item):
     messages = item.get('messages', [])
     positions = {message['_eventAnchor']: index for index, message in enumerate(messages) if '_eventAnchor' in message}
     return [{key: row[key] for key in ('messageId', 'index', 'runId', 'uiTruncated')} |
+            ({'createdAt': row['createdAt']} if 'createdAt' in row else {}) |
             {'text': ''.join(row['_chunks']),
              'afterMessage': positions.get(row['_anchor'], -1),
              'interrupted': item.get('state') in {'stopped', 'error'}}

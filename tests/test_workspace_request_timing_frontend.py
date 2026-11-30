@@ -6,6 +6,8 @@ from tests import test_workspace_frontend_state as frontend
 
 
 DOM_SUPPORT = r'''
+const originalSetAttribute=Element.prototype.setAttribute;
+Element.prototype.setAttribute=function(name,value){originalSetAttribute.call(this,name,value);if(name==='class')this.className=value;};
 Element.prototype.matches=function(selector){
   return selector.split(',').some(value=>{
     value=value.trim().replace(/^:scope\s*>\s*/, '');
@@ -85,8 +87,8 @@ class WorkspaceRequestTimingFrontendTests(unittest.TestCase):
     def test_duration_rounding_and_terminal_status_are_clear(self):
         self.run_case(r'''
           await selectSession('A');const cases=[['subsecond',999,'done',/1초 미만 소요/],
-            ['seconds',59999,'done',/59초 소요/],['minutes',61500,'stopped',/1분 1초 소요 · 답변 중지/],
-            ['hours',3661999,'error',/1시간 1분 1초 소요 · 오류로 종료/]];
+            ['seconds',59999,'done',/59초 소요/],['minutes',61500,'stopped',/1분 1초 소요 \/ 답변 중지/],
+            ['hours',3661999,'error',/1시간 1분 1초 소요 \/ 오류로 종료/]];
           for(const [id,duration,status,label]of cases){renderMessage(user(id));renderMessage(assistant(id));WorkspaceRequestTiming.render(timing(id,duration,status));assert.match(assertAfterRun(id).getAttribute('aria-label'),label);}
         ''')
 
@@ -110,6 +112,35 @@ class WorkspaceRequestTimingFrontendTests(unittest.TestCase):
           assert.equal(assertAfterRun('one'),footer);
           WorkspaceRequestTiming.render(finished);WorkspaceRequestTiming.render({...finished});
           assert.equal(footers().length,1);assert.equal(assertAfterRun('one'),footer);
+        ''')
+
+    def test_stopped_request_reader_and_duration_keep_order_across_repeated_sync(self):
+        self.run_case(r'''
+          await selectSession('A');
+          globalThis.WorkspaceProgressView={mountRequest(){return true;},syncRequests(){}};
+          const request=renderMessage(user('one','stopped before response'));
+          const reader=request.nextSibling;assert.ok(reader.classList.contains('request-record-slot'));
+          const detail=el('details'),scroll=el('div');detail.open=true;scroll.scrollTop=117;detail.append(scroll);reader.append(detail);
+          WorkspaceRequestTiming.render(timing('one',1500,'stopped'));const footer=footerFor('one')[0];
+          assert.equal(request.nextSibling,reader);assert.equal(reader.nextSibling,footer);
+          const conversation=$('conversation'),insert=conversation.insertBefore;let moves=0;
+          conversation.insertBefore=function(...args){moves++;return insert.apply(this,args);};
+          for(let index=0;index<25;index++){syncRequestRecords();WorkspaceRequestTiming.sync('one');}
+          assert.equal(moves,0);assert.equal(request.nextSibling,reader);assert.equal(reader.nextSibling,footer);
+          assert.equal(detail.open,true);assert.equal(scroll.scrollTop,117);
+          // A footer produced by an older layout is moved once, then stable.
+          insert.call(conversation,footer,reader);WorkspaceRequestTiming.sync('one');assert.equal(moves,1);
+          syncRequestRecords();WorkspaceRequestTiming.sync('one');assert.equal(moves,1);assert.equal(reader.nextSibling,footer);
+          handleEvent({type:'assistant',data:{text:'late explanation',runId:'one'}});
+          assert.equal(messagesFor('one').at(-1).nextSibling,reader);assert.equal(reader.nextSibling,footer);assert.equal(detail.open,true);
+        ''')
+
+    def test_request_duration_does_not_follow_another_requests_reader(self):
+        self.run_case(r'''
+          await selectSession('A');const request=renderMessage(user('one'));
+          const unrelated=el('section',null,'request-record-slot');unrelated.dataset.runId='two';request.after(unrelated);
+          WorkspaceRequestTiming.render(timing('one',1500,'stopped'));
+          const footer=footerFor('one')[0];assert.equal(request.nextSibling,footer);assert.equal(footer.nextSibling,unrelated);
         ''')
 
     def test_recovery_restores_duration_without_resend_or_draft_changes(self):
@@ -180,7 +211,7 @@ class WorkspaceRequestTimingFrontendTests(unittest.TestCase):
           WorkspaceRequestTiming.render(timing('one',6000,'done'));
           WorkspaceRequestTiming.restore([user('one','request',timing('one',10000,'error'))]);
           assert.equal(assertAfterRun('one'),first);assert.equal(first.dataset.state,'stopped');
-          assert.match(first.getAttribute('aria-label'),/2초 소요 · 답변 중지/);
+          assert.match(first.getAttribute('aria-label'),/2초 소요 \/ 답변 중지/);
         ''')
 
     def test_connection_restart_restores_newly_completed_request_metadata(self):
@@ -200,7 +231,7 @@ class WorkspaceRequestTimingFrontendTests(unittest.TestCase):
           a.lastRunId='fast';a.state='error';a.messages=[user('fast','fast request',timing('fast',500,'error'))];
           handleEvent({type:'error',data:{message:'failed before answer',runTiming:timing('fast',500,'error')}});
           acknowledge({ok:true});await pending;
-          assert.match(assertAfterRun('fast').getAttribute('aria-label'),/1초 미만 소요 · 오류로 종료/);
+          assert.match(assertAfterRun('fast').getAttribute('aria-label'),/1초 미만 소요 \/ 오류로 종료/);
           assert.equal(messagesFor('fast').length,1);assert.equal(calls.length,2,'only selection and existing post-ack metadata read');
         ''')
 

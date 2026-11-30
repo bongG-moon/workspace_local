@@ -154,11 +154,31 @@ globalThis.WorkspaceExecutionView = (() => {
       if(options.fileAction)row.append(options.fileAction(file.path));parent.append(row);
     }
   }
-  function place(node, runId, beforeReply = false) {
-    const conversation = $("conversation");
-    if (beforeReply && runId) {
-      const next = [...conversation.children].find(child => child.dataset.runId === runId && child.classList.contains("assistant"));
-      if (next) { conversation.insertBefore(node,next);return; }
+  const stamp=value=>typeof value==="number"&&Number.isFinite(value)&&value>0&&value<1e12?value:null;
+  function place(node, record, restoring) {
+    const conversation=$("conversation"),children=[...conversation.children],run=record.runId;
+    if(!run){conversation.append(node);return;}
+    const messages=children.filter(child=>child.dataset.runId===run&&(child.classList.contains("assistant")||child.classList.contains("user"))),
+      replies=messages.filter(child=>child.classList.contains("assistant")),time=stamp(record.startedAt);
+    const timed=time&&replies.every(child=>stamp(Number(child.dataset.createdAt)));
+    if(timed){
+      // Insert at the end of this text interval, keeping the activity summary
+      // and separately expandable command/output next to the same explanation.
+      const next=replies.find(child=>Number(child.dataset.createdAt)>time);
+      if(next){conversation.insertBefore(node,next);return;}
+    }else if(restoring){
+      // Earlier history has no transcript clock. Preserve its request boundary
+      // without inventing which intermediate sentence preceded the command.
+      node.dataset.orderEvidence="request_only";
+      if(replies[0]){conversation.insertBefore(node,replies[0]);return;}
+    }else{conversation.append(node);return;}
+    const last=messages[messages.length-1],index=children.indexOf(last);
+    if(index>=0){
+      // A stopped request has no final answer; do not move its evidence past
+      // the next question. Its local request reader remains with the question.
+      const next=children.slice(index+1).find(child=>
+        (child.classList.contains("user")||child.classList.contains("assistant"))&&child.dataset.runId!==run);
+      if(next){conversation.insertBefore(node,next);return;}
     }
     conversation.append(node);
   }
@@ -169,7 +189,7 @@ globalThis.WorkspaceExecutionView = (() => {
     if (card) wasOpen=card.querySelector("details")?.open===true;
     else {
       card=el("article",null,"message execution-card");card.dataset.executionId=record.id;
-      card.dataset.runId=record.runId||"";cards.set(key,card);place(card,record.runId,restoring);
+      card.dataset.runId=record.runId||"";cards.set(key,card);place(card,record,restoring);
     }
     card.executionRecord=record;
     card.replaceChildren();card.dataset.executionState=record.state;
@@ -247,7 +267,9 @@ globalThis.WorkspaceExecutionView = (() => {
     if(typeof boundConversation==="function")boundConversation(card);
   }
   function restore(records, artifacts, observedChanges = []) {
-    for(const record of (records||[]).slice(-40))render(record,true);
+    const saved=(records||[]).slice(-40);
+    if(saved.every(record=>stamp(record.startedAt)))saved.sort((a,b)=>a.startedAt-b.startedAt);
+    for(const record of saved)render(record,true);
     for(const run of [...new Set([...(artifacts||[]),...observedChanges].map(file=>file.runId))].slice(-8))results(run,artifacts,true,observedChanges);
   }
   function syncResults(lastRunId, artifacts, observedChanges = []){

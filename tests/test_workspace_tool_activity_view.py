@@ -33,10 +33,10 @@ class ToolActivityViewTests(unittest.TestCase):
         self.run_case(r"""
           active.state='done';WorkspaceToolActivity.reset('A');
           WorkspaceToolActivity.restore(Array.from({length:5},(_,index)=>({...record,id:'tool-'+index,state:index<3?'error':'completed'})));
-          const summary=conversation.children[0].querySelector('.tool-activity-summary');
+          const summary=conversation.children[0].querySelector('.tool-activity-toggle');
           // The DOM double does not aggregate textContent; concatenate with no added spacing.
           const copied=summary.children.filter(node=>!node.hidden).map(node=>node.textContent).join('');
-          assert.equal(copied,'도구·스킬 활동 · 5건 · 오류 3건');
+          assert.equal(copied,'도구/스킬 활동 · 5건 · 오류 3건');
           assert.equal(summary.querySelector('.tool-activity-symbol').attributes['aria-hidden'],'true');
           assert.equal(summary.querySelector('.tool-activity-symbol').querySelector('use').attributes.href,'#i-activity');
           assert.equal(conversation.children[0].dataset.activityState,'error');
@@ -47,17 +47,17 @@ class ToolActivityViewTests(unittest.TestCase):
     def test_summary_copy_keeps_counts_clear_through_activity_updates(self):
         self.run_case(r"""
           WorkspaceToolActivity.render(record);
-          const summary=conversation.children[0].querySelector('.tool-activity-summary');
+          const summary=conversation.children[0].querySelector('.tool-activity-toggle');
           const copied=()=>summary.children.filter(node=>!node.hidden).map(node=>node.textContent).join('');
-          assert.equal(copied(),'도구·스킬 활동 · 1건 · 요청 1건');
+          assert.equal(copied(),'도구/스킬 활동 · 1건 · 요청 1건');
           WorkspaceToolActivity.render({...record,state:'running'});
           WorkspaceToolActivity.render({...record,id:'second'});
-          assert.equal(copied(),'도구·스킬 활동 · 2건 · 진행·대기 2건');
+          assert.equal(copied(),'도구/스킬 활동 · 2건 · 진행·대기 2건');
           WorkspaceToolActivity.render({...record,state:'completed'});
           WorkspaceToolActivity.render({...record,id:'second',state:'completed'});
-          assert.equal(copied(),'도구·스킬 활동 · 2건 · 결과 수신');
+          assert.equal(copied(),'도구/스킬 활동 · 2건 · 결과 수신');
           WorkspaceToolActivity.render({...record,id:'unresolved'});setStatus('stopped');
-          assert.equal(copied(),'도구·스킬 활동 · 3건 · 일부 결과 미확인');
+          assert.equal(copied(),'도구/스킬 활동 · 3건 · 일부 결과 미확인');
         """)
 
     def test_recorded_tool_names_keep_distinct_kinds_without_guessing_from_description(self):
@@ -200,10 +200,10 @@ class ToolActivityViewTests(unittest.TestCase):
             renderMessage({role:'assistant',text:'answer',runId:run});
           }
           WorkspaceToolActivity.restore(['run-a','run-b'].map(run=>({...record,id:run,runId:run,state:'completed'})));
-          const order=conversation.children.map(node=>`${node.dataset.runId}:${node.classList.contains('tool-activity-card')?'activity':node.classList.contains('user')?'user':'assistant'}`);
+          const order=conversation.children.filter(node=>!node.classList.contains('request-record-slot')).map(node=>`${node.dataset.runId}:${node.classList.contains('tool-activity-card')?'activity':node.classList.contains('user')?'user':'assistant'}`);
           assert.equal(order.join('|'),'run-a:user|run-a:activity|run-a:assistant|run-b:user|run-b:activity|run-b:assistant');
           active={id:'B',state:'running'};WorkspaceToolActivity.render({...record,id:'wrong'});
-          assert.equal(conversation.children.length,6);
+          assert.equal(conversation.children.filter(node=>!node.classList.contains('request-record-slot')).length,6);
           WorkspaceToolActivity.reset('B');setStatus('running');
           assert.equal($('status-text').textContent,statusLabels.running);assert.ok($('tool-activity-open').hidden);
         """)
@@ -231,7 +231,7 @@ class ToolActivityViewTests(unittest.TestCase):
           renderMessage({role:'user',text:'next question',runId:'run-b'});
           renderMessage({role:'assistant',text:'answer',runId:'run-b'});
           WorkspaceToolActivity.restore([{...record,state:'interrupted'},{...record,id:'b',runId:'run-b',state:'completed'}]);
-          const order=conversation.children.map(node=>`${node.dataset.runId}:${node.classList.contains('tool-activity-card')?'activity':node.classList.contains('user')?'user':'assistant'}`);
+          const order=conversation.children.filter(node=>!node.classList.contains('request-record-slot')).map(node=>`${node.dataset.runId}:${node.classList.contains('tool-activity-card')?'activity':node.classList.contains('user')?'user':'assistant'}`);
           assert.equal(order.join('|'),'run-a:user|run-a:activity|run-b:user|run-b:activity|run-b:assistant');
         """)
 
@@ -306,53 +306,135 @@ class ToolActivityViewTests(unittest.TestCase):
           assert.equal(active.toolActivity[0].state,'interrupted');
         """)
 
-    def test_completed_tool_does_not_compact_until_request_finishes_and_human_wait_stays_visible(self):
+    def test_user_disclosure_survives_completion_and_opens_only_its_request_reader(self):
         self.run_case(r"""
           const opened=[];globalThis.WorkspaceProgressView={supportsExecutionDetails:true,currentRun(){},open:run=>{opened.push(run);return true;}};
           let requests=0;api=async()=>{requests++;};
           WorkspaceToolActivity.render({...record,state:'completed'});
-          const card=conversation.children[0],list=card.querySelector('.tool-activity-list');
-          assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),false);assert.equal(list.hidden,false);
+          const card=conversation.children[0],list=card.querySelector('.tool-activity-list'),toggle=card.querySelector('.tool-activity-toggle');
+          assert.equal(list.hidden,false);assert.equal(toggle.getAttribute('aria-expanded'),'true');
           const request=el('section','approval');$('requests').append(request);$('prompt').focus();
           setStatus('approval');assert.equal(list.hidden,false);assert.equal($('requests').children[0],request);
-          setStatus('question');assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),false);assert.equal(list.hidden,false);
-          assert.equal(document.activeElement,$('prompt'));assert.equal($('status-text').textContent,statusLabels.question);
+          setStatus('question');assert.equal(list.hidden,false);assert.equal(document.activeElement,$('prompt'));
+          toggle.onclick();assert.equal(list.hidden,true);assert.equal(toggle.getAttribute('aria-expanded'),'false');
           $('requests').replaceChildren();setStatus('done');
-          assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),true);assert.equal(list.hidden,true);
-          assert.equal(card.querySelector('.tool-activity-title').textContent,'요청 기록');
+          assert.equal(list.hidden,true);assert.equal(card.querySelector('.tool-activity-title').textContent,'도구/스킬 활동');
           assert.equal(card.querySelector('.tool-activity-group-state').textContent,'결과 수신');
-          assert.equal($('tool-activity-open').hidden,true);
-          card.querySelector('.tool-activity-records-open').onclick();assert.deepEqual(opened,['run-a']);
+          toggle.onclick();assert.equal(list.hidden,false);assert.equal(list.children.length,1);
+          card.querySelector('.tool-activity-details-open').onclick();assert.deepEqual(opened,['run-a']);
           assert.equal(requests,0);assert.equal(active.toolActivity.length,1);
         """)
 
-    def test_terminal_compact_record_keeps_errors_and_unknown_results_across_next_run(self):
+    def test_terminal_activity_keeps_errors_unknown_results_and_user_state_across_next_run(self):
         self.run_case(r"""
           globalThis.WorkspaceProgressView={supportsExecutionDetails:true,currentRun(){},open:()=>true};
           WorkspaceToolActivity.render({...record,state:'error'});
           WorkspaceToolActivity.render({...record,id:'unresolved',state:'running'});setStatus('stopped');
-          const old=conversation.children[0];assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),true);
+          const old=conversation.children[0];
           assert.equal(old.dataset.activityState,'error');assert.match(old.querySelector('.tool-activity-group-state').textContent,/오류/);
+          assert.equal(old.querySelector('.tool-activity-list').hidden,false);
           assert.equal(active.toolActivity.find(row=>row.id==='unresolved').state,'interrupted');
+          old.querySelector('.tool-activity-toggle').onclick();
           handleEvent({type:'status',data:{state:'running',runId:'run-b'}});
           WorkspaceToolActivity.render({...record,id:'new',runId:'run-b',state:'running'});
-          assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),true);assert.equal(WorkspaceToolActivity.hasCompactRun('run-b'),false);
           assert.equal(old.querySelector('.tool-activity-list').hidden,true);
           assert.equal(conversation.children[1].querySelector('.tool-activity-list').hidden,false);
           WorkspaceToolActivity.render({...record,id:'late-old',state:'running'});
-          assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),true);assert.equal(old.querySelector('.tool-activity-list').hidden,true);
+          assert.equal(old.querySelector('.tool-activity-list').hidden,true);
+          assert.equal(old.querySelector('.tool-activity-title').textContent,'도구/스킬 활동');
           assert.equal(active.lastRunId,'run-b');assert.equal($('status-text').textContent,'자료 읽기 중 · report.csv');
         """)
 
-    def test_restore_compacts_previous_run_without_compacting_current_running_request(self):
+    def test_restored_past_activity_is_expandable_with_tool_identity_in_summary(self):
         self.run_case(r"""
           globalThis.WorkspaceProgressView={supportsExecutionDetails:true,currentRun(){},open:()=>true};
           active.lastRunId='run-b';WorkspaceToolActivity.reset('A');
           WorkspaceToolActivity.restore([{...record,state:'interrupted'},{...record,id:'new',runId:'run-b',state:'completed'}]);
           const old=conversation.children[0],current=conversation.children[1];
-          assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),true);assert.equal(old.querySelector('.tool-activity-list').hidden,true);
+          assert.equal(old.querySelector('.tool-activity-list').hidden,true);
+          assert.equal(old.querySelector('.tool-activity-title').textContent,'도구/스킬 활동');
+          assert.equal(old.querySelector('.tool-activity-summary-tools').querySelector('.tool-name').textContent,'Read');
           assert.equal(old.querySelector('.tool-activity-group-state').textContent,'일부 결과 미확인');
-          assert.equal(WorkspaceToolActivity.hasCompactRun('run-b'),false);assert.equal(current.querySelector('.tool-activity-list').hidden,false);
-          old.remove();assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),false);
-          active={id:'B',state:'done'};assert.equal(WorkspaceToolActivity.hasCompactRun('run-b'),false);
+          assert.equal(current.querySelector('.tool-activity-list').hidden,false);
+          old.querySelector('.tool-activity-toggle').onclick();assert.equal(old.querySelector('.tool-activity-list').hidden,false);
+          assert.equal(WorkspaceToolActivity.hasCompactRun('run-a'),false);
+        """)
+
+    def test_live_assistant_boundaries_make_small_groups_and_late_results_stay_in_original_group(self):
+        self.run_case(r"""
+          renderMessage({role:'user',text:'question',runId:'run-a',createdAt:90});
+          renderMessage({role:'assistant',text:'먼저 확인합니다',runId:'run-a',createdAt:95});
+          WorkspaceToolActivity.render(record);
+          WorkspaceToolActivity.render({...record,id:'bash',tool:'Bash',startedAt:101});
+          const first=conversation.children.find(node=>node.classList.contains('tool-activity-card'));
+          const firstRow=first.querySelector('ol').children[0];
+          renderMessage({role:'assistant',text:'다음 자료를 확인합니다',runId:'run-a',createdAt:102});
+          WorkspaceToolActivity.render({...record,id:'skill',tool:'Skill',target:'company:report',startedAt:103});
+          renderMessage({role:'assistant',text:'완료했습니다',runId:'run-a',createdAt:104});
+          WorkspaceToolActivity.render({...record,state:'completed',finishedAt:105});
+          const cards=conversation.children.filter(node=>node.classList.contains('tool-activity-card'));
+          assert.equal(cards.length,2);assert.equal(cards[0],first);assert.equal(first.querySelector('ol').children[0],firstRow);
+          assert.equal(first.querySelector('ol').children.length,2);assert.equal(cards[1].querySelector('ol').children.length,1);
+          const order=conversation.children.filter(node=>!node.classList.contains('request-record-slot')).map(node=>node.classList.contains('tool-activity-card')?'tools':node.classList.contains('user')?'user':'assistant');
+          assert.equal(order.join(','),'user,assistant,tools,assistant,tools,assistant');
+          setStatus('done');assert.equal(first.querySelector('ol').hidden,false);
+          assert.equal(cards[1].querySelector('.tool-activity-summary-skill').textContent,'company:report');
+        """)
+
+    def test_timestamped_history_reconstructs_interleaving_and_preserves_request_reader_slot(self):
+        self.run_case(r"""
+          active.state='done';WorkspaceToolActivity.reset('A');
+          const user=renderMessage({role:'user',text:'question',runId:'run-a',createdAt:90});
+          let slot=conversation.children.find(node=>node.classList.contains('request-record-slot'));
+          if(!slot){slot=el('section',null,'request-record-slot');slot.dataset.runId='run-a';conversation.append(slot);}
+          renderMessage({role:'assistant',text:'준비',runId:'run-a',createdAt:95});
+          renderMessage({role:'assistant',text:'중간 설명',runId:'run-a',createdAt:102});
+          renderMessage({role:'assistant',text:'결과',runId:'run-a',createdAt:106});
+          WorkspaceToolActivity.restore([
+            {...record,id:'third',tool:'mcp__docs__search',startedAt:104,state:'completed'},
+            {...record,id:'first',startedAt:94,state:'completed'},
+            {...record,id:'second',tool:'Bash',startedAt:100,state:'completed'}]);
+          const order=conversation.children.map(node=>node.classList.contains('tool-activity-card')?node.querySelector('li').dataset.activityId:node===slot?'reader':node.classList.contains('user')?'user':'assistant');
+          assert.equal(order.join(','),'user,first,assistant,second,assistant,third,assistant,reader');
+          const cards=conversation.children.filter(node=>node.classList.contains('tool-activity-card'));
+          assert.ok(cards.every(card=>card.querySelector('.tool-activity-list').hidden));
+          assert.equal(cards[2].querySelector('.tool-activity-summary-tool').dataset.toolKind,'mcp');
+          const opened=[];globalThis.WorkspaceProgressView={open:run=>{opened.push(run);return true;}};
+          cards.forEach(card=>card.querySelector('.tool-activity-details-open').onclick());assert.deepEqual(opened,['run-a','run-a','run-a']);
+        """)
+
+    def test_legacy_history_explains_unknown_interleaving_without_fabricating_message_times(self):
+        self.run_case(r"""
+          active.state='done';WorkspaceToolActivity.reset('A');
+          renderMessage({role:'user',text:'old question',runId:'run-a'});
+          renderMessage({role:'assistant',text:'old note',runId:'run-a'});
+          renderMessage({role:'assistant',text:'old answer',runId:'run-a'});
+          WorkspaceToolActivity.restore([{...record,state:'completed'},{...record,id:'later',startedAt:110,state:'completed'}]);
+          const cards=conversation.children.filter(node=>node.classList.contains('tool-activity-card'));
+          assert.equal(cards.length,1);assert.match(cards[0].querySelector('.tool-activity-note').textContent,/정확한 순서/);
+          cards[0].querySelector('.tool-activity-toggle').onclick();assert.equal(cards[0].querySelector('ol').children.length,2);
+          assert.ok(active.toolActivity.every(row=>!Object.hasOwn(row,'createdAt')));
+        """)
+
+    def test_summary_keeps_distinct_english_names_and_color_kinds_when_collapsed(self):
+        self.run_case(r"""
+          for(const [index,tool]of ['Read','Skill','mcp__docs__search','Bash'].entries())
+            WorkspaceToolActivity.render({...record,id:'tool-'+index,tool,target:tool==='Skill'?'company:summary':'',startedAt:100+index});
+          const card=conversation.children[0];card.querySelector('.tool-activity-toggle').onclick();
+          const tags=card.querySelector('.tool-activity-summary-tools').children;
+          assert.equal(tags.slice(0,3).map(node=>node.querySelector('.tool-name').textContent).join(','),'Read,Skill,mcp__docs__search');
+          assert.equal(tags.slice(0,3).map(node=>node.dataset.toolKind).join(','),'tool,skill,mcp');
+          assert.equal(tags[1].querySelector('.tool-activity-summary-skill').textContent,'company:summary');
+          assert.equal(tags[3].textContent,'+1');assert.equal(card.querySelector('ol').hidden,true);
+        """)
+
+    def test_missing_request_identity_never_opens_another_request_or_overall_reader(self):
+        self.run_case(r"""
+          active.state='done';WorkspaceToolActivity.reset('A');
+          WorkspaceToolActivity.restore([{...record,runId:'',state:'completed'}]);
+          let opens=0;globalThis.WorkspaceProgressView={open:()=>{opens++;return true;}};
+          const card=conversation.children[0];assert.equal(card.querySelector('ol').hidden,true);
+          card.querySelector('.tool-activity-details-open').onclick();
+          assert.equal(opens,0);assert.equal(card.querySelector('ol').hidden,false);
+          assert.match(card.querySelector('.tool-activity-note').textContent,/상세 기록을 찾지 못했어요/);
         """)

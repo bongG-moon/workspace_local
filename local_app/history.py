@@ -154,6 +154,9 @@ def row(item):
         if not isinstance(message, dict) or message.get('role') not in {'user','assistant'} or not isinstance(message.get('text'),str):
             raise ValueError('대화 메시지를 확인하지 못했습니다.')
         clean = {'role':message['role'], 'text':message['text'][:100000]}
+        created_at = message.get('createdAt')
+        if type(created_at) in (int, float) and math.isfinite(created_at) and 0 < created_at < 1e12:
+            clean['createdAt'] = created_at
         if message.get('source') == 'claude':
             clean['source'] = 'claude'
         if '_handoffPromptDigest' in message and message['role'] == 'user':

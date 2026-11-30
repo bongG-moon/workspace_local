@@ -3010,6 +3010,13 @@ class LocalApp:
                             connected=bool(bridge and not bridge.closed))
             if kind in {'assistant', 'assistant_delta', 'queued_user'}:
                 data = dict(data, runId=item.get('lastRunId'))
+            if kind in {'assistant', 'assistant_delta'}:
+                # Keep the first observed text-block time across streaming and
+                # finalization so restoring a conversation does not lift all
+                # tool activity above its surrounding explanations.
+                key = (data.get('messageId'), data.get('index', 0))
+                prefix = item.get('_displayStreams', {}).get(key, {}) if isinstance(key[0], str) and type(key[1]) is int else {}
+                data = dict(data, createdAt=prefix.get('createdAt', time.time()))
             if kind == 'status' and data.get('state') in {'starting', 'running'} and item.get('lastRunId'):
                 data = dict(data, runId=item['lastRunId'])
             if kind == 'tool_activity':
@@ -3039,7 +3046,7 @@ class LocalApp:
                 if data is None:
                     return
             if kind == "assistant":
-                item["messages"].append({"role": "assistant", "text": str(data["text"])[:100000], 'runId':item.get('lastRunId')})
+                item["messages"].append({"role": "assistant", "text": str(data["text"])[:100000], 'runId':item.get('lastRunId'), 'createdAt':data['createdAt']})
                 removed = item["messages"][:-150]
                 item["messages"] = item["messages"][-150:]
                 # Keep the UI mirror bounded; the CLI owns the full transcript.
