@@ -2960,6 +2960,15 @@ class LocalApp:
                 self.get(sid)  # Do not disclose a task archived during the read.
             return result
 
+    def progress_tool_detail(self, sid, **filters):
+        # Use the same lifecycle gate as paged history, without holding the
+        # application lock during storage I/O for an expanded tool card.
+        with self.chat_io(sid):
+            result = self.progress_logs.tool_detail(sid, **filters)
+            with self.lock:
+                self.get(sid)
+            return result
+
     def _event_current(self, sid, bridge=None, origin=None):
         item = self.sessions.get(sid)
         return (self._shutdown_state != 'closed' and item is not None and not item.get('_deleting')
@@ -4108,6 +4117,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(app.progress_page(sid,
                     before=query.get('before', [None])[0], limit=query.get('limit', ['50'])[0],
                     run_id=query.get('runId', [None])[0]))
+            if route.path == '/api/progress/tool':
+                return self.reply(app.progress_tool_detail(sid,
+                    run_id=query.get('runId', [None])[0],
+                    tool_use_id=query.get('toolUseId', [None])[0],
+                    tool=query.get('tool', [None])[0],
+                    parent_tool_use_id=query.get('parentToolUseId', [None])[0]))
             if route.path == '/api/customizations':
                 app.require_work(sid)
                 if app.demo or not app.command:

@@ -5,8 +5,8 @@ import time
 import unittest
 
 from local_app.server import LocalApp
-from test_workspace_frontend_state import HARNESS, NODE, ROOT
-import subprocess
+from tests.test_workspace_frontend_state import NODE
+from tests.test_workspace_unified_tool_cards import run_unified_case
 
 
 class ExecutionRoutingTests(unittest.TestCase):
@@ -49,29 +49,21 @@ class ExecutionRoutingTests(unittest.TestCase):
 @unittest.skipUnless(NODE,'Node required')
 class ExecutionViewTests(unittest.TestCase):
     def run_case(self,body):
-        script=HARNESS.replace("const scenario=process.argv[3];", "vm.runInContext(fs.readFileSync(process.argv[4],'utf8'),context);\nconst scenario=process.argv[3];")
-        result=subprocess.run([NODE,'-',str(ROOT/'local_app/web/app.js'),body,str(ROOT/'local_app/web/execution-view.js')],input=script,text=True,encoding='utf-8',capture_output=True,timeout=10)
-        self.assertEqual(result.returncode,0,result.stderr)
+        run_unified_case(self, body)
 
-    def test_compact_activity_keeps_open_command_until_user_closes_and_preserves_latest_record(self):
-        self.run_case(r"""
-          active={id:'A',state:'running',workspace:'C:/task',messages:[],executions:[]};
-          WorkspaceExecutionView.reset('A');let compact=false,calls=0;
-          api=async()=>{calls++;};
-          globalThis.WorkspaceProgressView={supportsExecutionDetails:true};
-          globalThis.WorkspaceToolActivity={hasCompactRun:run=>compact&&run==='run-a'};
-          const first={id:'command-a',runId:'run-a',tool:'PowerShell',state:'requested',command:'Get-ChildItem',output:''};
+    def test_execution_storage_enriches_one_visible_card_and_keeps_request_scope(self):
+        self.run_case(r"""(async()=>{
+          const calls=[];api=async path=>{calls.push(path);return {records:[],available:false,truncated:false};};
+          const first={id:'command-a',runId:'run-a',tool:'PowerShell',state:'requested',command:'Get-ChildItem',output:'',startedAt:100};
           WorkspaceExecutionView.render(first);
-          const card=$('conversation').querySelector('.execution-card');
-          let detail=card.querySelector('details');detail.open=true;detail.ontoggle();
-          compact=true;WorkspaceExecutionView.render({...first,state:'completed',output:'saved output'});
-          detail=card.querySelector('details');assert.equal(detail.open,true);assert.equal(card.hidden,false);
-          assert.equal(WorkspaceExecutionView.records('run-a')[0].output,'saved output');
-          assert.equal(WorkspaceExecutionView.records('other').length,0);
-          detail.open=false;detail.ontoggle();assert.equal(card.hidden,true);
-          compact=false;WorkspaceExecutionView.syncActivityVisibility();assert.equal(card.hidden,false);
-          assert.equal(calls,0);active={id:'B',messages:[]};assert.equal(WorkspaceExecutionView.records().length,0);
-        """)
+          const card=toolCard('command-a'),detail=card.querySelector('details');detail.open=true;detail.ontoggle();await flushTools();
+          WorkspaceExecutionView.render({...first,state:'completed',output:'saved output',finishedAt:102});
+          assert.equal(card.querySelector('details'),detail);assert.equal(detail.open,true);assert.equal(card.hidden,false);
+          assert.equal(WorkspaceExecutionView.records('run-a')[0].output,'saved output');assert.equal(WorkspaceExecutionView.records('other').length,0);
+          detail.open=false;detail.ontoggle();WorkspaceExecutionView.syncActivityVisibility();assert.equal(card.hidden,false);
+          assert.ok(calls.every(path=>path.startsWith('/api/progress/tool?')));assert.equal(toolCards().length,1);
+          active={id:'B',messages:[]};assert.equal(WorkspaceExecutionView.records().length,0);
+        })()""")
 
     def test_streaming_and_final_reply_keep_received_run_identity(self):
         self.run_case(r'''
@@ -122,27 +114,22 @@ class ExecutionViewTests(unittest.TestCase):
             renderMessage({role:'assistant',messageId:run,text:'final '+run,runId:run});
           }
           WorkspaceExecutionView.restore(
-            ['run-a','run-b'].map(run=>({id:'tool-'+run,runId:run,tool:'Bash',state:'completed',command:'echo done'})),
+            ['run-a','run-b'].map(run=>({id:'tool-'+run,runId:run,tool:'Bash',state:'completed',command:'echo done',startedAt:100})),
             ['run-a','run-b'].map(run=>({path:'C:/task/'+run+'.png',runId:run,observedAt:1})));
-          const rows=conversation.children.map(node=>`${node.dataset.runId}:${node.classList.contains('execution-card')?'execution':node.classList.contains('run-results')?'files':node.classList.contains('assistant')?'assistant':'user'}`);
+          const rows=conversation.children.map(node=>`${node.dataset.runId}:${node.classList.contains('tool-call-segment')?'execution':node.classList.contains('run-results')?'files':node.classList.contains('assistant')?'assistant':'user'}`);
           assert.equal(rows.join('|'),'run-a:user|run-a:execution|run-a:assistant|run-a:files|run-b:user|run-b:execution|run-b:assistant|run-b:files');
         ''')
 
-    def test_execution_updates_same_card_and_never_executes(self):
-        self.run_case(r'''
-          active={id:'A',workspace:'C:/task',messages:[]};WorkspaceExecutionView.reset('A');
-          let calls=0;api=async()=>{calls++;};
-          globalThis.WorkspaceRichContent={code(parent,text){parent.append(el('pre',text));},files(){}};
-          const record={id:'tool-1',runId:'run-a',tool:'Bash',state:'requested',command:'echo 1'};
-          WorkspaceExecutionView.render(record);WorkspaceExecutionView.render({...record,state:'completed',output:'1'});
-          assert.equal($('conversation').children.length,1);assert.equal(calls,0);
-          assert.equal($('conversation').children[0].dataset.executionState,'completed');
-          assert.equal($('conversation').children[0].querySelector('.execution-output'),null);
-          const detail=$('conversation').children[0].querySelector('details');detail.open=true;detail.ontoggle();
-          assert.equal($('conversation').children[0].querySelector('.execution-output').textContent,'1');
-          active={id:'B'};WorkspaceExecutionView.render({...record,id:'other'});
-          assert.equal($('conversation').children.length,1);
-        ''')
+    def test_execution_updates_same_card_and_only_expansion_reads_tool_evidence(self):
+        self.run_case(r"""(async()=>{
+          let calls=0;api=async()=>{calls++;return {records:[],available:false,truncated:false};};
+          const record={id:'tool-1',runId:'run-a',tool:'Bash',state:'requested',command:'echo 1',startedAt:100};
+          WorkspaceExecutionView.render(record);WorkspaceExecutionView.render({...record,state:'completed',output:'1',finishedAt:102});
+          assert.equal(toolCards().length,1);assert.equal(calls,0);const card=toolCard('tool-1');assert.equal(card.dataset.state,'completed');
+          const detail=card.querySelector('details');assert.equal(detail.open,false);detail.open=true;detail.ontoggle();await flushTools();
+          assert.equal(card.querySelector('.tool-call-output').textContent,'1');assert.equal(calls,1);
+          active={id:'B'};WorkspaceExecutionView.render({...record,id:'other'});assert.equal(toolCards().length,1);
+        })()""")
 
     def test_timestamped_terminal_history_follows_each_explanation_and_preserves_gallery(self):
         self.run_case(r'''
@@ -161,15 +148,15 @@ class ExecutionViewTests(unittest.TestCase):
             {id:'earlier',runId:'run-a',tool:'Bash',state:'completed',command:'python read.py',startedAt:100}
           ],[{path:'C:/task/report.html',runId:'run-a',observedAt:116,attribution:'tool'}]);
           const order=conversation.children.filter(node=>!node.classList.contains('request-record-slot')).map(node=>
-            node.classList.contains('execution-card')?node.dataset.executionId:node.classList.contains('run-results')?'files':node===first?'first':node===second?'second':node===final?'final':'user');
+            node.classList.contains('tool-call-segment')?node.querySelector('li').dataset.activityId:node.classList.contains('run-results')?'files':node===first?'first':node===second?'second':node===final?'final':'user');
           assert.equal(order.join(','),'user,first,earlier,second,later,final,files,user');
-          const cards=conversation.children.filter(node=>node.classList.contains('execution-card'));
+          const cards=conversation.children.filter(node=>node.classList.contains('tool-call-segment'));
           assert.ok(cards.every(card=>card.querySelector('details').open===false));
           const earlier=cards[0];earlier.querySelector('details').open=true;earlier.querySelector('details').ontoggle();
           WorkspaceExecutionView.render({id:'earlier',runId:'run-a',tool:'Bash',state:'completed',command:'python read.py',output:'late detail',startedAt:100});
-          assert.equal(conversation.children.filter(node=>node.classList.contains('execution-card'))[0],earlier);
+          assert.equal(conversation.children.filter(node=>node.classList.contains('tool-call-segment'))[0],earlier);
           assert.equal(earlier.querySelector('details').open,true);
-          assert.equal(earlier.querySelector('.execution-output').textContent,'late detail');
+          assert.equal(earlier.querySelector('.tool-call-output').textContent,'late detail');
         ''')
 
     def test_stopped_terminal_history_stays_after_its_request_reader_before_next_question(self):
@@ -181,8 +168,8 @@ class ExecutionViewTests(unittest.TestCase):
           renderMessage({role:'user',text:'next request',runId:'run-b',createdAt:120});
           WorkspaceExecutionView.restore([{id:'stopped',runId:'run-a',tool:'Bash',state:'interrupted',command:'python report.py',startedAt:100}],[]);
           const index=conversation.children.indexOf(slot),card=conversation.children[index+1];
-          assert.equal(card.dataset.executionId,'stopped');assert.equal(conversation.children[index+2].dataset.runId,'run-b');
-          assert.equal(card.hidden,false);assert.equal(card.querySelector('.execution-state').textContent,'결과 미확인');
+          assert.equal(card.querySelector('li').dataset.activityId,'stopped');assert.equal(conversation.children[index+2].dataset.runId,'run-b');
+          assert.equal(card.hidden,false);assert.equal(card.querySelector('li').dataset.state,'interrupted');
         ''')
 
     def test_result_gallery_is_deduplicated_and_uses_its_own_run(self):
@@ -198,25 +185,18 @@ class ExecutionViewTests(unittest.TestCase):
           assert.equal($('conversation').children[1].querySelector('.run-results-label').textContent,'이전 버전의 폴더 변경 기록');
         ''')
 
-    def test_disclosure_follows_native_toggle_and_live_record_replacement(self):
-        self.run_case(r'''
-          active={id:'A',workspace:'C:/task',messages:[]};WorkspaceExecutionView.reset('A');
-          let renders=0;globalThis.WorkspaceRichContent={code(){renders++;}};
-          const record={id:'tool-1',runId:'run-a',tool:'Bash',state:'requested',command:'echo 1'};
-          WorkspaceExecutionView.render(record);
-          const card=$('conversation').children[0];let detail=card.querySelector('details');
-          assert.equal(card.querySelector('.disclosure-action').textContent,'펼치기');
-          assert.equal(card.querySelector('summary').querySelector('button'),null);assert.equal(renders,0);
-          detail.open=true;detail.ontoggle();
-          assert.equal(card.querySelector('.disclosure-action').textContent,'접기');assert.equal(renders,1);
-          WorkspaceExecutionView.render({...record,state:'completed',output:'1'});detail=card.querySelector('details');
-          assert.equal(detail.open,true);assert.equal(card.querySelector('.disclosure-action').textContent,'접기');
-          assert.equal(card.querySelector('.execution-state').textContent,'실행 완료');assert.equal(renders,2);
-          detail.open=false;detail.ontoggle();
-          assert.equal(card.querySelector('.disclosure-action').textContent,'펼치기');assert.equal(renders,2);
-          WorkspaceExecutionView.render({...record,state:'completed',output:'1'});
-          assert.equal(card.querySelector('details').open,false);assert.equal(renders,2);
-        ''')
+    def test_disclosure_follows_native_toggle_without_replacing_the_open_summary(self):
+        self.run_case(r"""(async()=>{
+          const record={id:'tool-1',runId:'run-a',tool:'Bash',state:'requested',command:'echo 1',startedAt:100};
+          WorkspaceExecutionView.render(record);const card=toolCard('tool-1'),detail=card.querySelector('details'),summary=card.querySelector('summary');
+          assert.equal(card.querySelector('.disclosure-action').textContent,'펼치기');assert.equal(summary.querySelector('button'),null);
+          detail.open=true;detail.ontoggle();await flushTools();summary.focus();assert.equal(card.querySelector('.disclosure-action').textContent,'접기');
+          WorkspaceExecutionView.render({...record,state:'completed',output:'1',finishedAt:102});
+          assert.equal(card.querySelector('details'),detail);assert.equal(card.querySelector('summary'),summary);assert.equal(detail.open,true);
+          assert.equal(document.activeElement,summary);assert.equal(card.dataset.state,'completed');
+          detail.open=false;detail.ontoggle();assert.equal(card.querySelector('.disclosure-action').textContent,'펼치기');
+          WorkspaceExecutionView.render({...record,state:'completed',output:'1',finishedAt:102});assert.equal(detail.open,false);
+        })()""")
 
     def test_empty_result_snapshot_removes_only_matching_gallery_and_can_restore(self):
         self.run_case(r'''

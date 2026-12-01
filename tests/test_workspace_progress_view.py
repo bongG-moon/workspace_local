@@ -531,7 +531,7 @@ class ProgressViewTests(unittest.TestCase):
           WorkspaceToolActivity.reset('A');WorkspaceToolActivity.restore([]);renderMessage({role:'user',text:'request',runId:'run-a'});requestHosts.set('run-a',$('conversation').children.find(node=>node.classList.contains('request-record-slot')));
           WorkspaceToolActivity.render({id:'tool',runId:'run-a',tool:'Read',state:'running',action:'자료 읽기'});
           const card=$('conversation').querySelector('.tool-activity-card');
-          card.querySelector('.tool-activity-details-open').onclick();await flushProgress();selectScope('run-a');
+          card.querySelector('.tool-call-history').onclick();await flushProgress();selectScope('run-a');
           assert.match(calls[0].path,/runId=run-a/);assert.equal(detail.open,true);
           assert.notEqual(allHost.querySelector('details').open,true);
           $('progress-open').onclick();await flushProgress();selectScope();
@@ -630,7 +630,7 @@ class ProgressViewTests(unittest.TestCase):
           assert.equal(allHost.hidden,false);setStatus('done');assert.equal(allHost.hidden,false);
           assert.equal(calls.length,0);assert.equal(progressTimers.size,0);
           const card=$('conversation').querySelector('.tool-activity-card');
-          card.querySelector('.tool-activity-records-open').onclick();await flushProgress();selectScope('run-a');
+          card.querySelector('.tool-call-history').onclick();await flushProgress();selectScope('run-a');
           assert.equal(detail.open,true);assert.match(calls.at(-1).path,/runId=run-a/);assert.equal(allHost.hidden,false);
           progress.close();assert.equal(allHost.hidden,false);
           $('progress-open').onclick();await flushProgress();selectScope();

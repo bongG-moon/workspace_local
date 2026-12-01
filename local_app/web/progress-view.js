@@ -262,7 +262,7 @@ globalThis.WorkspaceProgressView = (() => {
     const parsed=input?objectText(input.text):null;
     const outcome=result?(result.isError===true?"error":result.isError===false?"completed":["completed","error"].includes(saved?.state)?saved.state:"received"):
       saved&&["requested","completed","error","interrupted"].includes(saved.state)?saved.state:entry.running?"requested":"interrupted";
-    const labels={requested:"실행 중",completed:"결과 수신",error:"실행 오류",interrupted:"결과 미확인",received:"결과 수신"};
+    const labels={requested:"호출 중",completed:"결과 수신",error:"실행 오류",interrupted:"결과 미확인",received:"결과 수신"};
     item.dataset.commandKey=entry.identity;item.dataset.executionState=outcome;item.dataset.kind="command";if(entry.seq!==null)item.dataset.seq=String(entry.seq);
     const description=prose(input?parsed?.description:saved?.description,110,true);
     heading.append(node("span","명령","progress-kind"),node("strong",description||"명령 실행"),node("span",labels[outcome],"progress-state-label"),node("time",timeText(entry.time)));item.append(heading,toolLabel(entry.tool));

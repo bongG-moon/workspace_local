@@ -55,3 +55,40 @@
 .tool-activity-summary-more{font-size:10px;color:var(--muted);white-space:nowrap}
 .tool-activity-card.is-collapsed .tool-activity-summary{padding-bottom:8px}
 @media(max-width:420px){.tool-activity-toggle{flex-basis:100%}.tool-activity-group-state{flex-basis:auto;text-align:left}.tool-activity-records-open{margin-left:auto}.tool-activity-summary-tools{padding-left:0}.tool-activity-summary-tool{max-width:100%}}
+
+/* One native disclosure per recorded call. Category and status are separate. */
+.tool-call-segment{margin:8px 0 12px;padding:0;border:0;background:transparent;box-shadow:none}
+.tool-call-list{display:grid;gap:7px;list-style:none;padding:0;margin:0}
+.tool-call-card{min-width:0;margin:0;padding:0;list-style:none}
+.tool-call-detail{border:1px solid var(--line);border-radius:12px;background:var(--surface-raised);overflow:hidden}
+.tool-call-summary{display:flex;align-items:center;gap:10px;min-width:0;min-height:43px;padding:8px 11px;list-style:none;cursor:pointer;line-height:1.6}
+.tool-call-summary::-webkit-details-marker{display:none}
+.tool-call-marker{display:grid;place-items:center;width:18px;height:18px;flex:0 0 18px;color:var(--muted)}
+.tool-call-marker>.icon{display:block;width:18px;height:18px;stroke-width:1.8}
+.tool-call-card[data-state=running] .tool-call-marker{color:var(--accent-ink)}
+.tool-call-card[data-state=running] .tool-call-marker>.icon{animation:tool-call-spin 1.4s linear infinite;transform-origin:center}
+.tool-call-card[data-state=completed] .tool-call-marker{color:var(--theme-success, #54806a)}
+.tool-call-card[data-state=error] .tool-call-marker{color:var(--theme-danger, #b04759)}
+.tool-call-card[data-state=interrupted] .tool-call-marker{color:var(--theme-warning, #a37b35)}
+.tool-call-tool.tool-identity{flex:0 1 auto;max-width:min(28%,230px);padding:2px 6px;font-size:11px}
+.tool-call-title{flex:1 1 70px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:500}
+.tool-call-time{flex:none;font-size:11px;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums;min-width:4.5em;text-align:right}
+.tool-call-summary .disclosure-action{display:inline-flex;justify-content:center;align-items:center;flex:none;min-width:3em;padding:3px 6px;border-radius:6px;background:var(--accent-tint);color:var(--accent-ink);font-size:11px;line-height:1.45;white-space:nowrap}
+.tool-call-summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.tool-call-content{border-top:1px solid var(--line);padding:13px 14px;min-width:0;display:grid;gap:10px}
+.tool-call-description{font-weight:500;color:var(--ink);overflow-wrap:anywhere}
+.tool-call-meta,.tool-call-section-label{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.tool-call-meta{margin-top:-5px}
+.tool-call-section-label{margin-bottom:5px;font-weight:550}
+.tool-call-input{min-width:0}
+.tool-call-input .rc-code,.tool-call-input .rich-code{margin:0}
+.tool-call-input-text,.tool-call-output{font:12px/1.7 Consolas,"Noto Sans KR",monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;margin:0;padding:11px;border-radius:8px;background:var(--surface);color:var(--ink)}
+.tool-call-note{margin:0;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.tool-call-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.tool-call-actions .text-button{font-size:11px;padding:2px 0}
+.tool-call-overflow{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:5px 2px 0;color:var(--muted);font-size:11px}
+.tool-call-records-open{font-size:11px!important;padding:3px 0!important;flex:none}
+@keyframes tool-call-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.tool-call-card[data-state=running] .tool-call-marker>.icon{animation:none}}
+@media(max-width:600px){.tool-call-summary{gap:7px;padding:8px 9px}.tool-call-time{display:none}.tool-call-tool.tool-identity{max-width:34%}.tool-call-tool .tool-category-label{display:none}.tool-call-content{padding:11px}.tool-call-title{flex-basis:40px}}
+@media(forced-colors:active){.tool-call-detail{border-color:ButtonBorder;background:Canvas}.tool-call-marker,.tool-call-card[data-state] .tool-call-marker{color:CanvasText}.tool-call-summary .disclosure-action{color:LinkText;background:Canvas}}

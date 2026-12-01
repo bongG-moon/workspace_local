@@ -3,7 +3,7 @@
 // Display the CLI's actual tool records. This module never executes code.
 globalThis.WorkspaceExecutionView = (() => {
   let sessionId = null;
-  const cards = new Map(), galleries = new Map();
+  const cards = new Map(), galleries = new Map(), savedExecutions = new Map();
   // A confirmation may finish after navigation. Keep its single-flight guard
   // until the server replies; never send the same decision twice from two views.
   const pendingReviews = new Set(), reviewButtons = new Map();
@@ -13,15 +13,18 @@ globalThis.WorkspaceExecutionView = (() => {
     const svg=document.createElementNS?.("http://www.w3.org/2000/svg","svg")||el("svg"),use=document.createElementNS?.("http://www.w3.org/2000/svg","use")||el("use");
     svg.classList.add("icon");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");use.setAttribute("href","#i-"+stateIcons[state]);svg.append(use);return svg;
   }
-  function reset(id = null) { sessionId=id;cards.clear();galleries.clear(); }
+  function reset(id = null) { sessionId=id;cards.clear();galleries.clear();savedExecutions.clear(); }
   const current = () => sessionId && sessionId === active?.id;
+  const executionKey=record=>JSON.stringify([record.runId||"","",record.id,record.tool]);
   function records(runId=null) {
     if(!current())return [];
-    const found=new Map((active.executions||[]).map(row=>[`${row.runId||""}:${row.id}`,row]));
+    const found=new Map((active.executions||[]).filter(row=>!row.parentToolUseId).map(row=>[executionKey(row),row]));
+    for(const [key,record]of savedExecutions)found.set(key,record);
     for(const [key,card] of cards)if(card.executionRecord)found.set(key,card.executionRecord);
     return [...found.values()].slice(-40).filter(row=>!runId||row.runId===runId);
   }
   function syncActivityVisibility() {
+    if(globalThis.WorkspaceToolActivity?.renderExecution)return;
     for(const card of cards.values())card.hidden=!!(current()&&globalThis.WorkspaceProgressView?.supportsExecutionDetails&&
       globalThis.WorkspaceToolActivity?.hasCompactRun?.(card.dataset.runId)&&!card.querySelector("details")?.open);
   }
@@ -183,8 +186,20 @@ globalThis.WorkspaceExecutionView = (() => {
     conversation.append(node);
   }
   function render(record, restoring = false) {
-    if (!current() || !record || !record.id || !labels[record.state]) return;
-    const key = `${record.runId || ""}:${record.id}`;
+    if (!current() || !record || !record.id || !labels[record.state] || record.parentToolUseId) return;
+    const key = executionKey(record);
+    const previous=savedExecutions.get(key);
+    if(previous&&(["completed","error"].includes(previous.state)||previous.state==="interrupted"&&record.state==="requested")){
+      record=previous.state===record.state?{...previous,...record,command:record.command||previous.command,description:record.description||previous.description,output:record.output||previous.output,finishedAt:record.finishedAt||previous.finishedAt}:previous;
+    }
+    savedExecutions.set(key,record);
+    while(savedExecutions.size>40)savedExecutions.delete(savedExecutions.keys().next().value);
+    // Every call has one inline owner. Shell capture supplies richer command
+    // evidence without creating another card next to the activity record.
+    if(globalThis.WorkspaceToolActivity?.renderExecution){
+      globalThis.WorkspaceToolActivity.renderExecution(record,restoring);
+      cards.get(key)?.remove();cards.delete(key);return;
+    }
     let card = cards.get(key), wasOpen = false;
     if (card) wasOpen=card.querySelector("details")?.open===true;
     else {

@@ -41,6 +41,7 @@ _BINARY = re.compile(r'(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{512,}={0,2}(?![A-Za-z0-9+
 _EMPTY_NOTICE = '저장된 상세 진행 기록이 없습니다. 이 기능을 사용하기 전의 진행 내용은 복원할 수 없습니다.'
 _ERROR_NOTICE = '상세 진행 기록을 저장하거나 읽을 수 없습니다. 대화 처리는 계속됩니다.'
 _PAIRING_NOTICE = '명령과 결과를 함께 읽지 못했어요. 저장된 개별 기록은 계속 표시합니다.'
+_TOOL_EMPTY_NOTICE = '이 도구 호출의 입력과 결과 원문이 저장되어 있지 않습니다.'
 
 
 def _identifier(value):
@@ -303,6 +304,69 @@ class ProgressStore:
             except (OSError, ValueError, sqlite3.Error, TypeError):
                 self.failures.add(sid)
                 return self.metadata(sid)
+
+    def tool_detail(self, sid, *, run_id, tool_use_id, tool, parent_tool_use_id=None):
+        """Read one exact invocation, never scan or infer partners from text.
+
+        Existing storage keys include the run and tool-use ID, but not the
+        parent or tool name. Validate both body fields before exposing a row;
+        older overwritten evidence cannot be reconstructed by this reader.
+        """
+        if not isinstance(sid, str):
+            raise ValueError('대화 ID를 확인해 주세요.')
+        try:
+            valid_sid = str(uuid.UUID(sid)) == sid
+        except ValueError:
+            valid_sid = False
+        if not valid_sid:
+            raise ValueError('대화 ID를 확인해 주세요.')
+        if not safe_run_id(run_id):
+            raise ValueError('요청 ID를 확인해 주세요.')
+        if not _identifier(tool_use_id):
+            raise ValueError('도구 호출 ID를 확인해 주세요.')
+        if not isinstance(tool, str) or not _TOOL.fullmatch(tool):
+            raise ValueError('도구 이름을 확인해 주세요.')
+        parent = None if parent_tool_use_id in (None, '') else _identifier(parent_tool_use_id)
+        if parent is None and parent_tool_use_id not in (None, ''):
+            raise ValueError('상위 도구 호출 ID를 확인해 주세요.')
+        with self.lock:
+            result = dict(records=[], available=False, truncated=False)
+            try:
+                db = self._connect(sid)
+                if db is None:
+                    result.update(notice=_TOOL_EMPTY_NOTICE)
+                    if sid in self.failures:
+                        result.update(truncated=True, notice=_ERROR_NOTICE)
+                    return result
+                with closing(db):
+                    # UNIQUE(run,identity) bounds this indexed query to two
+                    # rows regardless of log size or the invocation's age.
+                    rows = db.execute(
+                        'SELECT seq,identity,body FROM records '
+                        'WHERE run=? AND identity IN (?,?) ORDER BY seq LIMIT 2',
+                        (run_id, 'tool:' + tool_use_id, 'tool-result:' + tool_use_id),
+                    ).fetchall()
+                    for seq, identity, body in rows:
+                        row = _page_record(seq, identity, body)
+                        expected = 'tool_input' if identity == 'tool:' + tool_use_id else 'tool_result'
+                        if (row.get('runId') != run_id or row.get('kind') != expected
+                                or row.get('toolUseId') != tool_use_id or row.get('tool') != tool
+                                or row.get('parentToolUseId') != parent):
+                            continue
+                        result['records'].append(row)
+                    metadata = self._metadata(db)
+                result['available'] = bool(result['records'])
+                result['truncated'] = (metadata['truncated'] or sid in self.failures
+                                       or any(row.get('truncated') for row in result['records']))
+                if not result['records']:
+                    result['notice'] = _TOOL_EMPTY_NOTICE
+                if result['truncated']:
+                    result['notice'] = '저장된 범위의 입력과 결과만 표시합니다. 일부 내용이 없을 수 있습니다.'
+                return result
+            except (OSError, ValueError, sqlite3.Error, TypeError, KeyError, AttributeError):
+                # A detail-read failure must not turn an otherwise recorded
+                # invocation into an execution failure or disclose disk errors.
+                return dict(records=[], available=False, truncated=True, readFailed=True, notice=_ERROR_NOTICE)
 
     def page(self, sid, *, before=None, limit=50, run_id=None):
         if before is not None and (not str(before).isdigit() or not 0 < int(before) <= 2 ** 63 - 1):

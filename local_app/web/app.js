@@ -1273,7 +1273,7 @@ function handleEvent(event){
     active.connection=d.connection||null;if(d.connection&&"modelOverride" in d.connection)active.modelOverride=d.connection.modelOverride;
     renderConnection(active.connection);setStatus(d.state||active.state);globalThis.WorkspaceComposer?.connectionChanged();globalThis.WorkspaceCapabilities?.contextChanged(true);globalThis.WorkspaceWorkflow?.refresh();return;
   }
-  if(event.type==="progress_changed"){active.progress=d.progress;globalThis.WorkspaceProgressView?.metadata(d.progress);globalThis.WorkspaceStream?.changed();return;}
+  if(event.type==="progress_changed"){active.progress=d.progress;globalThis.WorkspaceProgressView?.metadata(d.progress);globalThis.WorkspaceToolActivity?.detailsChanged?.(d.progress);globalThis.WorkspaceStream?.changed();return;}
   if(event.type==="run_activity"){globalThis.WorkspaceToolActivity?.runActivity(d);globalThis.WorkspaceStream?.changed();return;}
   if(event.type==="tool_activity"||event.type==="execution"||Array.isArray(d.toolActivity))globalThis.WorkspaceStream?.flush();
   if(Array.isArray(d.toolActivity))for(const record of d.toolActivity)globalThis.WorkspaceToolActivity?.render(record);
