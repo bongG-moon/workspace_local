@@ -18,6 +18,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--per-interval', type=int, default=2)
     parser.add_argument('--hold-ms', type=int, nargs='+', default=[20, 30, 40, 50, 60, 70, 80])
+    parser.add_argument('--shuffle-seed', type=int, default=None)
+    parser.add_argument('--click-gap-ms', type=int, default=1000)
     parser.add_argument('--admin-api-bridge', action='store_true')
     parser.add_argument('--host-input-processing', action='store_true')
     parser.add_argument('--regression-checks', action='store_true')
@@ -46,9 +48,11 @@ def main():
         raise ValueError('Drop re-registration probe requires cancel, custom-first and repeat-custom probes.')
     if (not 1 <= args.per_interval <= 20 or not args.hold_ms
             or len(set(args.hold_ms)) != len(args.hold_ms)
-            or any(n not in {10, 15, 20, 30, 40, 50, 60, 70, 80} for n in args.hold_ms)
+            or any(not 10 <= n <= 300 for n in args.hold_ms)
+            or not 1000 <= args.click_gap_ms <= 3000
+            or (args.shuffle_seed is not None and not 0 <= args.shuffle_seed <= 2147483647)
             or args.per_interval * len(args.hold_ms) * 5 + (16 if args.internal_drag_checks else 0) + (4 if args.repeat_custom_after_cancel else 0) + (4 if args.reregister_drop_after_cancel_probe else 0) > 150):
-        raise ValueError('Use distinct 10/15/20..80 ms intervals, 1..20 rounds, at most 150 total clicks.')
+        raise ValueError('Use distinct 10..300 ms holds, 1000..3000 ms gaps, a nonnegative Int32 seed, 1..20 rounds, at most 150 total clicks.')
     exe = out / 'Product.ShortClick.Native.exe'
     if not exe.is_file():
         raise ValueError('Build the native harness first.')
@@ -76,7 +80,8 @@ def main():
             app.emit(row['id'], 'status', {'state': 'running'})
         config = {'output': str(out), 'url': server.origin + '/#token=' + app.token,
                   'profile': str(state / 'webview2'), 'ids': ids, 'perInterval': args.per_interval,
-                  'holdMs': args.hold_ms, 'adminApiBridge': args.admin_api_bridge,
+                  'holdMs': args.hold_ms, 'shuffleSeed': args.shuffle_seed,
+                  'clickGapMs': args.click_gap_ms, 'adminApiBridge': args.admin_api_bridge,
                   'hostInputProcessing': args.host_input_processing,
                   'regressionChecks': args.regression_checks or args.internal_drag_checks,
                   'internalDragChecks': args.internal_drag_checks,

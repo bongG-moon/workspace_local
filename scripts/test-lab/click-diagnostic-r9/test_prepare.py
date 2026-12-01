@@ -41,6 +41,17 @@ class RoutingEvidenceTests(unittest.TestCase):
         self.assertNotRegex(self.host, r'\bhost\s*\.\s*Text\s*(?:\+=|=)')
         self.assertEqual(self.host.count('        Text = "AX Workspace";'), 1)
 
+    def test_environment_records_precise_versions_without_user_data(self):
+        for name in ('ProductName', 'EditionID', 'DisplayVersion', 'CurrentBuild', 'UBR', 'Version', 'Release'):
+            self.assertIn('"' + name + '"', self.trace)
+        self.assertIn('RegistryView.Registry64', self.trace)
+        self.assertIn('machine.OpenSubKey(path, false)', self.trace)
+        self.assertIn('status = "read_failed"', self.trace)
+        self.assertIn('fullBuild=fullBuild', self.trace)
+        self.assertIn('fileVersion=fileVersion', self.trace)
+        self.assertNotIn('RegisteredOwner', self.trace)
+        self.assertNotIn('RegisteredOrganization', self.trace)
+
 
 if __name__ == '__main__':
     unittest.main()

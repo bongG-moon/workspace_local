@@ -19,7 +19,8 @@ class TrialWindowIdentityTests(unittest.TestCase):
         self.assertEqual(staged.count('        Text = "AX Workspace";'), 1)
         self.assertNotRegex(staged, r'\bhost\s*\.\s*Text\s*(?:\+=|=)')
         self.assertIn('hostInputProcessing=routingApplied, hostInputProcessingRequested=routingRequested, inputRoutingFallback=routingFallback,', staged)
-        self.assertIn('string trialMode = routingApplied.Value ? "compatibility" : "baseline";', staged)
+        self.assertIn('string trialMode = trialVariant == "unset" ? "baseline"', staged)
+        self.assertIn('routingApplied = trialReadback;', staged)
 
     def test_common_evidence_is_reused_without_duplicate_members(self):
         staged = trial.instrument_trial(self.instrumented)
@@ -30,6 +31,32 @@ class TrialWindowIdentityTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(staged.count(value), 1)
         self.assertNotIn('routingChanged=routingApplied', staged)
+
+    def test_unset_and_explicit_false_have_different_creation_paths(self):
+        staged = trial.instrument_trial(self.instrumented)
+        self.assertIn('if (inputTrialVariant == "unset") requestedOption = null;', staged)
+        self.assertIn('else if (inputTrialVariant == "explicit-false") requestedOption = false;', staged)
+        self.assertIn('else if (inputTrialVariant == "explicit-true") requestedOption = true;', staged)
+        self.assertIn('controllerOptions.AllowHostInputProcessing = requestedOption.Value;', staged)
+        self.assertIn('else await view.EnsureCoreWebView2Async(environment);', staged)
+        self.assertIn('Unset is unknown and is not explicit false.', staged)
+        self.assertEqual(trial.ROUTING_MODES, {'baseline': None, 'explicit-false': False, 'compatibility': True})
+
+    def test_inconsistent_or_unsupported_variants_cannot_be_labeled_applied(self):
+        staged = trial.instrument_trial(self.instrumented)
+        for value in ('Invalid isolated input trial variant.',
+                      'Trial launcher and host routing request disagree.',
+                      'Trial input routing option readback mismatch.',
+                      'Trial input routing option changed during creation.',
+                      'Trial controller creation evidence is inconsistent'):
+            self.assertIn(value, staged)
+        self.assertLess(staged.index('await view.EnsureCoreWebView2Async(environment, controllerOptions);'),
+                        staged.index('inputTrialCreationStatus = "created";'))
+
+    def test_controller_source_change_requires_explicit_review(self):
+        changed = self.instrumented.replace('controllerOptions.AllowHostInputProcessing = true;', 'controllerOptions.AllowHostInputProcessing = false;')
+        with self.assertRaisesRegex(ValueError, 'initialization contract changed'):
+            trial.instrument_trial(changed)
 
     def test_missing_common_actual_evidence_fails_before_staging(self):
         changed = self.instrumented.replace('inputRoutingFallback=routingFallback,', 'inputRoutingFallback=null,')

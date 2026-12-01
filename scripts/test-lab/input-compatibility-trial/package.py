@@ -23,7 +23,7 @@ def package(stage, directory):
     stage, directory = Path(stage).resolve(), Path(directory).resolve()
     trace_path = stage / 'build/desktop-host/trace-build.json'
     trace = load(trace_path)
-    if trace['edition'] != 'input-compatibility-trial-1' or trace['routingModes'] != {'baseline': False, 'compatibility': True}:
+    if trace['edition'] != 'input-compatibility-trial-2' or trace['routingModes'] != {'baseline': None, 'explicit-false': False, 'compatibility': True}:
         raise ValueError('Wrong experimental stage')
     version = trace['appVersion']
     build = load(stage / f'build/workspace-standalone-{version}-build.json')
@@ -35,7 +35,7 @@ def package(stage, directory):
     for name, expected in trace['trialSha256'].items():
         if sha(HERE / name) != expected:
             raise ValueError('Trial script changed after source preparation: ' + name)
-    for name in ('Start-InputCompatibilityTrial.ps1', 'A-baseline.cmd', 'B-compatibility.cmd'):
+    for name in ('Start-InputCompatibilityTrial.ps1', 'A-baseline.cmd', 'B-compatibility.cmd', 'C-explicit-false.cmd'):
         shutil.copyfile(HERE / name, directory / name)
     shutil.copyfile(HERE / 'README.md', directory / '사용안내.md')
     shutil.copyfile(R9 / 'summarize.py', directory / 'summarize.py')
@@ -50,7 +50,7 @@ def package(stage, directory):
             actualWindows10ShortClickImprovementVerified=False))
     (directory / 'trial-package.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     names = [exe.name, exe.name+'.sha256', 'Start-InputCompatibilityTrial.ps1',
-        'A-baseline.cmd', 'B-compatibility.cmd', '사용안내.md', 'summarize.py',
+        'A-baseline.cmd', 'B-compatibility.cmd', 'C-explicit-false.cmd', '사용안내.md', 'summarize.py',
         'trace-build.json', 'trial-package.json']
     if sorted(p.name for p in directory.iterdir()) != sorted(names):
         raise ValueError('Unexpected files in the delivery directory')

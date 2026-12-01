@@ -1,0 +1,148 @@
+{
+  "format": 1,
+  "testedSourceHashes": {
+    "deploy/Workspace.Desktop.cs": "95E3C8A4E406A00A48C81ED421C44FDDF7EC454555BDABD943B50459FCAF8F69",
+    "local_app/web/app.js": "C5B485BED084128ECF07A837E552FD33D14DF23CEA7A633C831D7C760A303351",
+    "local_app/web/index.html": "10E3261828A2E8477B942E5049BCEDB1ADFFA1BE04AEA70C909714D037E1B33E",
+    "local_app/server.py": "890BBDD1B4672EF2305229A70CA175C1913E95149CA2F452FB7DD1CBD76D3F2A",
+    "scripts/test-lab/product-short-click-native.cs": "A43745E975C7479249600A7629DAAD74495C4D5207B82600EDCFEA1BE0C3D3B6",
+    "scripts/test-lab/product-short-click-native.py": "7476BC71CC349273F6EAA236FBD62D0BF4AAFCEFA099653643CA33092197C0A1",
+    "scripts/test-lab/product-short-click-native.js": "C856B42A1BC773B12E61BA19D243E40B90696DF95549D1B29AFF0FE10E752904"
+  },
+  "testedSourceMatches": {
+    "deploy/Workspace.Desktop.cs": true,
+    "local_app/web/app.js": true,
+    "local_app/web/index.html": true,
+    "local_app/server.py": true,
+    "scripts/test-lab/product-short-click-native.cs": true,
+    "scripts/test-lab/product-short-click-native.py": true,
+    "scripts/test-lab/product-short-click-native.js": true
+  },
+  "scope": "Actual DesktopWindow compiled without test rewriting, actual LocalApp HTML/API and isolated demo state. Native SendInput. Synthetic server stream, not Claude, physical hardware, parent/tray/notification E2E.",
+  "osVersion": "10.0.26300.0",
+  "runtime": "158.0.4370.45",
+  "sdk": "1.0.4258.31",
+  "hostInputProcessingApplied": false,
+  "complete": true,
+  "passed": true,
+  "buttons": {
+    "attempted": 76,
+    "successful": 76,
+    "requestedHolds": [
+      10,
+      15,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      100,
+      150,
+      300
+    ],
+    "shuffleSeed": 190,
+    "minimumStartGapMs": 2000
+  },
+  "regressions": [
+    {
+      "name": "keyboard_ascii_tab",
+      "passed": true,
+      "recoveryAttempted": false
+    },
+    {
+      "name": "modal_escape",
+      "passed": true,
+      "recoveryAttempted": false
+    },
+    {
+      "name": "drag_capture_cancel",
+      "passed": true,
+      "recoveryAttempted": false
+    },
+    {
+      "name": "native_text_selection",
+      "passed": true,
+      "recoveryAttempted": false
+    },
+    {
+      "name": "selected_text_internal_drag",
+      "passed": true,
+      "recoveryAttempted": false
+    },
+    {
+      "name": "link_internal_drag",
+      "passed": true,
+      "recoveryAttempted": false
+    },
+    {
+      "name": "custom_mime_internal_drop",
+      "passed": true,
+      "recoveryAttempted": false
+    },
+    {
+      "name": "button_release_outside",
+      "passed": true,
+      "recoveryAttempted": false
+    },
+    {
+      "name": "native_html_drag_escape",
+      "passed": true,
+      "recoveryAttempted": false
+    }
+  ],
+  "native": {
+    "rows": 501,
+    "complete": true,
+    "stop": {
+      "observed": 501,
+      "overflow": 0,
+      "contention": 0,
+      "maxCostTicks": 2246,
+      "frequency": 10000000,
+      "count": 0,
+      "capacity": 4096,
+      "active": 0,
+      "hooks": 0,
+      "failures": 0,
+      "lastError": 0,
+      "cleanupFailures": 0,
+      "threadLimit": 0
+    }
+  },
+  "memory": [
+    {
+      "phase": "before",
+      "totalPrivateMiB": 320.96,
+      "hostPrivateMiB": 58.49,
+      "hostHandles": 561
+    },
+    {
+      "phase": "regressions_complete",
+      "totalPrivateMiB": 396.41,
+      "hostPrivateMiB": 59.31,
+      "hostHandles": 580
+    },
+    {
+      "phase": "round_1",
+      "totalPrivateMiB": 391.51,
+      "hostPrivateMiB": 53.57,
+      "hostHandles": 578
+    },
+    {
+      "phase": "after_settled",
+      "totalPrivateMiB": 390.55,
+      "hostPrivateMiB": 54.23,
+      "hostHandles": 578
+    }
+  ],
+  "resultSha256": "492d477b2ae80432b7bf079d3d3d8b4c712303fd680e198b51b689d0b2809468",
+  "limits": [
+    "Development PC, not supplied LTSC 19044.6332",
+    "Synthetic server stream, not real Claude",
+    "Native SendInput, not physical mouse",
+    "Short process samples, no long-term leak verdict; Python excluded",
+    "No full parent/tray/notification, external file attachment, or IME end-to-end test"
+  ]
+}

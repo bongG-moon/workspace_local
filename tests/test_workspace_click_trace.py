@@ -56,6 +56,7 @@ class ClickTracePreparationTests(unittest.TestCase):
             self.assertIn('CompanyAgent/click-r9/direct-state',(destination/'local_app/server.py').read_text())
             self.assertFalse(report['provenance']['routingChanged'])
             self.assertEqual(report['provenance']['edition'],'click-diagnostic-9')
+            self.assertEqual(report['provenance']['sdkPackage']['version'],json.loads(files['deploy/WebView2.lock.json'])['version'])
             self.assertTrue((destination/'build/desktop-host/trace-build.json').is_file())
 
 if __name__=='__main__':unittest.main()

@@ -499,23 +499,10 @@ function sessionRow(item,button,container){
   handle.onkeydown=event=>{if(event.key==="Escape"&&sessionPointerDrag){event.preventDefault();finishSessionDrag(null,true);return;}if(!event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing||!["ArrowUp","ArrowDown"].includes(event.key))return;
     event.preventDefault();const visible=new Set([...$(container).children].map(row=>row.dataset.sessionId)),groups=globalThis.WorkspaceSessionGroups,group=orderedSessions().filter(other=>visible.has(other.id)&&!!other.pinned===!!item.pinned&&(!groups||groups.groupFor(other.id)===groups.groupFor(item.id))),index=group.findIndex(other=>other.id===item.id),target=group[index+(event.key==="ArrowUp"?-1:1)];
     if(target)return moveSession(item.id,target.id,event.key==="ArrowUp"?"before":"after",container);};
-  // Titles only open tasks. Keep their DOM stable through pointerup/click while
-  // polling; reordering belongs to the grip so hand movement cannot eat a click.
-  const openTask=button.onclick;button.draggable=false;button.classList.add("session-title-button");
+  // Titles remain ordinary buttons. Only the grip owns pointer capture and
+  // drag state; the document press tracker keeps a title stable while polling.
+  button.draggable=false;button.classList.add("session-title-button");
   button.title=(button.title?button.title+"\n":"")+"클릭하여 열기 · 순서 이동은 옆 손잡이를 끌어주세요";
-  button.onclick=event=>{
-    const suppress=button.suppressSessionClick&&event?.detail!==0;button.suppressSessionClick=false;
-    if(suppress){event?.preventDefault?.();event?.stopPropagation?.();return;}
-    return openTask?.call(button,event);
-  };
-  button.onpointerdown=event=>{
-    cancelSupersededSessionDrag(event);
-    button.suppressSessionClick=false;
-    // Touch scrolling stays natural; the dedicated grip remains available for touch dragging.
-    if(event.pointerType!=="touch")startSessionDrag(event,item,button,container,false);
-  };
-  button.onpointermove=moveSessionDrag;button.onpointerup=event=>finishSessionDrag(event,false,{handle:button});
-  button.onpointercancel=button.onlostpointercapture=event=>finishSessionDrag(event,true,{handle:button});
   button.onkeydown=handle.onkeydown;
   }else{
     button.draggable=false;button.classList.add("session-title-button");
@@ -569,12 +556,14 @@ async function hideSession(id,returnFocus){
 function reconcileRows(container,rows){
   const retained=new Set(rows),focus=document.activeElement;
   const press=pressedListButton;
-  if(press?.list===container&&press.mode===currentMode&&container.children.length===rows.length&&
-     [...container.children].every(node=>retained.has(node))){
-    // Rows and controls already have their latest labels and enabled state.
-    // Keep an otherwise identical list in place until this pointer is released.
-    if(rows.some((row,index)=>container.children[index]!==row))press.orderPending=true;
-    return;
+  if(press?.list===container&&press.mode===currentMode){
+    // Insertions and removals above a pressed title can move it just as sorting
+    // can. Defer structure while its own row is still eligible to open.
+    if(rows.some(row=>row.contains?.(press.button))){
+      if(rows.length!==container.children.length||rows.some((row,index)=>container.children[index]!==row))press.orderPending=true;
+      return;
+    }
+    cancelSessionListPress(press);
   }
   for(const node of [...container.children])if(!retained.has(node))node.remove();
   rows.forEach((row,index)=>{
@@ -596,6 +585,11 @@ function listSessionRow(item,container,existing,formats){
   const opening=pendingSelection?.id===item.id;
   const fingerprint=JSON.stringify([item.title,item.workspace,item.state,activity,!!item.pinned,item.id===active?.id,opening,unread,waiting,chat,sessionOrderSaving,!!globalThis.WorkspaceSessionGroups?.isSaving(),appClosed,!!boot.sessionOrder?.warning,hidingSessionIds.has(item.id)]);
   if(existing?.sessionFingerprint===fingerprint)return existing;
+  if(existing&&pressedListButton?.list===$(container)&&pressedListButton.button===existing.children[1]){
+    // Preserve the original text node hit by pointerdown as well as its button.
+    // Action controls still receive current disabled/pinned state immediately.
+    existing.updateControls(item);pressedListButton.orderPending=true;return existing;
+  }
   const dateLabel=when(activity,formats);
   const button=existing?.children[1]||el("button");
   button.type="button";button.className=recent?"recent-card":sidebar?"session":"session all-session";
@@ -658,18 +652,30 @@ document.addEventListener("pointerdown",event=>{
   if(event.isPrimary===false||event.button!==0)return;
   if(isEarlierPointerEvent(event,pressedListButton?.startedAt))return;
   cancelSupersededSessionDrag(event);
-  releaseSessionListPress(pressedListButton);
+  cancelSessionListPress(pressedListButton);
   const button=event.target.closest?.("button");
   pressedListButton=button?.closest("#sessions,#home-recents,#all-sessions,#queue-list,#schedule-list,#inline-queue-list,.path-picker-list,#results-list,#files,.run-results,#requests")
-    ?{button,id:event.pointerId,startedAt:Number.isFinite(event.timeStamp)?event.timeStamp:null,x:event.clientX,y:event.clientY,pressed:button.getAttribute("aria-pressed"),cancelled:false,
+    ?{button,id:event.pointerId,startedAt:Number.isFinite(event.timeStamp)?event.timeStamp:null,x:event.clientX,y:event.clientY,pressed:button.getAttribute("aria-pressed"),cancelled:false,released:false,
       list:button.closest("#sessions,#home-recents,#all-sessions"),mode:currentMode}:null;
   if(pressedListButton&&button.classList.contains("path-picker-row"))button.setPointerCapture(event.pointerId);
 },true);
-function cancelSessionListPress(){
-  if(pressedListButton){pressedListButton.cancelled=true;releaseSessionListPress(pressedListButton);}
+function cancelSessionListPress(press=pressedListButton){
+  // An old gesture's deferred cleanup must not cancel the next press.
+  if(press&&press===pressedListButton){press.cancelled=true;releaseSessionListPress(press);}
 }
 document.addEventListener("pointercancel",event=>{if(matchesSessionListPress(event,pressedListButton))cancelSessionListPress();},true);
-globalThis.addEventListener?.("blur",cancelSessionListPress);
+globalThis.addEventListener?.("blur",()=>cancelSessionListPress());
+document.addEventListener("gotpointercapture",event=>{
+  const press=pressedListButton;
+  if(matchesSessionListPress(event,press)&&press.button.contains(event.target))press.captured=true;
+},true);
+document.addEventListener("lostpointercapture",event=>{
+  const press=pressedListButton;
+  if(matchesSessionListPress(event,press)&&press.captured&&!press.released&&press.button.contains(event.target)&&!press.button.hasPointerCapture?.(press.id))cancelSessionListPress(press);
+},true);
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&!event.isComposing&&event.keyCode!==229)cancelSessionListPress();
+},true);
 document.addEventListener("pointerover",event=>{
   const press=pressedListButton;
   // Chromium can retarget from the title text to its capturing button just
@@ -679,8 +685,9 @@ document.addEventListener("pointerover",event=>{
 document.addEventListener("pointerup",event=>{
   const press=pressedListButton;
   if(!matchesSessionListPress(event,press))return;
+  press.released=true;
   releaseSessionListPress(press);
-  if(Math.hypot(event.clientX-press.x,event.clientY-press.y)>8&&!press.button.contains(document.elementFromPoint(event.clientX,event.clientY)))press.cancelled=true;
+  if((press.button.classList.contains("session-title-button")||Math.hypot(event.clientX-press.x,event.clientY-press.y)>8)&&!press.button.contains(document.elementFromPoint(event.clientX,event.clientY)))press.cancelled=true;
 },true);
 document.addEventListener("click",event=>{
   if(!event.detail||!pressedListButton)return;
@@ -691,6 +698,7 @@ document.addEventListener("click",event=>{
   }
 },true);
 function renderSessions(){
+  if(pressedListButton?.list&&(!pressedListButton.button.isConnected||pressedListButton.mode!==currentMode||appClosed))cancelSessionListPress();
   if(sessionDragId||globalThis.WorkspaceSessionGroups?.isDragging()){
     if(pressedListButton?.list)pressedListButton.orderPending=true;
     return;
@@ -717,11 +725,13 @@ function renderSessions(){
   const press=pressedListButton;
   if(press?.list===$("home-recents")&&press.mode===currentMode){
     // A background completion may push the pressed card out of the first six.
-    // Keep current cards only while all of them are still eligible to open.
-    const eligible=new Map(items.map(item=>[item.id,item]));
-    if(recentPage.length===recents.size&&[...recents.keys()].every(id=>eligible.has(id))&&recentPage.some(item=>!recents.has(item.id))){
+    // Other removals must not evict a card that is itself still eligible.
+    const eligible=new Map(items.map(item=>[item.id,item])),pressedId=press.button.closest(".session-row")?.dataset.sessionId;
+    if(eligible.has(pressedId)&&!recentPage.some(item=>item.id===pressedId)){
       press.orderPending=true;
-      recentPage=[...recents.keys()].map(id=>eligible.get(id));
+      const limit=recentPage.length,retained=[...recents.keys()].filter(id=>eligible.has(id));
+      recentPage=retained.map(id=>eligible.get(id));
+      for(const item of homeItems)if(recentPage.length<limit&&!retained.includes(item.id))recentPage.push(item);
     }
   }
   for(const item of recentPage)homeRows.push(listSessionRow(item,"home-recents",recents.get(item.id),formats));

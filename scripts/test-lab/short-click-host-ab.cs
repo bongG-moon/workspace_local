@@ -22,7 +22,7 @@ internal sealed class ShortClickHostAB : Form {
     [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public Mouse mouse; }
     [StructLayout(LayoutKind.Sequential)] struct Row {
         public long qpc,costTicks; public ulong hwnd,foreground,focus,capture;
-        public uint pid,tid,layer,message,messageTime,flags; public int x,y,leftDown; public uint reserved;
+        public uint pid,tid,layer,message,messageTime,flags; public int x,y,leftDown; public uint mouseActivateResult;
     }
     [StructLayout(LayoutKind.Sequential)] struct TraceStatus {
         public long observed,overflow,contention,maxCostTicks,frequency;

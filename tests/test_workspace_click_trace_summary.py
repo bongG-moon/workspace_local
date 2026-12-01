@@ -74,6 +74,39 @@ class ClickTraceSummaryTests(unittest.TestCase):
         self.assertEqual([row['eventTime'] for row in rows], [123, 2])
         self.assertEqual([row['webEpoch'] for row in rows], ['first', 'new-document'])
 
+    def test_activation_results_are_scoped_to_actual_after_hook_and_window(self):
+        events = [native(0x21, layer=4, mouseActivateResult=code) for code in (1, 2, 3, 4)]
+        events += [native(0x21, layer=3, mouseActivateResult=2),
+                   native(0x202, layer=4, mouseActivateResult=2),
+                   native(0x21, layer=4, hwnd=21, mouseActivateResult=3),
+                   native(0x21, layer=4, mouseActivateResult=0),
+                   native(0x21, layer=4, mouseActivateResult=99),
+                   native(0x21, layer=4, mouseActivateResult=True),
+                   native(0x21, layer=4, reserved=2)]
+        result = self.summarize([record('start', pid=1, qpcFrequency=1000000),
+                                 record('user_mark'), record('native', rows=events)])
+        rows = {(r['hwnd'], r['message']): r for r in result['windowMessageCoverage']}
+        activation = rows[20, '0x21']
+        self.assertEqual([r['value'] for r in activation['mouseActivationResults']], [1, 2, 3, 4])
+        self.assertEqual([r['count'] for r in activation['mouseActivationResults']], [1, 1, 1, 1])
+        self.assertEqual(activation['afterHookActivationResultUnavailable'], 4)
+        self.assertEqual(rows[21, '0x21']['mouseActivationResults'],
+                         [{'value': 3, 'name': 'MA_NOACTIVATE', 'count': 1}])
+        self.assertNotIn('mouseActivationResults', rows[20, '0x202'])
+        observed = [r for r in result['markedTimelines'][0]['events'] if 'mouseActivateResult' in r]
+        self.assertEqual(len(observed), 5)
+        self.assertTrue(all(r['layer'] == 4 and r['message'] == '0x21' for r in observed))
+
+    def test_message_time_sources_do_not_treat_sent_callback_time_as_queue_time(self):
+        events = [native(0x201, layer=layer, messageTime=123) for layer in (1, 2, 3, 4)]
+        result = self.summarize([record('start', pid=1, qpcFrequency=1000000),
+                                 record('user_mark'), record('native', rows=events)])
+        rows = result['markedTimelines'][0]['events']
+        self.assertEqual([r['messageTime'] for r in rows], [123] * 4)
+        self.assertEqual(rows[1]['messageTimeSource'], 'removed_queue_message_time32')
+        self.assertEqual(rows[2]['messageTimeSource'], 'last_retrieved_thread_message_time32_sample')
+        self.assertEqual(rows[3]['messageTimeSource'], rows[2]['messageTimeSource'])
+
     def test_malformed_rows_missing_clocks_and_footer_are_reported_without_crashing(self):
         result = self.summarize([
             record('start', pid=1, qpcFrequency=1000000), record('user_mark'),

@@ -4,7 +4,7 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     internal struct Row {
         public long qpc, costTicks; public ulong hwnd, foreground, focus, capture;
-        public uint pid, tid, layer, message, messageTime, flags; public int x, y, leftDown; public uint reserved;
+        public uint pid, tid, layer, message, messageTime, flags; public int x, y, leftDown; public uint mouseActivateResult;
     }
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     internal struct Status {
@@ -92,6 +92,7 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
             routingEvidence=new {appliedObserved=routingApplied.HasValue,requestedObserved=routingRequested.HasValue,fallbackObserved=routingFallbackObserved},
             osVersion=System.Environment.OSVersion.Version.ToString(),
             sdkVersion=typeof(Microsoft.Web.WebView2.Core.CoreWebView2).Assembly.GetName().Version.ToString(),
+            environment=ClickTraceEnvironment.Capture(),
             maximumSeconds=300, maximumFileBytes=MaxBytes, nativeCapacity=4096, webCapacity=2048, writerCapacity=8,
             f8Registered=mark, f9Registered=stop,
             interpretation="Layer 1 OS observation; layer 2 removed queue message; layers 3/4 window-procedure hook observations. Missing callbacks do not prove loss. Raw input is an independent observation.",
@@ -265,5 +266,47 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
         pending.CompleteAdding();
         // Disk completion is bounded; the background worker owns its stream lifetime.
         if(writer.Join(1000))pending.Dispose();
+    }
+}
+
+// Read once at trace startup. Never probes WMI, shells, user data or network paths.
+// Registry failures remain explicit; NT 10.0 alone is not an OS product identity.
+internal static class ClickTraceEnvironment
+{
+    private static object ReadRegistry(string path, string[] names)
+    {
+        var values = new System.Collections.Generic.Dictionary<string, object>();
+        string status = "unavailable", fullBuild = null; int? error = null;
+        try {
+            var view = System.Environment.Is64BitOperatingSystem ? Microsoft.Win32.RegistryView.Registry64 : Microsoft.Win32.RegistryView.Registry32;
+            using (var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, view))
+            using (var key = machine.OpenSubKey(path, false)) {
+                if (key == null) status = "key_missing";
+                else {
+                    foreach (string name in names) values[name] = key.GetValue(name, null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    object build, revision;
+                    if (values.TryGetValue("CurrentBuild", out build) && values.TryGetValue("UBR", out revision) && build != null && revision != null)
+                        fullBuild = System.Convert.ToString(build, System.Globalization.CultureInfo.InvariantCulture) + "." + System.Convert.ToString(revision, System.Globalization.CultureInfo.InvariantCulture);
+                    status = "read";
+                }
+            }
+        } catch (System.Exception exception) { status = "read_failed"; error = exception.HResult; }
+        return new {source="HKLM", registryView=System.Environment.Is64BitOperatingSystem ? "64" : "32", key=path, status=status, hresult=error, fullBuild=fullBuild, values=values};
+    }
+    internal static object Capture()
+    {
+        var core = typeof(Microsoft.Web.WebView2.Core.CoreWebView2).Assembly;
+        string fileVersion = null; int? fileError = null;
+        try { fileVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(core.Location).FileVersion; }
+        catch (System.Exception exception) { fileError = exception.HResult; }
+        return new {
+            windows=ReadRegistry(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", new[] {"ProductName", "EditionID", "DisplayVersion", "CurrentBuild", "CurrentBuildNumber", "UBR", "InstallationType"}),
+            dotNetFramework=ReadRegistry(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", new[] {"Version", "Release"}),
+            osApiVersion=System.Environment.OSVersion.Version.ToString(),
+            os64Bit=System.Environment.Is64BitOperatingSystem, process64Bit=System.Environment.Is64BitProcess,
+            clrVersion=System.Environment.Version.ToString(),
+            sdkCore=new {assemblyVersion=core.GetName().Version.ToString(), fileVersion=fileVersion, fileVersionHresult=fileError},
+            interpretation="Windows product/edition/build and UBR are read from the indicated registry view; missing values are unknown. SDK package identity is in provenance.sdkPackage; runtime is the loaded WebView environment start.runtime, not the SDK or installed Edge version."
+        };
     }
 }

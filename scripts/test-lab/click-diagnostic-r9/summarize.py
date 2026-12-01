@@ -23,6 +23,11 @@ MESSAGES = {
 }
 WEB_EVENTS = {'pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup',
               'click', 'gotpointercapture', 'lostpointercapture', 'focus', 'blur'}
+ACTIVATION_RESULTS = {1: 'MA_ACTIVATE', 2: 'MA_ACTIVATEANDEAT',
+                      3: 'MA_NOACTIVATE', 4: 'MA_NOACTIVATEANDEAT'}
+MESSAGE_TIME_SOURCES = {1: 'low_level_mouse_hook_time32', 2: 'removed_queue_message_time32',
+                        3: 'last_retrieved_thread_message_time32_sample',
+                        4: 'last_retrieved_thread_message_time32_sample'}
 WARNINGS = [
     'Queue removal and window-procedure hook observations are different boundaries. '
     'Hook installation or callbacks for another message do not prove release coverage.',
@@ -33,6 +38,10 @@ WARNINGS = [
     'inputs. Focus/capture fields are callback-time samples, not historical destinations.',
     'Web callback time is aligned using each collection bracket and sample.now. '
     'eventTime is retained separately; the bracket uncertainty is not input latency.',
+    'Layer 3/4 messageTime is GetMessageTime sampled in the callback and may belong '
+    'to another queued message. It is not the original time of a sent message.',
+    'Mouse-activation returns are observed only in layer 4 for WM_MOUSEACTIVATE. '
+    'They describe that activation decision, not proof of a particular later release delivery.',
 ]
 
 
@@ -87,6 +96,15 @@ def native_key(event):
     return event['layer'], event['message'], event['pid']
 
 
+def activation_result(event):
+    value = event.get('mouseActivateResult')
+    if (event.get('layer') == 4 and event.get('message') == 0x21
+            and type(value) is int and value in ACTIVATION_RESULTS):
+        return value
+    # Older traces used a reserved zero field. Missing/undefined results stay unknown.
+    return None
+
+
 def timeline_rows(envelope, frequency):
     """No down/up matching. Yield only independently timed observations."""
     row = envelope['data']
@@ -98,7 +116,11 @@ def timeline_rows(envelope, frequency):
                      'flags', 'focus', 'capture', 'foreground', 'leftDown', 'x', 'y')
                      if number(event.get(key))}
             value.update(source='native', message=hex(event['message']), messageName=MESSAGES[event['message']],
-                         observedNativeMs=event['qpc'] * 1000 / frequency, clockUncertaintyMs=0)
+                         observedNativeMs=event['qpc'] * 1000 / frequency, clockUncertaintyMs=0,
+                         messageTimeSource=MESSAGE_TIME_SOURCES[event['layer']])
+            activation = activation_result(event)
+            if activation is not None:
+                value.update(mouseActivateResult=activation, mouseActivateResultName=ACTIVATION_RESULTS[activation])
             yield value
     elif row.get('kind') == 'web' and isinstance(row.get('sample'), dict):
         sample = row['sample']
@@ -184,7 +206,11 @@ def summarize(path):
                         if window_key not in coverage and len(coverage) >= MAX_COUNTER_KEYS:
                             omitted['windowMessageRows'] += 1
                         else:
-                            coverage.setdefault(window_key, Counter())[layer] += 1
+                            counts = coverage.setdefault(window_key, Counter())
+                            counts[layer] += 1
+                            activation = activation_result(event)
+                            if activation is not None:
+                                counts['activation', activation] += 1
                 elif kind == 'raw':
                     if not isinstance(event, dict) or not integer(event.get('flags')):
                         bad = True
@@ -245,6 +271,15 @@ def summarize(path):
             stop, malformed_footer = None, True
     host = (identity or {}).get('pid')
     foreign_callbacks = sum(n for (pid, layer), n in pids.items() if pid != host and layer in (3, 4))
+    windows = []
+    for (p, h, m), counts in sorted(coverage.items()):
+        value = dict(callbackPid=p, hwnd=h, message=hex(m), messageName=MESSAGES.get(m, 'other'),
+                     queueRemovedCount=counts[2], beforeHookCount=counts[3], afterHookCount=counts[4])
+        if m == 0x21:
+            value['mouseActivationResults'] = [dict(value=code, name=name, count=counts['activation', code])
+                for code, name in ACTIVATION_RESULTS.items() if counts['activation', code]]
+            value['afterHookActivationResultUnavailable'] = counts[4] - sum(counts['activation', code] for code in ACTIVATION_RESULTS)
+        windows.append(value)
     return dict(identity=identity,
                 native=[dict(layer=l, message=hex(m), count=n) for (l, m), n in sorted(native.items())],
                 callbackProcesses=[dict(pid=p, layer=l, count=n) for (p, l), n in sorted(pids.items())],
@@ -252,10 +287,7 @@ def summarize(path):
                 crossProcessWindowProcedureCoverage='observed_for_listed_messages' if foreign_callbacks else 'not_observed_or_unsupported',
                 releaseDeliveryVerdict='requires_per_input_review_not_counter_subtraction',
                 finalHealth=final_health, stop=stop,
-                windowMessageCoverage=[dict(callbackPid=p, hwnd=h, message=hex(m),
-                    messageName=MESSAGES.get(m, 'other'), queueRemovedCount=counts[2],
-                    beforeHookCount=counts[3], afterHookCount=counts[4])
-                    for (p, h, m), counts in sorted(coverage.items())],
+                windowMessageCoverage=windows, nativeMessageTimeSources=MESSAGE_TIME_SOURCES,
                 coverageWarnings=WARNINGS, markedTimelines=timelines,
                 timelineClock='native_qpc_with_per_web_collection_bracket' if frequency else 'unavailable_no_valid_qpc_frequency',
                 unalignedWebEvents=unaligned_web, malformedFooter=malformed_footer,

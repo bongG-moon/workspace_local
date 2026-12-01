@@ -3,11 +3,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-struct Row { int64_t qpc,cost; uint64_t hwnd,foreground,focus,capture; uint32_t pid,tid,layer,message,time,flags; int32_t x,y,left; uint32_t reserved; };
+struct Row { int64_t qpc,cost; uint64_t hwnd,foreground,focus,capture; uint32_t pid,tid,layer,message,time,flags; int32_t x,y,left; uint32_t mouseActivateResult; };
+static_assert(sizeof(Row)==88,"Trace row ABI changed");
 struct Status { int64_t observed,overflow,contention,maxCost,frequency; int count,capacity,active,hooks,failures,error,cleanupFailures,threadLimit; };
 static HWND childWindow;
 static LRESULT CALLBACK WindowProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
     if(msg==WM_APP+17){childWindow=(HWND)w;return 0;}
+    // Explicit messages to a hidden test child only, no actual activation/input.
+    if(msg==WM_MOUSEACTIVATE)return (LRESULT)w;
     if(msg==WM_CLOSE){DestroyWindow(hwnd);PostQuitMessage(0);return 0;}
     return DefWindowProcW(hwnd,msg,w,l);
 }
@@ -39,12 +42,23 @@ int main(int argc,char** argv){
     passed=passed&&errStart==0&&errRoot==0&&errChild==0;
     // Sent/posted control messages test transport, never physical click delivery.
     SendMessageW(childWindow,WM_CANCELMODE,0,0);PostMessageW(childWindow,WM_CANCELMODE,0,0);
+    for(WPARAM result=MA_ACTIVATE;result<=MA_NOACTIVATEANDEAT;++result)
+        passed=passed&&SendMessageW(childWindow,WM_MOUSEACTIVATE,result,0)==(LRESULT)result;
+    SendMessageW(childWindow,WM_MOUSEACTIVATE,99,0); // Undefined result must remain unavailable.
     for(int i=0;i<30;++i){Pump();Sleep(2);}
-    Row buffer[512];int amount;bool foreignBefore=false,foreignAfter=false,foreignQueue=false;
-    while((amount=drain(buffer,512))>0)for(int i=0;i<amount;++i)if(buffer[i].pid==pi.dwProcessId&&buffer[i].message==WM_CANCELMODE){
-        foreignBefore|=buffer[i].layer==3;foreignAfter|=buffer[i].layer==4;foreignQueue|=buffer[i].layer==2;
+    Row buffer[512];int amount;bool foreignBefore=false,foreignAfter=false,foreignQueue=false,undefinedActivation=false;
+    unsigned activationMask=0;bool activationScoped=true;
+    while((amount=drain(buffer,512))>0)for(int i=0;i<amount;++i){
+        Row& row=buffer[i];
+        if(row.pid==pi.dwProcessId&&row.message==WM_CANCELMODE){
+            foreignBefore|=row.layer==3;foreignAfter|=row.layer==4;foreignQueue|=row.layer==2;
+        }
+        if(row.mouseActivateResult){
+            activationScoped=activationScoped&&row.layer==4&&row.message==WM_MOUSEACTIVATE&&row.mouseActivateResult<=4;
+            if(row.pid==pi.dwProcessId&&row.mouseActivateResult<=4)activationMask|=1u<<row.mouseActivateResult;
+        }else if(row.pid==pi.dwProcessId&&row.layer==4&&row.message==WM_MOUSEACTIVATE)undefinedActivation=true;
     }
-    passed=passed&&foreignBefore&&foreignAfter&&foreignQueue;
+    passed=passed&&foreignBefore&&foreignAfter&&foreignQueue&&activationScoped&&activationMask==30&&undefinedActivation;
     for(int i=0;i<10000;++i)SendMessageW(root,WM_CANCELMODE,0,0);
     Status full={};status(&full);passed=passed&&full.count==4096&&full.overflow>0;
     int total=0;while((amount=drain(buffer,512))>0)total+=amount;
@@ -56,7 +70,7 @@ int main(int argc,char** argv){
     int expiryStart=start(root,100,0);add(root);Sleep(300);Status expired={};status(&expired);
     passed=passed&&expiryStart==0&&!expired.active&&!expired.hooks;stop();
     FILE* output=0;fopen_s(&output,argv[1],"w");if(output){
-        fprintf(output,"{\"passed\":%s,\"rowBytes\":%llu,\"statusBytes\":%llu,\"crossProcessBefore\":%s,\"crossProcessAfter\":%s,\"crossProcessQueue\":%s,\"overflow\":%lld,\"drained\":%d,\"capacity\":%d,\"handlesBefore\":%lu,\"handlesAfter100Cycles\":%lu,\"deadlineHooks\":%d,\"maxCallbackMicroseconds\":%.3f,\"physicalInputTest\":false}",passed?"true":"false",(unsigned long long)sizeof(Row),(unsigned long long)sizeof(Status),foreignBefore?"true":"false",foreignAfter?"true":"false",foreignQueue?"true":"false",full.overflow,total,full.capacity,baseline,after,expired.hooks,full.frequency?full.maxCost*1e6/full.frequency:0);
+        fprintf(output,"{\"passed\":%s,\"rowBytes\":%llu,\"statusBytes\":%llu,\"crossProcessBefore\":%s,\"crossProcessAfter\":%s,\"crossProcessQueue\":%s,\"mouseActivateResultMask\":%u,\"mouseActivateResultScoped\":%s,\"undefinedActivationUnavailable\":%s,\"overflow\":%lld,\"drained\":%d,\"capacity\":%d,\"handlesBefore\":%lu,\"handlesAfter100Cycles\":%lu,\"deadlineHooks\":%d,\"maxCallbackMicroseconds\":%.3f,\"physicalInputTest\":false}",passed?"true":"false",(unsigned long long)sizeof(Row),(unsigned long long)sizeof(Status),foreignBefore?"true":"false",foreignAfter?"true":"false",foreignQueue?"true":"false",activationMask,activationScoped?"true":"false",undefinedActivation?"true":"false",full.overflow,total,full.capacity,baseline,after,expired.hooks,full.frequency?full.maxCost*1e6/full.frequency:0);
         fclose(output);
     }
     if(childWindow)PostMessageW(childWindow,WM_CLOSE,0,0);

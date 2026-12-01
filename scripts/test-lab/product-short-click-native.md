@@ -56,6 +56,17 @@ python -X utf8 -B scripts/test-lab/product-short-click-native.py --output output
 
 별도 새 폴더에서 `--admin-api-bridge`를 추가하면 실제 호스트 API 프록시 경로를 대조할 수 있습니다. Windows 권한이나 시스템 설정은 바꾸지 않습니다.
 
+## 190회 현장 보고에 따른 비교 설정
+
+`--hold-ms`는 이제 10~300ms의 서로 다른 정수를 받습니다. `--shuffle-seed 190`으로 회차마다 누름 길이 순서를 재현 가능하게 섞고, `--click-gap-ms 2000`으로 클릭 시작 간격의 하한을 2초로 지정할 수 있습니다. 업무 전환 후 새 업무 열기/취소와 설정 열기/닫기의 순서는 기능상 의존성이 있어 유지합니다. 실제 입력 순서는 결과의 `trials`에 남습니다. 전체 150회 한도와 네이티브 기록 300초 한도는 유지하므로 긴 간격의 대규모 비교는 독립 실행으로 나눕니다. 중간 종료를 통과로 처리하지 않습니다.
+
+```powershell
+python -X utf8 -B scripts/test-lab/product-short-click-native.py --output outputs/product-native-new --hold-ms 10 20 30 50 70 100 150 --per-interval 1 --shuffle-seed 190 --click-gap-ms 2000 --internal-drag-checks
+python -X utf8 -B scripts/test-lab/summarize-product-clicks.py outputs/product-native-new/product-click-result.json --output outputs/product-native-new/timing-summary.json
+```
+
+요약은 단계/요청 길이/버튼 종류별 성공과 실패 유형, 실제 호출 길이, DOM 간격, 누름 관찰 지연의 P50/P95/P99/최대값 및 시계 오차를 제공합니다. 놓음 호출이 반환된 뒤 DOM 누름이 관찰된 입력은 정렬 오차를 반영해 별도 표시합니다. 이 값은 OS 훅에서 측정한 놓음 시각이 아니며 현장 보고서의 OS 훅 지연값과 동일한 수치로 비교하지 않습니다. 후속 버튼 검사와 구간별 시험을 섞지 않고, 첫 실패 이후 미시도 횟수도 남깁니다.
+
 ## 판정과 한계
 
 - 각 입력은 신뢰된 `pointerdown → mousedown → pointerup → mouseup → click` 1세트, 목표 대상, 기능 결과를 함께 확인합니다. 업무 전환은 실제 세션 GET 1회, 모달은 열림/닫힘 전환 1회를 요구합니다.

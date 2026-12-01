@@ -601,8 +601,9 @@ class SessionGroupsFrontendTests(unittest.TestCase):
               assert.ok(item.querySelector('.session-pin'));assert.ok(item.querySelector('.session-remove'));
               const title=item.querySelector(id==='home-recents'?'.recent-card':'.session');
               assert.equal(typeof title.onclick,'function');
+              assert.equal(title.onpointerdown,undefined);
               if(id==='home-recents')assert.equal(item.querySelector('.session-drag').hidden,true);
-              else assert.equal(typeof title.onpointerdown,'function');
+              else assert.equal(typeof item.querySelector('.session-drag').onpointerdown,'function');
             }
           }
         })()""")

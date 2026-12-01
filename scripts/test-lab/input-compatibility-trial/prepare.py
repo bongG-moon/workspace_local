@@ -10,6 +10,8 @@ import re
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 R9 = HERE.parent / 'click-diagnostic-r9'
+EDITION = 'input-compatibility-trial-2'
+ROUTING_MODES = {'baseline': None, 'explicit-false': False, 'compatibility': True}
 spec = importlib.util.spec_from_file_location('r9_prepare', R9 / 'prepare.py')
 r9 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r9)
@@ -26,13 +28,63 @@ def instrument_trial(text):
         raise ValueError('The native window ownership title contract changed.')
     if text.count('hostInputProcessing=routingApplied, hostInputProcessingRequested=routingRequested, inputRoutingFallback=routingFallback,') != 1:
         raise ValueError('The common r9 actual-routing evidence contract changed.')
+    text = r9.replace_once(text, '    private bool hostInputProcessingApplied;',
+        '    private bool hostInputProcessingApplied;\n'
+        '    private string inputTrialVariant, inputTrialCreationStatus;\n'
+        '    private bool? inputTrialOptionReadback;')
+    pattern = r'            hostInputProcessingApplied = false;\n            if \(hostInputProcessing\)\n.*?            else await view.EnsureCoreWebView2Async\(environment\);'
+    blocks = list(re.finditer(pattern, text, re.S))
+    if len(blocks) != 1 or 'controllerOptions.AllowHostInputProcessing = true;' not in blocks[0][0]:
+        raise ValueError('The reviewed controller initialization contract changed.')
+    replacement = '''            inputTrialVariant = Environment.GetEnvironmentVariable("AX_CLICK_INPUT_VARIANT") ?? "unset";
+            bool? requestedOption;
+            if (inputTrialVariant == "unset") requestedOption = null;
+            else if (inputTrialVariant == "explicit-false") requestedOption = false;
+            else if (inputTrialVariant == "explicit-true") requestedOption = true;
+            else throw new InvalidOperationException("Invalid isolated input trial variant.");
+            if (hostInputProcessing != (requestedOption == true))
+                throw new InvalidOperationException("Trial launcher and host routing request disagree.");
+            stage = "trial_controller_" + inputTrialVariant;
+            inputTrialCreationStatus = "initializing";
+            inputTrialOptionReadback = null;
+            hostInputProcessingApplied = false;
+            if (requestedOption.HasValue)
+            {
+                var controllerOptions = environment.CreateCoreWebView2ControllerOptions();
+                controllerOptions.AllowHostInputProcessing = requestedOption.Value;
+                bool readback = controllerOptions.AllowHostInputProcessing;
+                if (readback != requestedOption.Value)
+                    throw new InvalidOperationException("Trial input routing option readback mismatch.");
+                await view.EnsureCoreWebView2Async(environment, controllerOptions);
+                if (controllerOptions.AllowHostInputProcessing != requestedOption.Value)
+                    throw new InvalidOperationException("Trial input routing option changed during creation.");
+                inputTrialOptionReadback = readback;
+                hostInputProcessingApplied = readback;
+            }
+            else await view.EnsureCoreWebView2Async(environment);
+            inputTrialCreationStatus = "created";'''
+    text = text[:blocks[0].start()] + replacement + text[blocks[0].end():]
     text = r9.replace_once(text,
         '        path = System.IO.Path.Combine(directory, "click-r9-"',
-        '        if (!routingApplied.HasValue) throw new System.InvalidOperationException("Trial routing evidence is unavailable");\n'
-        '        string trialMode = routingApplied.Value ? "compatibility" : "baseline";\n'
+        '        var trialVariantField = host.GetType().GetField("inputTrialVariant", routingFlags);\n'
+        '        var trialStatusField = host.GetType().GetField("inputTrialCreationStatus", routingFlags);\n'
+        '        var trialReadbackField = host.GetType().GetField("inputTrialOptionReadback", routingFlags);\n'
+        '        if (trialVariantField == null || trialStatusField == null || trialReadbackField == null)\n'
+        '            throw new System.InvalidOperationException("Trial routing evidence is unavailable");\n'
+        '        string trialVariant = (string)trialVariantField.GetValue(host);\n'
+        '        string trialStatus = (string)trialStatusField.GetValue(host);\n'
+        '        bool? trialReadback = (bool?)trialReadbackField.GetValue(host);\n'
+        '        if (trialStatus != "created" || (trialVariant != "unset" && trialVariant != "explicit-false" && trialVariant != "explicit-true") ||\n'
+        '            (trialVariant == "unset" ? trialReadback.HasValue : trialReadback != (trialVariant == "explicit-true")))\n'
+        '            throw new System.InvalidOperationException("Trial controller creation evidence is inconsistent");\n'
+        '        string trialMode = trialVariant == "unset" ? "baseline" : trialVariant == "explicit-false" ? "explicit-false" : "compatibility";\n'
+        '        routingApplied = trialReadback; routingRequested = trialVariant == "unset" ? (bool?)null : trialVariant == "explicit-true";\n'
         '        path = System.IO.Path.Combine(directory, "click-r9-"')
     text = r9.replace_once(text, '        Emit(new {kind="start", schemaVersion=9, mode=mode,',
-        '        Emit(new {kind="start", schemaVersion=9, edition="input-compatibility-trial-1", trialMode=trialMode, mode=mode,')
+        '        Emit(new {kind="start", schemaVersion=9, edition="input-compatibility-trial-2", trialMode=trialMode, mode=mode,\n'
+        '            controllerCreation=new {variant=trialVariant,status=trialStatus,optionReadback=trialReadback,\n'
+        '                overload=trialVariant == "unset" ? "environment_only" : "environment_and_options",\n'
+        '                interpretation="Option readback after successful creation, not an independent runtime routing probe. Unset is unknown and is not explicit false."},')
     # r9 preserves the original caption throughout recording and cleanup.
     # Reject a future lifecycle mutation instead of silently rewriting it.
     if re.search(r'\bhost\s*\.\s*Text\s*(?:\+=|=)', text):
@@ -60,10 +112,10 @@ def prepare(destination, repository=ROOT):
         '/ "CompanyAgent/click-r9/direct-state")',
         '/ "CompanyAgent/input-compatibility-trial/direct-state")'), encoding='utf-8')
     provenance = result['provenance']
-    provenance.update(edition='input-compatibility-trial-1', experimental=True,
+    provenance.update(edition=EDITION, experimental=True,
         traceImplementation='r9 instrumentation reused in this isolated stage',
         routingChanged=None, routingSelection='See actual start.hostInputProcessing for each run',
-        routingModes={'baseline': False, 'compatibility': True}, windows10FixVerified=False,
+        routingModes=ROUTING_MODES, windows10FixVerified=False,
         trialSha256={p.name: sha(p) for p in HERE.iterdir() if p.is_file()},
         stagedHostSha256=sha(host_path))
     provenance['sourceSha256']['local_app/native_window.py'] = sha(repository / 'local_app/native_window.py')

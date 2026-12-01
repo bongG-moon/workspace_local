@@ -51,10 +51,12 @@ def prepare(destination, repository=ROOT):
     names = [source,'local_app/web/app.js','deploy/WebView2.lock.json']
     version=re.search(r'^WORKSPACE_VERSION = "([0-9.]+)"',data['local_app/server.py'].decode('utf-8-sig'),re.M)
     if not version:raise ValueError('App version is missing')
+    sdk_lock=json.loads(data['deploy/WebView2.lock.json'].decode('utf-8-sig'))
     provenance = dict(edition='click-diagnostic-9', appVersion=version[1],baseCommit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repository,text=True).strip(),
                       sourceSha256={n:hashlib.sha256(data[n]).hexdigest() for n in names},
                       diagnosticSha256={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in HERE.iterdir() if p.is_file()},
                       sourceMeaning='Current tracked working-tree bytes, not necessarily identical to HEAD',
+                      sdkPackage={key:sdk_lock[key] for key in ('package','version','sha256')},
                       routingChanged=False)
     data[source] = host.encode('utf-8')
     data['deploy/New-WorkspaceBundle.ps1'] = bundle.encode('utf-8')

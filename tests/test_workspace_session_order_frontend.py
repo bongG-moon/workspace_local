@@ -33,14 +33,19 @@ const handle=id=>row(id).querySelector('.session-drag');
 const pin=id=>row(id).querySelector('.session-pin');
 const proto=Object.getPrototypeOf($('sessions'));Object.defineProperty(proto,'parentElement',{get(){return this.parent;},configurable:true});
 proto.contains=function(other){for(let node=other;node;node=node.parentElement)if(node===this)return true;return false;};
-proto.closest=function(selector){for(let node=this;node;node=node.parentElement)if(selector[0]==='.'?node.classList.contains(selector.slice(1)):node.tagName===selector.toUpperCase())return node;return null;};
+proto.closest=function(selector){for(let node=this;node;node=node.parentElement)if(selector.split(',').some(part=>part[0]==='#'?node===$(part.slice(1)):part[0]==='.'?node.classList.contains(part.slice(1)):node.tagName===part.toUpperCase()))return node;return null;};
 proto.setPointerCapture=function(id){this.capture=id;};proto.hasPointerCapture=function(id){return this.capture===id;};proto.releasePointerCapture=function(id){if(this.capture===id)this.capture=null;};
 proto.getBoundingClientRect=function(){if(this.bounds)return this.bounds;if(this.classList.contains('session-row')){const top=this.parent.children.indexOf(this)*100-this.parent.scrollTop;return {left:0,top,right:300,bottom:top+100,width:300,height:100};}return {left:0,top:0,right:300,bottom:300,width:300,height:300};};
 globalThis.getComputedStyle=node=>node.testStyle||{};globalThis.innerWidth=1000;globalThis.innerHeight=800;
 let hitContainer='sessions',blockedHit=false,frames=[],cancelledFrames=[];
 document.elementFromPoint=(x,y)=>{if(blockedHit)return document.body;const box=$(hitContainer);return [...box.children].find(node=>{const bounds=node.getBoundingClientRect();return x>=bounds.left&&x<=bounds.right&&y>=bounds.top&&y<bounds.bottom;})?.querySelector(hitContainer==='home-recents'?'.recent-card':'.session')||box;};
 globalThis.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};globalThis.cancelAnimationFrame=id=>cancelledFrames.push(id);
-const event=(x=10,y=10,extra={})=>({pointerId:7,button:0,isPrimary:true,clientX:x,clientY:y,preventDefault(){this.prevented=true;},...extra});
+const event=(x=10,y=10,extra={})=>({pointerId:7,button:0,buttons:1,isPrimary:true,clientX:x,clientY:y,preventDefault(){this.prevented=true;},...extra});
+const dispatch=(name,node,e)=>{
+  e.type=name;e.target??=node;if(name==='pointerup')e.buttons=0;
+  const stop=e.stopImmediatePropagation;e.stopImmediatePropagation=function(){this.stopped=true;stop?.call(this);};
+  fireDocument(name,e);if(!e.stopped)return node['on'+name]?.(e);
+};
 renderSessions();
 """
 
@@ -77,6 +82,45 @@ class SessionOrderFrontendTests(unittest.TestCase):
           assert.match(handle('A').attributes['aria-label'],/Alt/);
         })()""")
 
+    def test_title_press_preserves_hit_text_and_list_structure_until_native_click(self):
+        self.run_case(r"""(async()=>{
+          const title=row('A').querySelector('.session'),text=title.querySelector('.session-title'),original=row('A');
+          const selected=[],timers=[];selectSession=async id=>{selected.push(id);return true;};
+          globalThis.setTimeout=fn=>{timers.push(fn);return timers.length;};
+          dispatch('pointerdown',title,event(80,250,{target:text,timeStamp:10}));
+          sessions[0]={...sessions[0],title:'Updated title',updated:100,pinned:true,state:'done'};
+          sessions.push({id:'D',title:'New background task',updated:200,created:4,state:'running'});
+          sessions=sessions.filter(item=>item.id!=='B');renderSessions();
+          assert.equal(row('A'),original);assert.equal(title.querySelector('.session-title'),text);
+          assert.equal($('sessions').children.map(node=>node.dataset.sessionId).join(','),'C,B,A');
+          assert.equal(pin('A').getAttribute('aria-pressed'),'true');
+          assert.equal(sessionPointerDrag,null);assert.equal(sessionDragId,null);assert.equal(timers.length,0);
+          dispatch('pointerup',title,event(80,250,{target:text,timeStamp:30}));
+          assert.equal(row('A'),original);assert.equal(title.querySelector('.session-title'),text);assert.equal(timers.length,1);
+          await dispatch('click',title,event(80,250,{target:text,timeStamp:30,detail:1}));
+          assert.deepEqual(selected,['A']);timers.shift()();
+          assert.equal($('sessions').children.map(node=>node.dataset.sessionId).join(','),'A,D,C');
+          assert.equal(row('A').querySelector('.session-title').textContent,'Updated title');assert.equal(sessionListRenderTimer,null);
+        })()""")
+
+    def test_removed_title_or_closed_app_cancels_frozen_press_without_replaying_it(self):
+        self.run_case(r"""(async()=>{
+          const selected=[];selectSession=async id=>{selected.push(id);return true;};
+          const removed=row('A').querySelector('.session');
+          dispatch('pointerdown',removed,event(80,250,{target:removed,timeStamp:10}));const previous=pressedListButton;
+          sessions=sessions.filter(item=>item.id!=='A');renderSessions();
+          assert.equal(previous.cancelled,true);assert.equal(previous.list,null);assert.equal(row('A'),undefined);
+          await dispatch('click',removed,event(80,250,{target:removed,timeStamp:20,detail:1}));assert.deepEqual(selected,[]);
+          const title=row('B').querySelector('.session');
+          dispatch('pointerdown',title,event(80,150,{target:title,timeStamp:30}));const closed=pressedListButton;
+          appClosed=true;renderSessions();assert.equal(closed.cancelled,true);assert.equal(closed.list,null);assert.equal(pin('B').disabled,true);
+          await dispatch('click',title,event(80,150,{target:title,timeStamp:40,detail:1}));assert.deepEqual(selected,[]);
+          appClosed=false;renderSessions();dispatch('pointerdown',title,event(80,150,{target:title,timeStamp:50}));
+          const current=pressedListButton;cancelSessionListPress(previous);cancelSessionListPress(closed);assert.equal(current.cancelled,false);
+          dispatch('pointerup',title,event(80,150,{target:title,timeStamp:60}));
+          await dispatch('click',title,event(80,150,{target:title,timeStamp:60,detail:1}));assert.deepEqual(selected,['B']);
+        })()""")
+
     def test_pressed_recent_stays_in_place_until_release_but_removal_is_immediate(self):
         self.run_case(r"""(()=>{
           sessions=Array.from({length:7},(_,i)=>({id:String(i),title:'업무 '+i,created:100-i}));
@@ -108,24 +152,38 @@ class SessionOrderFrontendTests(unittest.TestCase):
           assert.equal(when(0,formats),'');assert.equal(when('malformed',formats),new Date(NaN).toString());
         })()""")
 
-    def test_title_capture_retarget_before_pointerup_keeps_the_native_click(self):
+    def test_recent_title_stays_eligible_when_other_card_disappears_and_new_activity_arrives(self):
         self.run_case(r"""(async()=>{
-          const title=row('A').querySelector('.session'),text=title.querySelector('.session-title');
-          const closest=title.closest.bind(title);
-          title.closest=selector=>selector.includes('#sessions')?$('sessions'):closest(selector);
-          const selected=[];selectSession=async id=>{selected.push(id);return true;};
-          const down=event(80,250,{target:text,pointerType:'mouse'});
-          fireDocument('pointerdown',down);title.onpointerdown(down);
-          assert.equal(pressedListButton.list,$('sessions'));assert.ok(title.hasPointerCapture(down.pointerId));
-          // Browser capture can send this boundary event from the child label
-          // to its parent button before the native pointerup and click.
+          sessions=Array.from({length:8},(_,i)=>({id:String(i),title:'업무 '+i,created:100-i}));
+          renderSessions();hitContainer='home-recents';
+          const list=$('home-recents'),title=row('5','home-recents').querySelector('.recent-card'),text=title.querySelector('.session-title');
+          const selected=[],timers=[];selectSession=async id=>{selected.push(id);return true;};
+          globalThis.setTimeout=fn=>{timers.push(fn);return timers.length;};
+          dispatch('pointerdown',title,event(80,550,{target:text,timeStamp:10}));const press=pressedListButton;
+          sessions=sessions.filter(item=>item.id!=='0');sessions.find(item=>item.id==='6').lastActivityAt=300;sessions.find(item=>item.id==='7').lastActivityAt=400;
+          renderSessions();assert.equal(press.cancelled,false);assert.equal(press.list,list);
+          assert.equal(row('5','home-recents').querySelector('.recent-card'),title);assert.equal(title.querySelector('.session-title'),text);
+          assert.equal(list.children.map(node=>node.dataset.sessionId).join(','),'0,1,2,3,4,5');
+          dispatch('pointerup',title,event(80,550,{target:text,timeStamp:30}));
+          await dispatch('click',title,event(80,550,{target:text,timeStamp:30,detail:1}));assert.deepEqual(selected,['5']);
+          assert.equal(timers.length,1);timers.shift()();assert.equal(list.children.map(node=>node.dataset.sessionId).join(','),'7,6,1,2,3,4');
+        })()""")
+
+    def test_title_keeps_ordinary_click_without_explicit_capture_or_focus(self):
+        self.run_case(r"""(async()=>{
+          const title=row('A').querySelector('.session'),text=title.querySelector('.session-title'),selected=[];
+          title.setPointerCapture=()=>{throw Error('A title must not capture the pointer');};
+          title.focus=()=>{throw Error('A title must use browser default focus');};
+          selectSession=async id=>{selected.push(id);return true;};
+          dispatch('pointerdown',title,event(80,250,{target:text,pointerType:'mouse'}));
+          assert.equal(pressedListButton.list,$('sessions'));assert.equal(sessionPointerDrag,null);assert.equal(sessionDragId,null);
+          // A child-to-button boundary before pointerup must not cancel this click.
           fireDocument('pointerover',event(80,250,{target:title,relatedTarget:text,buttons:0}));
           assert.equal(pressedListButton.cancelled,false);
-          const up=event(80,250,{target:title,buttons:0});fireDocument('pointerup',up);title.onpointerup(up);
-          const click=event(80,250,{target:title,detail:1,stopImmediatePropagation(){throw Error('title click was dropped');}});
-          fireDocument('click',click);await title.onclick(click);
+          dispatch('pointerup',title,event(80,250,{target:title,buttons:0}));
+          await dispatch('click',title,event(80,250,{target:title,detail:1}));
           assert.deepEqual(selected,['A']);
-          fireDocument('pointerdown',down);
+          dispatch('pointerdown',title,event(80,250,{target:title}));
           fireDocument('pointerover',event(80,250,{target:document.body,buttons:0}));
           assert.equal(pressedListButton.cancelled,true);
         })()""")
@@ -133,52 +191,50 @@ class SessionOrderFrontendTests(unittest.TestCase):
     def test_missing_release_is_cancelled_before_the_next_title_press(self):
         self.run_case(r"""(async()=>{
           const title=row('A').querySelector('.session'),original=row('A'),selected=[];
-          const closest=title.closest.bind(title);title.closest=selector=>selector.includes('#sessions')?$('sessions'):closest(selector);
           selectSession=async id=>{selected.push(id);return true;};
           const down=timeStamp=>event(80,250,{target:title,pointerType:'mouse',timeStamp});
-          fireDocument('pointerdown',down(10));title.onpointerdown(down(10));
-          const previous=sessionPointerDrag,previousCancel=previous.cancel;
-          // No pointerup, pointercancel, lostpointercapture or blur is delivered.
-          fireDocument('pointerdown',down(20));title.onpointerdown(down(20));
-          const current=sessionPointerDrag,press=pressedListButton;
-          assert.notEqual(current,previous);assert.equal(row('A'),original);
-          assert.equal(title.suppressSessionClick,false);assert.equal(selected.length,0);
-          previousCancel();assert.equal(sessionPointerDrag,current);
+          dispatch('pointerdown',title,down(10));const previous=pressedListButton;
+          dispatch('pointerdown',title,down(20));const press=pressedListButton;
+          assert.notEqual(press,previous);assert.equal(previous.cancelled,true);assert.equal(previous.list,null);
+          assert.equal(row('A'),original);assert.equal(selected.length,0);assert.equal(sessionPointerDrag,null);
+          cancelSessionListPress(previous);assert.equal(press.cancelled,false);
           const late=event(80,250,{target:title,pointerType:'mouse',timeStamp:15,buttons:0});
-          fireDocument('pointerup',late);title.onpointerup(late);
-          fireDocument('pointercancel',late);title.onpointercancel(late);
-          assert.equal(sessionPointerDrag,current);assert.equal(pressedListButton,press);assert.equal(press.cancelled,false);
-          title.onlostpointercapture(event(80,250,{target:title,type:'lostpointercapture',timeStamp:21}));
-          assert.equal(sessionPointerDrag,current);assert.ok(title.hasPointerCapture(7));
+          dispatch('pointerup',title,late);dispatch('pointercancel',title,late);
+          assert.equal(pressedListButton,press);assert.equal(press.cancelled,false);assert.equal(press.released,false);
+          dispatch('lostpointercapture',title,event(80,250,{target:title,timeStamp:21}));
+          assert.equal(press.cancelled,false); // This mouse title never acquired capture.
           let stopped=false;
           fireDocument('click',event(80,250,{target:title,detail:1,timeStamp:15,stopImmediatePropagation(){stopped=true;}}));
           assert.equal(stopped,true);assert.equal(pressedListButton,press);
-          const up=event(80,250,{target:title,timeStamp:25,buttons:0});fireDocument('pointerup',up);title.onpointerup(up);
-          const click=event(80,250,{target:title,detail:1,timeStamp:25,stopImmediatePropagation(){throw Error('new click suppressed');}});
-          fireDocument('click',click);await title.onclick(click);
-          assert.deepEqual(selected,['A']);assert.equal(sessionPointerDrag,null);assert.equal(pressedListButton,null);assert.equal(title.capture,null);
+          dispatch('pointerup',title,event(80,250,{target:title,timeStamp:25,buttons:0}));
+          await dispatch('click',title,event(80,250,{target:title,detail:1,timeStamp:25}));
+          assert.deepEqual(selected,['A']);assert.equal(pressedListButton,null);assert.ok(!title.hasPointerCapture(7));
         })()""")
 
-    def test_retired_handle_events_cannot_finish_a_new_press_on_another_title(self):
+    def test_retired_capture_and_touch_capture_loss_are_scoped_to_the_current_press(self):
         self.run_case(r"""(async()=>{
           const first=row('A').querySelector('.session'),next=row('B').querySelector('.session'),selected=[];
           selectSession=async id=>{selected.push(id);return true;};
-          first.onpointerdown(event(80,250,{target:first,timeStamp:10}));
-          next.onpointerdown(event(80,150,{target:next,timeStamp:20}));
-          const current=sessionPointerDrag;
-          assert.equal(first.capture,null);assert.equal(current.handle,next);
-          first.onlostpointercapture(event(80,250,{target:first,type:'lostpointercapture',timeStamp:21}));
-          first.onpointerup(event(80,250,{target:first,timeStamp:22}));
-          assert.equal(sessionPointerDrag,current);
-          next.onpointerup(event(80,150,{target:next,timeStamp:25}));
-          await next.onclick(event(80,150,{target:next,detail:1,timeStamp:25}));
+          dispatch('pointerdown',first,event(80,250,{target:first,timeStamp:10,pointerType:'touch'}));
+          dispatch('gotpointercapture',first,event(80,250,{target:first,timeStamp:11}));
+          dispatch('pointerdown',next,event(80,150,{target:next,timeStamp:20}));const press=pressedListButton;
+          dispatch('lostpointercapture',first,event(80,250,{target:first,timeStamp:21}));
+          assert.equal(pressedListButton,press);assert.equal(press.cancelled,false);
+          dispatch('pointerup',next,event(80,150,{target:next,timeStamp:25}));
+          await dispatch('click',next,event(80,150,{target:next,detail:1,timeStamp:25}));
           assert.deepEqual(selected,['B']);assert.equal(sessionPointerDrag,null);
-          // A genuine loss of this press's capture still cancels activation.
-          next.onpointerdown(event(80,150,{target:next,timeStamp:30}));next.releasePointerCapture(7);
-          next.onlostpointercapture(event(80,150,{target:next,type:'lostpointercapture',timeStamp:31}));
-          assert.equal(sessionPointerDrag,null);
-          await next.onclick(event(80,150,{target:next,detail:1,timeStamp:32}));assert.deepEqual(selected,['B']);
-          await next.onclick({target:next,detail:0});assert.deepEqual(selected,['B','B']);
+          // Implicit touch capture lost before release cancels only this gesture.
+          dispatch('pointerdown',next,event(80,150,{target:next,timeStamp:30,pointerType:'touch'}));
+          dispatch('gotpointercapture',next,event(80,150,{target:next,timeStamp:31}));
+          dispatch('lostpointercapture',next,event(80,150,{target:next,timeStamp:32}));
+          await dispatch('click',next,event(80,150,{target:next,detail:1,timeStamp:33}));assert.deepEqual(selected,['B']);
+          await dispatch('click',next,{target:next,detail:0});assert.deepEqual(selected,['B','B']);
+          // Normal implicit capture release follows pointerup and preserves click.
+          dispatch('pointerdown',next,event(80,150,{target:next,timeStamp:40,pointerType:'touch'}));
+          dispatch('gotpointercapture',next,event(80,150,{target:next,timeStamp:41}));
+          dispatch('pointerup',next,event(80,150,{target:next,timeStamp:45}));
+          dispatch('lostpointercapture',next,event(80,150,{target:next,timeStamp:46}));
+          await dispatch('click',next,event(80,150,{target:next,detail:1,timeStamp:47}));assert.deepEqual(selected,['B','B','B']);
         })()""")
 
     def test_new_control_press_cancels_stale_drag_without_replacing_or_focusing_it(self):
@@ -198,10 +254,10 @@ class SessionOrderFrontendTests(unittest.TestCase):
           assert.equal(pressedListButton,null);assert.equal(modal.open,true);
           timers.shift()();assert.equal(sessionListRenderTimer,null);assert.equal(document.activeElement,control);
           // A touch title can follow the missing mouse release without capturing touch scrolling.
-          title.onpointerdown(event(80,150,{target:title,timeStamp:30}));
+          dispatch('pointerdown',title,event(80,150,{target:title,timeStamp:30}));
           fireDocument('pointerdown',event(80,150,{target:title,timeStamp:40,pointerType:'touch'}));
-          title.onpointerdown(event(80,150,{target:title,timeStamp:40,pointerType:'touch'}));
-          assert.equal(sessionPointerDrag,null);assert.equal(title.capture,null);assert.equal(title.suppressSessionClick,false);
+          dispatch('pointerdown',title,event(80,150,{target:title,timeStamp:40,pointerType:'touch'}));
+          assert.equal(sessionPointerDrag,null);assert.ok(!title.hasPointerCapture(7));assert.equal(sessionPointerDrag,null);
         })()""")
 
     def test_repeated_missing_release_recovery_keeps_resources_bounded(self):
@@ -221,13 +277,13 @@ class SessionOrderFrontendTests(unittest.TestCase):
             assert.equal(title,stableTitle);
             source.onpointerdown(event(10,250,{target:source,timeStamp:++tick}));
             source.onpointermove(event(30,15,{target:source,timeStamp:++tick}));
-            const down=event(80,250,{target:title,timeStamp:++tick});fireDocument('pointerdown',down);title.onpointerdown(down);
-            assert.equal(windowListenerCount(),windows+1);assert.equal(documentListenerCount(),documents);
-            const up=event(80,250,{target:title,timeStamp:++tick,buttons:0});fireDocument('pointerup',up);title.onpointerup(up);
+            const down=event(80,250,{target:title,timeStamp:++tick});dispatch('pointerdown',title,down);
+            assert.equal(windowListenerCount(),windows);assert.equal(documentListenerCount(),documents);
+            const up=event(80,250,{target:title,timeStamp:++tick,buttons:0});dispatch('pointerup',title,up);
             const click=event(80,250,{target:title,timeStamp:tick,detail:1,stopImmediatePropagation(){throw Error('normal click blocked');}});
-            fireDocument('click',click);await title.onclick(click);flush();
+            await dispatch('click',title,click);flush();
             assert.equal(sessionPointerDrag,null);assert.equal(sessionDragId,null);assert.equal(pressedListButton,null);
-            assert.equal(source.capture,null);assert.equal(title.capture,null);assert.equal(sessionListRenderTimer,null);
+            assert.equal(source.capture,null);assert.ok(!title.hasPointerCapture(7));assert.equal(sessionListRenderTimer,null);
             assert.equal(windowListenerCount(),windows);assert.equal(documentListenerCount(),documents);assert.equal(pendingFrames.size,0);
           };
           for(let i=0;i<500;i++)await cycle();const before=collectHeap(),retained=[];
@@ -248,7 +304,7 @@ class SessionOrderFrontendTests(unittest.TestCase):
           const target=row('C'),over=event(30,15);source.onpointermove(over);
           assert.ok(over.prevented);assert.ok(target.classList.contains('drop-before'));assert.ok(original.classList.contains('dragging'));await source.onpointerup(event(30,15));
           assert.equal(ids(),'A,C,B');assert.equal(calls[0].path,'/api/session/reorder');assert.equal(calls[0].body.position,'before');
-          const next=handle('A');next.onpointerdown(event(10,50));next.onpointermove(event(30,280));await next.onpointerup(event(30,280));
+          const next=handle('A');dispatch('pointerdown',next,event(10,50));dispatch('pointermove',next,event(30,280));await dispatch('pointerup',next,event(30,280));
           assert.equal(ids(),'C,B,A');assert.equal(calls[1].body.position,'after');
           assert.equal($('prompt').value,'keep draft');assert.equal(attachments[0],'keep.csv');
         })()""")
@@ -259,13 +315,13 @@ class SessionOrderFrontendTests(unittest.TestCase):
           api=()=>{throw Error('A short click must not save task order');};
           for(const [dx,dy] of [[0,0],[3,2],[6,0],[12,8],[24,12]]){
             const original=row('A'),title=original.querySelector('.session');
-            title.onpointerdown(event(80,250,{target:title}));
-            title.onpointermove(event(80+dx,250+dy,{target:title}));
-            assert.equal(sessionPointerDrag.active,false);
-            await title.onpointerup(event(80+dx,250+dy,{target:title}));
+            dispatch('pointerdown',title,event(80,250,{target:title}));
+            dispatch('pointermove',title,event(80+dx,250+dy,{target:title}));
+            assert.equal(sessionPointerDrag,null);
+            await dispatch('pointerup',title,event(80+dx,250+dy,{target:title}));
             // Native click follows pointerup on this same connected button.
             assert.equal(row('A'),original);assert.equal(sessionPointerDrag,null);
-            await title.onclick(event(80+dx,250+dy,{detail:1,target:title}));
+            await dispatch('click',title,event(80+dx,250+dy,{detail:1,target:title}));
           }
           assert.deepEqual(selected,['A','A','A','A','A']);assert.equal(ids(),'C,B,A');
         })()""")
@@ -276,16 +332,16 @@ class SessionOrderFrontendTests(unittest.TestCase):
           api=async(path,body)=>{calls.push({path,body});return {sessionOrder:boot.sessionOrder};};
           $('prompt').value='keep title-drag draft';attachments=['keep.zip'];
           const original=row('A'),title=original.querySelector('.session-drag');
-          title.onpointerdown(event(80,250,{target:title}));
-          title.onpointermove(event(80,15,{target:title}));
+          dispatch('pointerdown',title,event(80,250,{target:title}));
+          dispatch('pointermove',title,event(80,15,{target:title}));
           sessions[0].state='running';renderSessions();assert.equal(row('A'),original);
           assert.equal(sessionPointerDrag.active,true);assert.ok(row('C').classList.contains('drop-before'));
-          await title.onpointerup(event(80,15,{target:title}));
+          await dispatch('pointerup',title,event(80,15,{target:title}));
           assert.deepEqual(selected,[]);assert.equal(ids(),'A,C,B');assert.equal(calls.length,1);
           assert.deepEqual(calls[0],{path:'/api/session/reorder',body:{id:'A',targetId:'C',position:'before'}});
           const next=row('A').querySelector('.session');
-          next.onpointerdown(event(80,50,{target:next}));await next.onpointerup(event(80,50,{target:next}));
-          await next.onclick(event(80,50,{detail:1,target:next}));
+          dispatch('pointerdown',next,event(80,50,{target:next}));await dispatch('pointerup',next,event(80,50,{target:next}));
+          await dispatch('click',next,event(80,50,{detail:1,target:next}));
           assert.deepEqual(selected,['A']);assert.equal($('prompt').value,'keep title-drag draft');assert.equal(attachments[0],'keep.zip');
         })()""")
 
@@ -304,12 +360,12 @@ class SessionOrderFrontendTests(unittest.TestCase):
           showDialog('tasks-dialog');
           renderSessions();hitContainer='all-sessions';
           const title=row('A','all-sessions').querySelector('.session-drag');
-          title.onpointerdown(event(80,250,{target:title}));title.onpointermove(event(80,15,{target:title}));
-          await title.onpointerup(event(80,15,{target:title}));
+          dispatch('pointerdown',title,event(80,250,{target:title}));dispatch('pointermove',title,event(80,15,{target:title}));
+          await dispatch('pointerup',title,event(80,15,{target:title}));
           assert.equal(ids(),'A,C,B');assert.equal(selected.length,0);
           const click=row('B','all-sessions').querySelector('.session');
-          click.onpointerdown(event(80,250,{target:click}));await click.onpointerup(event(80,250,{target:click}));
-          await click.onclick(event(80,250,{detail:1,target:click}));assert.equal(selected.pop(),'B');
+          dispatch('pointerdown',click,event(80,250,{target:click}));await dispatch('pointerup',click,event(80,250,{target:click}));
+          await dispatch('click',click,event(80,250,{detail:1,target:click}));assert.equal(selected.pop(),'B');
           assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/session/reorder');
         })()""")
 
@@ -359,17 +415,18 @@ class SessionOrderFrontendTests(unittest.TestCase):
           assert.equal(document.querySelector('.recent-heading h3').textContent,'최근 대화');
         })()""")
 
-    def test_title_cancel_capture_loss_and_escape_cannot_open_or_reorder(self):
+    def test_title_cancel_blur_and_escape_cannot_open_or_reorder(self):
         self.run_case(r"""(async()=>{
           const selected=[];selectSession=async id=>{selected.push(id);return true;};
-          api=()=>{throw Error('Cancelled title drag must not save');};
-          for(const ending of ['onpointercancel','onlostpointercapture','Escape']){
+          api=()=>{throw Error('Cancelled title press must not save');};
+          for(const ending of ['pointercancel','blur','Escape']){
             const title=row('A').querySelector('.session');
-            title.onpointerdown(event(80,250,{target:title}));title.onpointermove(event(80,15,{target:title}));
-            if(ending==='Escape')title.onkeydown({key:'Escape',preventDefault(){}});
-            else title[ending](event(80,15,{target:title}));
-            assert.equal(sessionPointerDrag,null);assert.equal(title.capture,null);
-            await title.onclick(event(80,15,{detail:1,target:title}));
+            dispatch('pointerdown',title,event(80,250,{target:title}));
+            if(ending==='Escape')dispatch('keydown',title,{key:'Escape',preventDefault(){}});
+            else if(ending==='blur')fireWindow('blur');
+            else dispatch(ending,title,event(80,250,{target:title}));
+            assert.equal(sessionPointerDrag,null);assert.ok(!title.hasPointerCapture(7));
+            await dispatch('click',title,event(80,250,{detail:1,target:title}));
             assert.deepEqual(selected,[]);assert.equal(ids(),'C,B,A');
           }
         })()""")
@@ -379,12 +436,12 @@ class SessionOrderFrontendTests(unittest.TestCase):
           const selected=[];selectSession=async id=>{selected.push(id);return true;};
           api=()=>{throw Error('Same-row drag must not save');};
           const title=row('A').querySelector('.session');
-          title.onpointerdown(event(80,250,{target:title}));title.onpointermove(event(86,250,{target:title}));
-          assert.equal(sessionPointerDrag.active,false);await title.onpointerup(event(86,250,{target:title}));
-          await title.onclick(event(86,250,{detail:1,target:title}));assert.deepEqual(selected,['A']);
+          dispatch('pointerdown',title,event(80,250,{target:title}));dispatch('pointermove',title,event(86,250,{target:title}));
+          assert.equal(sessionPointerDrag,null);await dispatch('pointerup',title,event(86,250,{target:title}));
+          await dispatch('click',title,event(86,250,{detail:1,target:title}));assert.deepEqual(selected,['A']);
           const keyboard=row('A').querySelector('.session');let prevented=false;
           keyboard.onkeydown?.({key:'Enter',preventDefault(){prevented=true;}});
-          assert.equal(prevented,false);await keyboard.onclick({detail:0,preventDefault(){},target:keyboard});
+          assert.equal(prevented,false);await dispatch('click',keyboard,{detail:0,preventDefault(){},target:keyboard});
           assert.deepEqual(selected,['A','A']);
           await row('B').querySelector('.session').onclick(event(80,150,{detail:1}));
           assert.deepEqual(selected,['A','A','B']);
@@ -395,12 +452,12 @@ class SessionOrderFrontendTests(unittest.TestCase):
           const selected=[];selectSession=async id=>{selected.push(id);return true;};
           api=()=>{throw Error('Title movement must not save order');};
           const title=row('A').querySelector('.session');
-          title.onpointerdown(event(80,250,{target:title}));title.onpointermove(event(80,15,{target:title}));
+          dispatch('pointerdown',title,event(80,250,{target:title}));dispatch('pointermove',title,event(80,15,{target:title}));
           sessions[1].state='running';renderSessions();assert.equal(row('A').querySelector('.session'),title);
-          await title.onpointerup(event(80,15,{target:title}));await title.onclick(event(80,15,{detail:1,target:title}));
+          await dispatch('pointerup',title,event(80,15,{target:title}));await dispatch('click',title,event(80,15,{detail:1,target:title}));
           assert.deepEqual(selected,[]);assert.equal(sessionPointerDrag,null);assert.equal(ids(),'C,B,A');
-          title.onpointerdown(event(80,250,{target:title}));await title.onpointerup(event(85,250,{target:title}));
-          await title.onclick(event(85,250,{detail:1,target:title}));assert.deepEqual(selected,['A']);
+          dispatch('pointerdown',title,event(80,250,{target:title}));await dispatch('pointerup',title,event(85,250,{target:title}));
+          await dispatch('click',title,event(85,250,{detail:1,target:title}));assert.deepEqual(selected,['A']);
         })()""")
 
     def test_title_drag_handlers_do_not_turn_pin_or_remove_into_drag_handles(self):
@@ -420,12 +477,12 @@ class SessionOrderFrontendTests(unittest.TestCase):
           const selected=[];selectSession=async id=>{selected.push(id);return true;};
           api=()=>{throw Error('Cancelled click must not reorder');};
           const title=row('A').querySelector('.session');
-          title.onpointerdown(event(80,250,{target:title}));title.onpointermove(event(82,251,{target:title}));
-          title.onpointercancel(event(82,251,{target:title}));
-          await title.onclick(event(82,251,{detail:1,target:title}));
-          assert.deepEqual(selected,[]);assert.equal(sessionPointerDrag,null);assert.equal(title.capture,null);
-          title.onpointerdown(event(80,250,{target:title}));await title.onpointerup(event(80,250,{target:title}));
-          await title.onclick(event(80,250,{detail:1,target:title}));assert.deepEqual(selected,['A']);
+          dispatch('pointerdown',title,event(80,250,{target:title}));dispatch('pointermove',title,event(82,251,{target:title}));
+          dispatch('pointercancel',title,event(82,251,{target:title}));
+          await dispatch('click',title,event(82,251,{detail:1,target:title}));
+          assert.deepEqual(selected,[]);assert.equal(sessionPointerDrag,null);assert.ok(!title.hasPointerCapture(7));
+          dispatch('pointerdown',title,event(80,250,{target:title}));await dispatch('pointerup',title,event(80,250,{target:title}));
+          await dispatch('click',title,event(80,250,{detail:1,target:title}));assert.deepEqual(selected,['A']);
         })()""")
 
     def test_touch_title_keeps_native_scrolling_and_unrelated_pointers_cannot_drag(self):
@@ -434,16 +491,15 @@ class SessionOrderFrontendTests(unittest.TestCase):
           api=()=>{throw Error('Touch scroll or secondary pointer must not reorder');};
           const title=row('A').querySelector('.session');
           for(const extra of [{pointerType:'touch'},{isPrimary:false},{button:2}]){
-            const start=event(80,250,{target:title,...extra});title.onpointerdown(start);
-            title.onpointermove(event(80,15,{target:title,...extra}));
-            assert.equal(sessionPointerDrag,null);assert.equal(start.prevented,undefined);
+            const start=event(80,250,{target:title,...extra});dispatch('pointerdown',title,start);
+            dispatch('pointermove',title,event(80,15,{target:title,...extra}));
+            assert.equal(sessionPointerDrag,null);assert.equal(start.prevented,undefined);assert.ok(!title.hasPointerCapture(7));
           }
-          title.onpointerdown(event(80,250,{target:title}));
-          title.onpointermove(event(80,15,{target:title,pointerId:8}));
-          assert.equal(sessionPointerDrag.active,false);
-          title.onpointerup(event(80,15,{target:title,pointerId:8}));assert.ok(sessionPointerDrag);
-          await title.onpointerup(event(80,250,{target:title}));
-          await title.onclick(event(80,250,{detail:1,target:title}));
+          dispatch('pointerdown',title,event(80,250,{target:title}));const press=pressedListButton;
+          dispatch('pointermove',title,event(80,15,{target:title,pointerId:8}));
+          dispatch('pointerup',title,event(80,15,{target:title,pointerId:8}));assert.equal(pressedListButton,press);assert.equal(press.released,false);
+          dispatch('pointerup',title,event(80,250,{target:title}));
+          await dispatch('click',title,event(80,250,{detail:1,target:title}));
           assert.deepEqual(selected,['A']);assert.equal(ids(),'C,B,A');
         })()""")
 

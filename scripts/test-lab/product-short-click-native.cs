@@ -26,7 +26,7 @@ internal sealed class ProductShortClickNative {
     [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public InputData data; }
     [StructLayout(LayoutKind.Sequential)] struct Row {
         public long qpc,costTicks; public ulong hwnd,foreground,focus,capture;
-        public uint pid,tid,layer,message,messageTime,flags; public int x,y,leftDown; public uint reserved;
+        public uint pid,tid,layer,message,messageTime,flags; public int x,y,leftDown; public uint mouseActivateResult;
     }
     [StructLayout(LayoutKind.Sequential)] struct TraceStatus {
         public long observed,overflow,contention,maxCostTicks,frequency;
@@ -74,6 +74,8 @@ internal sealed class ProductShortClickNative {
     WebView2 view;
     readonly int perInterval;
     readonly int[] holdIntervals;
+    readonly int clickGapMs;
+    readonly int? shuffleSeed;
     readonly string[] ids;
     readonly bool adminApiBridge;
     readonly bool hostInputProcessingRequested;
@@ -120,7 +122,9 @@ internal sealed class ProductShortClickNative {
     ProductShortClickNative(string path,DesktopWindow window,Dictionary<string,object> config) {
         output=path;form=window;perInterval=Convert.ToInt32(config["perInterval"]);
         holdIntervals=config.ContainsKey("holdMs")?((System.Collections.IEnumerable)config["holdMs"]).Cast<object>().Select(Convert.ToInt32).ToArray():new[]{20,30,40,50,60,70,80};
-        if(perInterval<1||perInterval>20||holdIntervals.Length==0||holdIntervals.Distinct().Count()!=holdIntervals.Length||holdIntervals.Any(n=>!new[]{10,15,20,30,40,50,60,70,80}.Contains(n))||perInterval*holdIntervals.Length*5>150)throw new InvalidDataException("Distinct 10/15/20..80ms intervals, 1..20 rounds, maximum 150 clicks");
+        clickGapMs=config.ContainsKey("clickGapMs")?Convert.ToInt32(config["clickGapMs"]):1000;
+        shuffleSeed=config.ContainsKey("shuffleSeed")&&config["shuffleSeed"]!=null?(int?)Convert.ToInt32(config["shuffleSeed"]):null;
+        if(perInterval<1||perInterval>20||holdIntervals.Length==0||holdIntervals.Distinct().Count()!=holdIntervals.Length||holdIntervals.Any(n=>n<10||n>300)||clickGapMs<1000||clickGapMs>3000||(shuffleSeed.HasValue&&shuffleSeed.Value<0)||perInterval*holdIntervals.Length*5>150)throw new InvalidDataException("Distinct 10..300ms holds, 1000..3000ms gaps, nonnegative seed, 1..20 rounds, maximum 150 clicks");
         ids=((System.Collections.IEnumerable)config["ids"]).Cast<object>().Select(Convert.ToString).ToArray();
         if(ids.Length!=3)throw new InvalidDataException("Three isolated sessions required");
         adminApiBridge=Convert.ToBoolean(config["adminApiBridge"]);
@@ -521,7 +525,7 @@ internal sealed class ProductShortClickNative {
             }).ToArray();
         if(nativeTraceEnabled)AxTraceStatus(out beforeStop);Save();
         if(!trial.success)throw new InvalidOperationException("Native input/function assertion failed at "+kind+" trial "+trial.index+"; no recovery counted");
-        double gap=1000-Ms(Stopwatch.GetTimestamp()-trial.downCallQpc);if(gap>0)await Task.Delay((int)Math.Ceiling(gap));
+        double gap=clickGapMs-Ms(Stopwatch.GetTimestamp()-trial.downCallQpc);if(gap>0)await Task.Delay((int)Math.Ceiling(gap));
     }
     void Save() {
         bool traceComplete=nativeStartResult==0&&beforeStop.active!=0&&beforeStop.threadLimit==0&&nativeTargetErrors==0&&nativeDrainErrors==0&&beforeStop.failures==0&&beforeStop.overflow==0&&beforeStop.contention==0&&nativeRowsOmitted==0&&afterStop.cleanupFailures==0&&afterStop.active==0&&afterStop.hooks==0&&afterStop.count==0;
@@ -548,7 +552,7 @@ internal sealed class ProductShortClickNative {
             inputGuard="Explicit ARM file plus own foreground, own hit window and stationary cursor. Abort first failure. Setup JS is never counted as input success.",
             memoryAssessment="Samples only, no leak verdict. Host samples include bounded retained diagnostic rows/trials and serializer allocations. WebView process samples are separate. Synthetic stream overlap must be read from conversationMutationTimes, not server delta counts.",
             lastGeometry=lastGeometry,geometryFailure=geometryFailure,
-            requestedIntervals=holdIntervals,planned=PlannedClicks,attempted=trials.Count,successful=trials.Count(t=>t.success),trials=trials,
+            requestedIntervals=holdIntervals,shuffleSeed=shuffleSeed,minimumClickStartGapMs=clickGapMs,planned=PlannedClicks,attempted=trials.Count,successful=trials.Count(t=>t.success),trials=trials,
             nativeCallbackCoverage=nativeRows.GroupBy(r=>new{r.pid,r.tid,r.hwnd,r.layer,r.message}).Select(g=>new{g.Key.pid,g.Key.tid,g.Key.hwnd,g.Key.layer,g.Key.message,count=g.Count()}).ToArray(),
             nativeTraceComplete=nativeTraceEnabled?(bool?)traceComplete:null,nativeRows=nativeRows,nativeRowsOmitted=nativeRowsOmitted,nativeStartError=nativeTraceEnabled?(int?)nativeStartResult:null,nativeTargets=nativeTargets,nativeTargetErrors=nativeTargetErrors,nativeDrainErrors=nativeDrainErrors,nativeBeforeStop=beforeStop,nativeAfterStop=afterStop,windows=windows,memory=memory,ownedProcessIds=ownedPids.ToArray()};
         File.WriteAllText(Path.Combine(output,"product-click-result.json"),json.Serialize(report),new UTF8Encoding(false));
@@ -585,8 +589,11 @@ internal sealed class ProductShortClickNative {
             SampleMemory("before");
             if(regressionChecksRequested)await RunRegressions();
             int pair=0;
+            var random=shuffleSeed.HasValue?new Random(shuffleSeed.Value):null;
             for(int round=0;round<perInterval;round++){
-              foreach(int hold in holdIntervals) {
+              var roundHolds=(int[])holdIntervals.Clone();
+              if(random!=null)for(int i=roundHolds.Length-1;i>0;i--){int j=random.Next(i+1);int swap=roundHolds[i];roundHolds[i]=roundHolds[j];roundHolds[j]=swap;}
+              foreach(int hold in roundHolds) {
                 string id=ids[(++pair)%2];
                 await RunTrial("selection",id,"#sessions [data-session-id='"+id+"'] .session-title-button",id,hold);
                 await RunTrial("new_task","new-chat","#new-chat",id,hold);

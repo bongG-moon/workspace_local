@@ -44,6 +44,12 @@ Raw Input은 독립 관찰입니다. 다른 앱 전경 입력과 현재 활성�
 
 종료 요약에는 실제 해제 결과, 훅 해제 실패, 이벤트/쓰기 드롭, 마지막 웹 수집 지점이 포함됩니다. 종료 요약이 없으면 정상 종료가 확인되지 않은 기록입니다. 파일 한도로 본문 저장이 멈춰도 작은 종료 요약은 별도 파일로 기록합니다.
 
+`start.environment`에는 레지스트리에서 읽은 Windows 제품/에디션/DisplayVersion/전체 빌드(CurrentBuild+UBR), .NET Version/Release와 SDK DLL 파일 버전이 들어갑니다. 조회 실패나 없는 필드는 미확인으로 남깁니다. SDK 패키지 버전과 해시는 `provenance.sdkPackage`, 실제 실행한 Runtime은 `start.runtime`에서 확인합니다. NT 10.0이나 SDK 버전만으로 Windows 제품 또는 실행 Runtime을 판단하지 않습니다.
+
+네이티브 `mouseActivateResult`는 layer 4의 `WM_MOUSEACTIVATE`에서 실제 관찰한 정의된 반환 코드만 보관합니다. 1은 `MA_ACTIVATE`, 2는 `MA_ACTIVATEANDEAT`, 3은 `MA_NOACTIVATE`, 4는 `MA_NOACTIVATEANDEAT`입니다. 0이나 필드 없음은 미관측이며 기본 동작을 추정한 값이 아닙니다. 요약의 `windowMessageCoverage[].mouseActivationResults`와 표식 타임라인에서 확인할 수 있습니다. 이 결정은 해당 활성화 메시지에 대한 관찰이며 이후 놓음의 실제 전달 여부를 증명하지 않습니다.
+
+layer 2의 `messageTime`은 큐에서 읽은 메시지 시각입니다. layer 3/4는 콜백 안에서 `GetMessageTime`으로 읽은 해당 스레드의 마지막 큐 메시지 시각이므로, 동기 전송된 현재 메시지의 원본 시각과 같다고 가정하지 않습니다. 요약의 `messageTimeSource`가 이 차이를 표시합니다.
+
 ## 메모리와 처리 비용 제한
 
 - 네이티브 고정 버퍼 4,096행, DOM 버퍼 2,048행, Raw Input 대기 1,024행.

@@ -11,8 +11,12 @@ struct TraceRow {
     uint64_t hwnd, foreground, focus, capture;
     uint32_t pid, tid, layer, message, messageTime, flags;
     int32_t x, y, leftDown;
-    uint32_t reserved;
+    // Former reserved slot: preserve the 88-byte ABI. Only defined
+    // WM_MOUSEACTIVATE return codes (1..4) from the after hook are retained.
+    // Zero means unavailable/not applicable, never an inferred return value.
+    uint32_t mouseActivateResult;
 };
+static_assert(sizeof(TraceRow) == 88, "Trace row ABI changed");
 struct TraceStatus {
     int64_t observed, overflow, contention, maxCostTicks, frequency;
     int32_t count, capacity, active, hooks, failures, lastError, cleanupFailures, threadLimit;
@@ -51,7 +55,7 @@ static bool Own(HWND hwnd) {
     DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
     return pid == (DWORD)ownerPid || hwnd == rootWindow || IsChild(rootWindow, hwnd);
 }
-static void Observe(UINT layer, HWND hwnd, UINT msg, DWORD messageTime, DWORD flags, int x, int y) {
+static void Observe(UINT layer, HWND hwnd, UINT msg, DWORD messageTime, DWORD flags, int x, int y, UINT mouseActivateResult = 0) {
     LONG epoch = InterlockedCompareExchange(&generation, 0, 0);
     if (!enabled || !Allowed(msg) || !Own(hwnd)) return;
     LARGE_INTEGER begin; QueryPerformanceCounter(&begin);
@@ -59,6 +63,8 @@ static void Observe(UINT layer, HWND hwnd, UINT msg, DWORD messageTime, DWORD fl
     TraceRow row = {}; row.qpc = begin.QuadPart; row.hwnd = (UINT_PTR)hwnd;
     row.pid = GetCurrentProcessId(); row.tid = GetCurrentThreadId();
     row.layer = layer; row.message = msg; row.messageTime = messageTime; row.flags = flags;
+    if (layer == 4 && msg == WM_MOUSEACTIVATE && mouseActivateResult >= MA_ACTIVATE && mouseActivateResult <= MA_NOACTIVATEANDEAT)
+        row.mouseActivateResult = mouseActivateResult;
     row.x = x; row.y = y; row.foreground = (UINT_PTR)GetForegroundWindow();
     row.leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? 1 : 0;
     GUITHREADINFO gui = {}; gui.cbSize = sizeof(gui);
@@ -84,6 +90,8 @@ static LRESULT CALLBACK QueueHook(int code, WPARAM remove, LPARAM value) {
 static LRESULT CALLBACK BeforeHook(int code, WPARAM ownThread, LPARAM value) {
     if (code == HC_ACTION) {
         CWPSTRUCT* m = (CWPSTRUCT*)value;
+        // For sent messages this is the thread's last retrieved queue time,
+        // not necessarily the original time of this particular message.
         Observe(3, m->hwnd, m->message, (DWORD)GetMessageTime(), (DWORD)ownThread, GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam));
     }
     return CallNextHookEx(0, code, ownThread, value);
@@ -91,7 +99,9 @@ static LRESULT CALLBACK BeforeHook(int code, WPARAM ownThread, LPARAM value) {
 static LRESULT CALLBACK AfterHook(int code, WPARAM ownThread, LPARAM value) {
     if (code == HC_ACTION) {
         CWPRETSTRUCT* m = (CWPRETSTRUCT*)value;
-        Observe(4, m->hwnd, m->message, (DWORD)GetMessageTime(), (DWORD)ownThread, GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam));
+        UINT activation = m->message == WM_MOUSEACTIVATE && m->lResult >= MA_ACTIVATE && m->lResult <= MA_NOACTIVATEANDEAT
+            ? (UINT)m->lResult : 0;
+        Observe(4, m->hwnd, m->message, (DWORD)GetMessageTime(), (DWORD)ownThread, GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam), activation);
     }
     return CallNextHookEx(0, code, ownThread, value);
 }
