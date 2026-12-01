@@ -647,14 +647,20 @@ class WorkspaceCapabilitiesFrontendTests(unittest.TestCase):
         })()""", with_progress=True)
 
     def test_catalog_entry_aborts_expanded_progress_without_resetting_task_history(self):
-        self.run_case(r"""(async()=>{
+        for request_scope in (False, True):
+            with self.subTest(request_scope=request_scope):
+                self.run_case(r"""(async()=>{
           active={...active,state:'running',messages:[],lastRunId:'run-a'};taskHeader();
-          const progress=WorkspaceProgressView,host=$('progress-view');
+          const requestScope=REQUEST_SCOPE,run=requestScope?'run-a':null;
+          const progress=WorkspaceProgressView,host=requestScope?el('section'):$('progress-view');
           progress.reset('A',{count:5,lastSeq:5,revision:1,available:true},'run-a');
+          // Request records have their own mounted reader; opening a run must
+          // not silently redirect to the work-wide record panel.
+          if(requestScope){$('conversation').append(host);assert.equal(progress.mountRequest(run,host),true);}
           let reply,signal;const paths=[];
           api=(path,body,currentSignal)=>{paths.push(path);return path.startsWith('/api/progress')?
             new Promise(resolve=>{reply=resolve;signal=currentSignal;}):Promise.resolve(modern('A'));};
-          progress.open('run-a');assert.equal(host.querySelector('details').open,true);
+          assert.equal(progress.open(run),true);assert.equal(host.querySelector('details').open,true);
           WorkspaceCapabilities.open();await flush();
           assert.equal(signal.aborted,true);assert.equal(host.querySelector('details').open,false);
           assert.equal(host.querySelector('.progress-body').children.length,0);
@@ -662,11 +668,13 @@ class WorkspaceCapabilitiesFrontendTests(unittest.TestCase):
           reply({records:[{seq:1,runId:'run-a',kind:'report',text:'stale hidden detail'}],hasMore:false,nextBefore:null});await flush();
           assert.equal(host.querySelector('.progress-body').children.length,0);assert.equal($('work-area').scrollTop,91);
           progress.metadata({count:6,lastSeq:6,revision:2,available:true});
-          assert.equal(progress.open('run-a'),false);assert.equal(paths.filter(path=>path.startsWith('/api/progress')).length,1);
+          assert.equal(progress.open(run),false);assert.equal(paths.filter(path=>path.startsWith('/api/progress')).length,1);
           WorkspaceCapabilities.close();
-          assert.equal(progress.open('run-a'),true);assert.equal(paths.filter(path=>path.startsWith('/api/progress')).length,2);
-          assert.match(paths.at(-1),/id=A.*runId=run-a/);progress.close();
-        })()""", with_progress=True)
+          assert.equal(progress.open(run),true);assert.equal(paths.filter(path=>path.startsWith('/api/progress')).length,2);
+          assert.match(paths.at(-1),/id=A/);
+          if(requestScope)assert.match(paths.at(-1),/runId=run-a/);else assert.doesNotMatch(paths.at(-1),/runId=/);
+          progress.close();
+        })()""".replace('REQUEST_SCOPE', 'true' if request_scope else 'false'), with_progress=True)
 
     def test_late_previous_workspace_reply_cannot_replace_current_catalog(self):
         self.run_case(r"""(async()=>{

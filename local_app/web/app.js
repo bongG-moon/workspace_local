@@ -425,8 +425,12 @@ function scrollSessionDrag(drag){
     if(node.scrollTop!==before){paintSessionDrag(drag);drag.frame=requestAnimationFrame(()=>scrollSessionDrag(drag));return;}
   }
 }
-function finishSessionDrag(event,cancel=false){
-  const drag=sessionPointerDrag;if(!drag||(event?.pointerId!==undefined&&event.pointerId!==drag.pointerId))return;
+function isEarlierPointerEvent(event,startedAt){return Number.isFinite(startedAt)&&Number.isFinite(event?.timeStamp)&&event.timeStamp<startedAt;}
+function finishSessionDrag(event,cancel=false,{handle=null,superseded=false}={}){
+  const drag=sessionPointerDrag;if(!drag||(handle&&handle!==drag.handle)||(event?.pointerId!==undefined&&event.pointerId!==drag.pointerId)||isEarlierPointerEvent(event,drag.startedAt))return;
+  // A previous capture can be lost after the same pointer has started again.
+  // Its loss must not cancel capture already acquired by the current press.
+  if(event?.type==="lostpointercapture"&&drag.handle.hasPointerCapture?.(drag.pointerId))return;
   if(drag.active)event?.preventDefault?.();
   if(Number.isFinite(event?.clientX)&&Number.isFinite(event?.clientY)){drag.x=event.clientX;drag.y=event.clientY;}
   const target=!cancel&&drag.active?sessionDragTarget(drag):null;
@@ -437,20 +441,28 @@ function finishSessionDrag(event,cancel=false){
   try{if(drag.handle.hasPointerCapture(drag.pointerId))drag.handle.releasePointerCapture(drag.pointerId);}catch(_){}
   // Keep the title connected until the browser dispatches its ordinary click.
   if(!drag.active)return;
-  clearSessionDrop();renderSessions();
+  clearSessionDrop();
+  // Do not replace the newly pressed row or move focus back to the old grip.
+  if(superseded){queueSessionListRender();return;}
+  renderSessions();
   if(target?.kind==="folder")return globalThis.WorkspaceSessionGroups.move(drag.id,target.groupId);
   if(target)return moveSession(drag.id,target.id,target.position,drag.container);
   focusSessionHandle(drag.id,drag.container);
 }
+function cancelSupersededSessionDrag(event){
+  if(event.isPrimary===false||event.button!==0||!sessionPointerDrag||isEarlierPointerEvent(event,sessionPointerDrag.startedAt))return;
+  finishSessionDrag(null,true,{superseded:true});
+}
 function startSessionDrag(event,item,handle,container,reorder=true){
+  cancelSupersededSessionDrag(event);
   if(handle.disabled||sessionOrderSaving||globalThis.WorkspaceSessionGroups?.isSaving()||globalThis.WorkspaceSessionGroups?.isDragging()||appClosed||boot.sessionOrder?.warning||hidingSessionIds.has(item.id)||sessionPointerDrag||event.isPrimary===false||event.button!==0)return;
-  const drag={id:item.id,handle,container,reorder,pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,x:event.clientX,y:event.clientY,active:false,target:null,frame:null};
-  drag.cancel=()=>finishSessionDrag(null,true);sessionPointerDrag=drag;sessionDragId=item.id;
+  const drag={id:item.id,handle,container,reorder,pointerId:event.pointerId,startedAt:Number.isFinite(event.timeStamp)?event.timeStamp:null,startX:event.clientX,startY:event.clientY,x:event.clientX,y:event.clientY,active:false,target:null,frame:null};
+  drag.cancel=()=>{if(sessionPointerDrag===drag)finishSessionDrag(null,true);};sessionPointerDrag=drag;sessionDragId=item.id;
   try{handle.setPointerCapture(event.pointerId);}catch(_){sessionPointerDrag=null;sessionDragId=null;return;}
   handle.focus({preventScroll:true});globalThis.addEventListener?.("blur",drag.cancel);
 }
 function moveSessionDrag(event){
-  const drag=sessionPointerDrag;if(!drag||event.pointerId!==drag.pointerId||!drag.reorder)return;
+  const drag=sessionPointerDrag;if(!drag||event.pointerId!==drag.pointerId||!drag.reorder||isEarlierPointerEvent(event,drag.startedAt))return;
   drag.x=event.clientX;drag.y=event.clientY;
   if(!drag.active&&Math.hypot(drag.x-drag.startX,drag.y-drag.startY)<6)return;
   drag.active=true;drag.handle.suppressSessionClick=true;event.preventDefault();paintSessionDrag(drag);
@@ -482,8 +494,8 @@ function sessionRow(item,button,container){
   handle.draggable=false;handle.setAttribute("aria-keyshortcuts","Alt+ArrowUp Alt+ArrowDown");
   handle.title=container==="sessions"&&globalThis.WorkspaceSessionGroups?"끌어서 순서 변경·폴더로 이동 · Alt+↑/↓":"끌어서 순서 변경 · Alt+↑/↓";grip.setAttribute("aria-hidden","true");handle.append(grip);
   handle.onpointerdown=event=>startSessionDrag(event,item,handle,container);handle.onpointermove=moveSessionDrag;
-  handle.onpointerup=event=>finishSessionDrag(event);handle.onpointercancel=event=>finishSessionDrag(event,true);
-  handle.onlostpointercapture=event=>finishSessionDrag(event,true);
+  handle.onpointerup=event=>finishSessionDrag(event,false,{handle});handle.onpointercancel=event=>finishSessionDrag(event,true,{handle});
+  handle.onlostpointercapture=event=>finishSessionDrag(event,true,{handle});
   handle.onkeydown=event=>{if(event.key==="Escape"&&sessionPointerDrag){event.preventDefault();finishSessionDrag(null,true);return;}if(!event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing||!["ArrowUp","ArrowDown"].includes(event.key))return;
     event.preventDefault();const visible=new Set([...$(container).children].map(row=>row.dataset.sessionId)),groups=globalThis.WorkspaceSessionGroups,group=orderedSessions().filter(other=>visible.has(other.id)&&!!other.pinned===!!item.pinned&&(!groups||groups.groupFor(other.id)===groups.groupFor(item.id))),index=group.findIndex(other=>other.id===item.id),target=group[index+(event.key==="ArrowUp"?-1:1)];
     if(target)return moveSession(item.id,target.id,event.key==="ArrowUp"?"before":"after",container);};
@@ -497,12 +509,13 @@ function sessionRow(item,button,container){
     return openTask?.call(button,event);
   };
   button.onpointerdown=event=>{
+    cancelSupersededSessionDrag(event);
     button.suppressSessionClick=false;
     // Touch scrolling stays natural; the dedicated grip remains available for touch dragging.
     if(event.pointerType!=="touch")startSessionDrag(event,item,button,container,false);
   };
-  button.onpointermove=moveSessionDrag;button.onpointerup=event=>finishSessionDrag(event);
-  button.onpointercancel=button.onlostpointercapture=event=>finishSessionDrag(event,true);
+  button.onpointermove=moveSessionDrag;button.onpointerup=event=>finishSessionDrag(event,false,{handle:button});
+  button.onpointercancel=button.onlostpointercapture=event=>finishSessionDrag(event,true,{handle:button});
   button.onkeydown=handle.onkeydown;
   }else{
     button.draggable=false;button.classList.add("session-title-button");
@@ -629,40 +642,49 @@ function listSessionRow(item,container,existing,formats){
 function sessionRowsById(container){return new Map([...$(container).children].filter(row=>row.dataset.sessionId).map(row=>[row.dataset.sessionId,row]));}
 // A touch click can be retargeted after its original row disappears.
 // Accept keyboard activation normally and bind pointer activation to the original control.
-let pressedListButton=null;
+let pressedListButton=null,sessionListRenderTimer=null;
+function queueSessionListRender(){
+  if(sessionListRenderTimer!==null)return;
+  sessionListRenderTimer=setTimeout(()=>{sessionListRenderTimer=null;if(!appClosed)renderSessions();},0);
+}
+function matchesSessionListPress(event,press){return press?.id===event.pointerId&&!isEarlierPointerEvent(event,press.startedAt);}
 function releaseSessionListPress(press){
   if(!press?.list)return;
   press.list=null;
   // Native click follows pointerup, before the next task. Never replay it.
-  if(press.orderPending)setTimeout(()=>{if(!appClosed)renderSessions();},0);
+  if(press.orderPending)queueSessionListRender();
 }
 document.addEventListener("pointerdown",event=>{
   if(event.isPrimary===false||event.button!==0)return;
+  if(isEarlierPointerEvent(event,pressedListButton?.startedAt))return;
+  cancelSupersededSessionDrag(event);
   releaseSessionListPress(pressedListButton);
   const button=event.target.closest?.("button");
   pressedListButton=button?.closest("#sessions,#home-recents,#all-sessions,#queue-list,#schedule-list,#inline-queue-list,.path-picker-list,#results-list,#files,.run-results,#requests")
-    ?{button,id:event.pointerId,x:event.clientX,y:event.clientY,pressed:button.getAttribute("aria-pressed"),cancelled:false,
+    ?{button,id:event.pointerId,startedAt:Number.isFinite(event.timeStamp)?event.timeStamp:null,x:event.clientX,y:event.clientY,pressed:button.getAttribute("aria-pressed"),cancelled:false,
       list:button.closest("#sessions,#home-recents,#all-sessions"),mode:currentMode}:null;
   if(pressedListButton&&button.classList.contains("path-picker-row"))button.setPointerCapture(event.pointerId);
 },true);
 function cancelSessionListPress(){
   if(pressedListButton){pressedListButton.cancelled=true;releaseSessionListPress(pressedListButton);}
 }
-document.addEventListener("pointercancel",event=>{if(pressedListButton?.id===event.pointerId)cancelSessionListPress();},true);
+document.addEventListener("pointercancel",event=>{if(matchesSessionListPress(event,pressedListButton))cancelSessionListPress();},true);
 globalThis.addEventListener?.("blur",cancelSessionListPress);
 document.addEventListener("pointerover",event=>{
   const press=pressedListButton;
   // Chromium can retarget from the title text to its capturing button just
   // before pointerup, with buttons already zero. That click still belongs here.
-  if(press?.list&&event.buttons===0&&press.id===event.pointerId&&!press.button.contains(event.target))cancelSessionListPress();
+  if(press?.list&&event.buttons===0&&matchesSessionListPress(event,press)&&!press.button.contains(event.target))cancelSessionListPress();
 },true);
 document.addEventListener("pointerup",event=>{
   const press=pressedListButton;
-  if(press?.id===event.pointerId)releaseSessionListPress(press);
-  if(press?.id===event.pointerId&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>8&&!press.button.contains(document.elementFromPoint(event.clientX,event.clientY)))press.cancelled=true;
+  if(!matchesSessionListPress(event,press))return;
+  releaseSessionListPress(press);
+  if(Math.hypot(event.clientX-press.x,event.clientY-press.y)>8&&!press.button.contains(document.elementFromPoint(event.clientX,event.clientY)))press.cancelled=true;
 },true);
 document.addEventListener("click",event=>{
   if(!event.detail||!pressedListButton)return;
+  if(isEarlierPointerEvent(event,pressedListButton.startedAt)){event.preventDefault();event.stopImmediatePropagation();return;}
   const press=pressedListButton;pressedListButton=null;releaseSessionListPress(press);
   if(press.cancelled||!press.button.isConnected||event.target.closest?.("button")!==press.button||press.pressed!==press.button.getAttribute("aria-pressed")){
     event.preventDefault();event.stopImmediatePropagation();

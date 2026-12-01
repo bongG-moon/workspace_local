@@ -1,12 +1,15 @@
-// Offline native component checks. No app, live desktop input, Claude or account
-// state is opened. Reflection constructs the shipped notification control only.
+// Default: offline native component checks. Opt-in --live/--baseline additionally
+// shows only isolated test Forms, never the installed app or account state. No
+// mouse/keyboard input is injected. Reflection loads the shipped card itself.
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal static class TestNotificationCard
@@ -16,6 +19,16 @@ internal static class TestNotificationCard
     private static Delegate completed;
     private static int opened, dismissed;
     private static int nativeNcChecks, nativeCornerChecks, nativeBorderChecks;
+    private static Form explicitOpenTarget;
+    private static bool threadOnly, continueForeground;
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetFocus();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
     [DllImport("user32.dll")]
     private static extern int GetGuiResources(IntPtr process, uint flags);
     [DllImport("dwmapi.dll")]
@@ -27,7 +40,23 @@ internal static class TestNotificationCard
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { internal int Left, Top, Right, Bottom; }
     private static void Check(bool condition, string reason) { if (!condition) throw new Exception(reason); }
-    private static void Completed(object card, bool wasOpened) { if (wasOpened) opened++; else dismissed++; }
+    private static void Completed(object card, bool wasOpened)
+    {
+        if (wasOpened)
+        {
+            opened++;
+            // Mirror the existing explicit result-open contract using only our
+            // own empty host. Never activate or navigate the installed app.
+            if (explicitOpenTarget != null)
+            {
+                explicitOpenTarget.Show();
+                explicitOpenTarget.WindowState = FormWindowState.Normal;
+                explicitOpenTarget.Activate();
+                explicitOpenTarget.Controls[0].Focus();
+            }
+        }
+        else dismissed++;
+    }
     private static Form Card(string kind, string title = "9월 실적 보고서 정리 · 긴 업무 제목 확인용 알림 카드입니다",
         string summary = "보고서에 사용할 자료 범위를 선택해 주세요. 선택한 범위로 결과를 정리합니다.")
     {
@@ -262,12 +291,257 @@ internal static class TestNotificationCard
         }
     }
     private static void Collect() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
+    private static IntPtr ObservedActiveWindow() { return threadOnly ? GetActiveWindow() : GetForegroundWindow(); }
+
+    private sealed class ActivationTrace : NativeWindow, IDisposable
+    {
+        internal int Activated, Focused;
+        internal readonly List<string> Stacks = new List<string>();
+        internal ActivationTrace(Form card)
+        {
+            card.HandleCreated += delegate { AssignHandle(card.Handle); };
+            if (card.IsHandleCreated) AssignHandle(card.Handle);
+        }
+        protected override void WndProc(ref Message message)
+        {
+            bool activating = message.Msg == 6 && ((int)message.WParam.ToInt64() & 0xffff) != 0;
+            if (activating) Activated++;
+            if (message.Msg == 7) Focused++;
+            if ((activating || message.Msg == 7) && Stacks.Count < 4)
+                Stacks.Add("WM=" + message.Msg + "\n" + Environment.StackTrace);
+            base.WndProc(ref message);
+        }
+        public void Dispose() { if (Handle != IntPtr.Zero) ReleaseHandle(); }
+    }
+    private static void Present(Form card, IntPtr reference)
+    { cardType.GetMethod("Present", Private).Invoke(card, new object[] { reference }); }
+    private static void Finish(Form card, bool open)
+    { cardType.GetMethod("Finish", Private).Invoke(card, new object[] { open }); }
+    private static bool TimerEnabled(Form card)
+    { return ((System.Windows.Forms.Timer)cardType.GetField("lifetime", Private).GetValue(card)).Enabled; }
+    private static void NativeVisible(Form card)
+    {
+        Check(card.Visible && IsWindowVisible(card.Handle), "Managed/native visibility diverged");
+        Check((GetWindowLongPtr(card.Handle, -20).ToInt64() & 8) != 0,
+            "Native non-activating topmost placement missing");
+        Check(card.Owner == null, "Notification acquired an owner and can disappear with a hidden host");
+    }
+    private static async Task Foreground(Form main)
+    {
+        main.Show(); main.WindowState = FormWindowState.Normal; main.Activate();
+        bool accepted = !threadOnly && SetForegroundWindow(main.Handle); main.Controls[0].Focus();
+        await Task.Delay(60);
+        Console.WriteLine("Foreground setup: accepted={0}; expected={1}; foreground={2}; keyboard={3}; expectedKeyboard={4}; thread={5}",
+            accepted, main.Handle, GetForegroundWindow(), GetFocus(), main.Controls[0].Handle, System.Threading.Thread.CurrentThread.ManagedThreadId);
+        Check(ObservedActiveWindow() == main.Handle && GetFocus() == main.Controls[0].Handle,
+            "Test foreground precondition unavailable; no click test was attempted");
+    }
+    private static async Task LiveCase(Form main, IntPtr expected, string condition, bool baseline)
+    {
+        opened = dismissed = 0;
+        using (var card = Card("completed", "독립 알림 표시 검증"))
+        using (var trace = new ActivationTrace(card))
+        {
+            int loaded = 0, shown = 0, visible = 0;
+            card.Load += delegate { loaded++; };
+            card.Shown += delegate { shown++; };
+            card.VisibleChanged += delegate { if (card.Visible) visible++; };
+            var focus = GetFocus();
+            Present(card, main.Handle);
+            var immediate = ObservedActiveWindow();
+            NativeVisible(card);
+            await Task.Delay(60);
+            var settled = ObservedActiveWindow();
+            Console.WriteLine("{0}: before={1}; immediate={2}; settled={3}; card={4}; activate={5}; focus={6}; Load={7}; Shown={8}; managed={9}; native={10}",
+                condition, expected, immediate, settled, card.Handle, trace.Activated, trace.Focused, loaded, shown, card.Visible, IsWindowVisible(card.Handle));
+            if (baseline)
+            {
+                foreach (var stack in trace.Stacks) Console.WriteLine(stack);
+                Check(trace.Activated > 0 && immediate == card.Handle,
+                    "Baseline activation did not reproduce on this machine");
+            }
+            else
+            {
+                if (trace.Activated != 0 || trace.Focused != 0)
+                    foreach (var stack in trace.Stacks) Console.WriteLine(stack);
+                Check(immediate == expected && settled == expected && trace.Activated == 0 && trace.Focused == 0,
+                    "Notification changed activation/focus: " + condition);
+                Check(GetFocus() == focus, "Notification changed keyboard focus: " + condition);
+                Check(loaded == 1 && shown == 1 && visible == 1 && TimerEnabled(card), "Form lifecycle/timer did not initialize once");
+                Present(card, main.Handle);
+                Check(loaded == 1 && shown == 1 && visible == 1, "Duplicate Present replayed lifecycle");
+            }
+            IntPtr window = card.Handle;
+            Finish(card, false); Finish(card, true);
+            Check(card.IsDisposed && !IsWindow(window) && !TimerEnabled(card) && opened == 0 && dismissed == 1,
+                "Dismiss left a native window/timer or duplicated a callback");
+            if (!baseline) Present(card, main.Handle); // Finished cards cannot be revived.
+        }
+    }
+    private static async Task LiveChecks(Form main, bool baseline)
+    {
+        Console.WriteLine("Runtime: " + typeof(Form).Assembly.FullName + "; " + typeof(Form).Assembly.Location);
+        Console.WriteLine(threadOnly ? "SCOPE: test-thread activation only; OS foreground and foreign-process cases are NOT verified." : "SCOPE: OS foreground activation.");
+        await Foreground(main);
+        await LiveCase(main, main.Handle, "main foreground", baseline);
+        if (baseline) return;
+        using (var second = new Form { Text = "AX isolated second window", Size = new Size(400, 160), StartPosition = FormStartPosition.CenterScreen })
+        {
+            second.Controls.Add(new TextBox { Dock = DockStyle.Top, Text = "독립 키보드 초점 검증" });
+            await Foreground(second);
+            await LiveCase(main, second.Handle, "same-process second window foreground", false);
+            main.WindowState = FormWindowState.Minimized;
+            await Foreground(second);
+            await LiveCase(main, second.Handle, "main minimized", false);
+            Check(main.WindowState == FormWindowState.Minimized, "Notification restored minimized host");
+            main.Hide();
+            await Foreground(second);
+            await LiveCase(main, second.Handle, "main hidden", false);
+            Check(!main.Visible, "Notification revealed hidden host");
+        }
+        await Foreground(main);
+        Process foreign = null;
+        try
+        {
+            if (!threadOnly)
+            {
+            foreign = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--foreign-window")
+            { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardOutput = true });
+            var ready = Task.Run(() => foreign.StandardOutput.ReadLine());
+            await Task.WhenAny(ready, Task.Delay(5000));
+            Check(ready.IsCompleted, "Foreign helper did not become ready within five seconds");
+            string line = await ready;
+            long raw;
+            Check(Int64.TryParse(line, out raw) && raw != 0, "Foreign helper did not announce its own test window");
+            IntPtr window = new IntPtr(raw);
+            SetForegroundWindow(window);
+            await Task.Delay(100);
+            Check(GetForegroundWindow() == window, "Foreign helper foreground precondition denied");
+            await LiveCase(main, window, "other-process test window foreground", false);
+            PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            Check(await Task.Run(() => foreign.WaitForExit(2000)), "Foreign helper failed to exit");
+            }
+        }
+        finally
+        {
+            if (foreign != null) { if (!foreign.HasExited) foreign.Kill(); foreign.Dispose(); }
+        }
+        await Foreground(main);
+        foreach (bool open in new[] { false, true })
+        {
+            opened = dismissed = 0;
+            main.Hide();
+            using (var card = Card("attention"))
+            {
+                explicitOpenTarget = main;
+                Present(card, main.Handle);
+                var action = (Control)cardType.GetField(open ? "openButton" : "closeButton", Private).GetValue(card);
+                Check(action.AccessibilityObject.Role == AccessibleRole.PushButton, "Accessible action role changed");
+                action.AccessibilityObject.DoDefaultAction();
+                Finish(card, !open);
+                Check(card.IsDisposed && opened == (open ? 1 : 0) && dismissed == (open ? 0 : 1), "Accessible action did not complete exactly once");
+                if (open) Check(main.Visible && ObservedActiveWindow() == main.Handle && GetFocus() == main.Controls[0].Handle,
+                    "Explicit result-open did not restore host keyboard focus");
+                else Check(!main.Visible, "Dismiss revealed host");
+                explicitOpenTarget = null;
+            }
+            await Foreground(main);
+        }
+        opened = dismissed = 0;
+        using (var card = Card("error"))
+        {
+            Present(card, main.Handle);
+            cardType.GetField("remaining", Private).SetValue(card, 0d);
+            await Task.Delay(400);
+            Check(card.IsDisposed && !TimerEnabled(card) && dismissed == 1 && opened == 0, "Lifetime expiry did not dismiss once");
+        }
+        using (var card = Card("completed"))
+        {
+            card.VisibleChanged += delegate { if (card.Visible) Finish(card, false); };
+            Present(card, main.Handle);
+            Check(card.IsDisposed && !TimerEnabled(card), "Close during initial show restarted a disposed timer");
+        }
+        for (int i = 0; i < 16; i++) using (var card = Card("completed")) { Present(card, main.Handle); Finish(card, false); }
+        await Task.Delay(100); Collect();
+        using (var process = Process.GetCurrentProcess())
+        {
+            process.Refresh();
+            long managedBefore = GC.GetTotalMemory(true), privateBefore = process.PrivateMemorySize64;
+            int gdiBefore = GetGuiResources(process.Handle, 0), userBefore = GetGuiResources(process.Handle, 1), handlesBefore = process.HandleCount;
+            for (int i = 0; i < 128; i++)
+            {
+                using (var card = Card(i % 3 == 0 ? "attention" : i % 3 == 1 ? "error" : "completed"))
+                using (var trace = new ActivationTrace(card))
+                {
+                    Present(card, main.Handle); NativeVisible(card);
+                    if (i % 8 == 0) await Task.Delay(1);
+                    Check(ObservedActiveWindow() == main.Handle && trace.Activated == 0 && trace.Focused == 0, "Repeated show changed focus");
+                    Finish(card, false);
+                    Check(card.IsDisposed && !TimerEnabled(card), "Repeated close leaked form or timer");
+                }
+            }
+            await Task.Delay(200); Collect(); process.Refresh();
+            long managedAfter = GC.GetTotalMemory(true), privateAfter = process.PrivateMemorySize64;
+            int gdiAfter = GetGuiResources(process.Handle, 0), userAfter = GetGuiResources(process.Handle, 1), handlesAfter = process.HandleCount;
+            Console.WriteLine("128 visible show-close cycles: GDI {0}->{1}; USER {2}->{3}; handles {4}->{5}; managedBytes {6}->{7}; privateBytes {8}->{9}",
+                gdiBefore, gdiAfter, userBefore, userAfter, handlesBefore, handlesAfter, managedBefore, managedAfter, privateBefore, privateAfter);
+            Check(gdiBefore > 0 && userBefore > 0 && gdiAfter <= gdiBefore + 8 && userAfter <= userBefore + 3 && handlesAfter <= handlesBefore + 8,
+                "Native resource growth across visible show-close cycles");
+            Check(managedAfter <= managedBefore + 4 * 1024 * 1024 && privateAfter <= privateBefore + 24 * 1024 * 1024,
+                "Memory growth exceeded warmed-up process budget");
+        }
+        Console.WriteLine("PASS: non-activation in verified scope; hidden/minimized host; native/managed visibility and topmost; Load/Shown once; duplicate show; accessible explicit open/dismiss; expiry and close-during-show; 128 visible lifetime/resource cycles. No WebView click-delivery claim.");
+    }
+
+    private static int LiveMain(bool baseline)
+    {
+        int exit = 0;
+        using (var main = new Form { Text = "AX isolated notification lifecycle test", Size = new Size(480, 180), StartPosition = FormStartPosition.CenterScreen })
+        {
+            main.Controls.Add(new TextBox { Dock = DockStyle.Top, Text = "독립 키보드 초점 검증" });
+            main.Shown += async delegate
+            {
+                try
+                {
+                    await LiveChecks(main, baseline);
+                    if (threadOnly && continueForeground)
+                    {
+                        // Windows may legitimately return foreground to this
+                        // test main after closing its own second/card windows.
+                        // Continue only if it already did; no input injection,
+                        // Alt trick, other-app activation or thread attachment.
+                        if (GetForegroundWindow() == main.Handle)
+                        {
+                            Console.WriteLine("Continuing with actual OS foreground, already held by the same isolated test main.");
+                            threadOnly = false;
+                            await LiveChecks(main, baseline);
+                        }
+                        else Console.WriteLine("UNVERIFIED: OS foreground prerequisite remained unavailable; thread-only result retained.");
+                    }
+                }
+                catch (Exception error) { Console.Error.WriteLine(error); exit = 1; }
+                finally { explicitOpenTarget = null; main.Close(); }
+            };
+            Application.Run(main);
+        }
+        return exit;
+    }
 
     [STAThread]
     private static int Main(string[] args)
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--foreign-window")
+            {
+                using (var window = new Form { Text = "AX isolated foreign foreground", Size = new Size(400, 160) })
+                {
+                    window.Controls.Add(new TextBox { Dock = DockStyle.Top, Text = "독립 테스트 창" });
+                    window.Shown += delegate { window.Controls[0].Focus(); Console.WriteLine(window.Handle.ToInt64()); Console.Out.Flush(); };
+                    Application.Run(window);
+                }
+                return 0;
+            }
             var assembly = Assembly.LoadFrom(Path.GetFullPath(args[0]));
             cardType = assembly.GetType("WorkspaceNotificationCard", true);
             FontResource(assembly, "Workspace.NotoSansKR.Regular.ttf.gz", 400);
@@ -284,15 +558,18 @@ internal static class TestNotificationCard
             Check(!(bool)valid.Invoke(null, new object[] { hundredEmoji + emoji, 100 }), "Overlong scalar title accepted");
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            threadOnly = Array.IndexOf(args, "--thread-only") >= 0;
+            continueForeground = Array.IndexOf(args, "--continue-foreground") >= 0;
+            if (args.Length > 2 && (args[2] == "--live" || args[2] == "--baseline")) return LiveMain(args[2] == "--baseline");
             PrivateFonts(assembly);
             string output = Path.GetFullPath(args[1]); Directory.CreateDirectory(output);
             foreach (string kind in new[] { "completed", "attention", "error" })
                 using (var card = Card(kind))
                 {
-                    Check(!card.ShowInTaskbar && card.TopMost && card.FormBorderStyle == FormBorderStyle.None, "Unexpected window presentation");
+                    Check(!card.ShowInTaskbar && !card.TopMost && card.FormBorderStyle == FormBorderStyle.None, "Managed TopMost reintroduced activating Form paths");
                     Check((bool)cardType.GetProperty("ShowWithoutActivation", Private).GetValue(card, null), "Window would activate on show");
                     var parameters = (CreateParams)cardType.GetProperty("CreateParams", Private).GetValue(card, null);
-                    Check((parameters.ExStyle & 0x08000080) == 0x08000080, "Missing non-activation/toolwindow styles");
+                    Check((parameters.ExStyle & 0x08000088) == 0x08000088, "Missing native topmost/non-activation/toolwindow styles");
                     Check((parameters.ClassStyle & 0x00020000) == 0, "Legacy class shadow adds a second outline");
                     foreach (uint dpi in new uint[] { 96, 120, 144, 192 })
                     {

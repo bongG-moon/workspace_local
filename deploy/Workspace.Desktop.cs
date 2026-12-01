@@ -1045,6 +1045,8 @@ internal sealed class WorkspaceNotificationCard : Form
     private static extern int SHQueryUserNotificationState(out int state);
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -1090,7 +1092,9 @@ internal sealed class WorkspaceNotificationCard : Form
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
-        TopMost = true;
+        // Keep Form.TopMost false: .NET Framework's CreateHandle/SetVisibleCore
+        // uses activating SetWindowPos/focus paths when it is true. Native
+        // topmost placement is supplied by CreateParams and Present instead.
         StartPosition = FormStartPosition.Manual;
         BackColor = surface;
         Padding = Padding.Empty;
@@ -1160,7 +1164,7 @@ internal sealed class WorkspaceNotificationCard : Form
         get
         {
             var value = base.CreateParams;
-            value.ExStyle |= 0x08000000 | 0x00000080; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            value.ExStyle |= 0x08000000 | 0x00000080 | 0x00000008; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
             value.ClassStyle &= ~0x00020000; // One app-owned contour, no legacy CS_DROPSHADOW.
             return value;
         }
@@ -1214,12 +1218,24 @@ internal sealed class WorkspaceNotificationCard : Form
 
     internal void Present(IntPtr referenceWindow)
     {
+        if (finished || IsDisposed || Visible) return;
         uint dpi = 96;
         try { dpi = GetDpiForWindow(referenceWindow); } catch { }
         Arrange(Screen.FromHandle(referenceWindow).WorkingArea, dpi == 0 ? 96 : dpi);
         // Do not assign an owner: a hidden/minimized main window must not hide
         // this notification. Its lifetime is explicitly owned by DesktopWindow.
         Show();
+        if (finished || IsDisposed) return;
+        // ShowWithoutActivation now controls the FIRST native show: managed
+        // TopMost is false, so WinForms cannot activate during handle creation
+        // or focus a child at the end of SetVisibleCore. Retain the normal
+        // managed visibility, Load/Shown, and disposal lifecycle.
+        if (!SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013)) // TOPMOST, NOMOVE | NOSIZE | NOACTIVATE
+        {
+            int error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            Finish(false);
+            throw new System.ComponentModel.Win32Exception(error);
+        }
         elapsed.Restart(); lastTick = 0; lifetime.Start();
     }
 

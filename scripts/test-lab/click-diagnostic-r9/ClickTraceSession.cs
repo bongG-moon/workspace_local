@@ -1,0 +1,257 @@
+// Compiled only into the isolated diagnostic stage, never the production host.
+internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, System.IDisposable
+{
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct Row {
+        public long qpc, costTicks; public ulong hwnd, foreground, focus, capture;
+        public uint pid, tid, layer, message, messageTime, flags; public int x, y, leftDown; public uint reserved;
+    }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct Status {
+        public long observed, overflow, contention, maxCostTicks, frequency;
+        public int count, capacity, active, hooks, failures, lastError, cleanupFailures, threadLimit;
+    }
+    [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    internal static extern int AxTraceStart(System.IntPtr root, uint duration, int lowLevel);
+    [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    internal static extern int AxTraceAddWindow(System.IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    internal static extern int AxTraceDrain([System.Runtime.InteropServices.Out] Row[] rows, int capacity);
+    [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    internal static extern void AxTraceStatus(out Status status);
+    [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    internal static extern void AxTraceStop();
+    private delegate bool EnumProc(System.IntPtr hwnd, System.IntPtr arg);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnumChildWindows(System.IntPtr hwnd, EnumProc callback, System.IntPtr arg);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(System.IntPtr hwnd, out uint pid);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern System.IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsChild(System.IntPtr parent, System.IntPtr child);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool RegisterHotKey(System.IntPtr hwnd, int id, uint modifiers, uint key);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UnregisterHotKey(System.IntPtr hwnd, int id);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct Device { public ushort page, usage; public uint flags; public System.IntPtr target; }
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)] private static extern bool RegisterRawInputDevices(Device[] devices, uint count, uint size);
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)] private static extern uint GetRegisteredRawInputDevices([System.Runtime.InteropServices.Out] Device[] devices, ref uint count, uint size);
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)] private static extern uint GetRawInputData(System.IntPtr input, uint command, System.IntPtr data, ref uint size, uint headerSize);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int GetMessageTime();
+    private readonly System.Windows.Forms.Form host;
+    private readonly Microsoft.Web.WebView2.WinForms.WebView2 view;
+    private readonly System.Web.Script.Serialization.JavaScriptSerializer json = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024 };
+    private readonly System.Collections.Concurrent.BlockingCollection<string> pending = new System.Collections.Concurrent.BlockingCollection<string>(8);
+    private readonly Row[] scratch = new Row[512];
+    private readonly System.Collections.Generic.HashSet<uint> attempted = new System.Collections.Generic.HashSet<uint>();
+    private readonly System.Threading.Thread writer;
+    private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
+    private readonly System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
+    private readonly string path, mode, scriptId;
+    private readonly System.IntPtr rawBuffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(256);
+    private readonly System.Collections.Generic.Queue<object> raw = new System.Collections.Generic.Queue<object>();
+    private bool disposed, polling, nativeStarted, rawOwned, stopping, finalWebCaptured;
+    private bool rawEligible;
+    private int activationTick, rawPreActivationRejected;
+    private int polls, writerDropped, writerFailed, rawDropped, rawFailures, fileLimitReached;
+    private long bytesWritten;
+    private long lastWebSnapshotReceivedQpc;
+    private string rawStatus = "not_started";
+    private string finalSummary;
+    private const long MaxBytes = 32 * 1024 * 1024;
+    private const int MarkKey = 0x4158, StopKey = 0x4159;
+
+    internal static async System.Threading.Tasks.Task<ClickTraceSession> Attach(System.Windows.Forms.Form host, Microsoft.Web.WebView2.WinForms.WebView2 view)
+    {
+        string mode = System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_MODE") ?? "light";
+        if (mode == "off") return null;
+        if (mode != "light" && mode != "detail") throw new System.InvalidOperationException("Invalid trace mode");
+        string directory = System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_DIR");
+        if (string.IsNullOrEmpty(directory)) directory=System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),"CompanyAgent","click-r9",System.Guid.NewGuid().ToString("N"),"records");
+        if (!System.IO.Path.IsPathRooted(directory)) throw new System.InvalidOperationException("Trace output directory must be absolute");
+        System.IO.Directory.CreateDirectory(directory);
+        string module = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "dom-audit.js");
+        string scriptId=await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(System.IO.File.ReadAllText(module));
+        try { return new ClickTraceSession(host, view, directory, mode,scriptId); }
+        catch { view.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(scriptId); throw; }
+    }
+    private ClickTraceSession(System.Windows.Forms.Form host, Microsoft.Web.WebView2.WinForms.WebView2 view, string directory, string mode,string scriptId)
+    {
+        this.host = host; this.view = view; this.mode = mode; this.scriptId=scriptId;
+        path = System.IO.Path.Combine(directory, "click-r9-" + System.DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".jsonl");
+        writer = new System.Threading.Thread(WriteRows) { IsBackground = true, Name = "AX diagnostic bounded output" }; writer.Start();
+        AssignHandle(host.Handle);
+        bool mark = RegisterHotKey(Handle, MarkKey, 0x4000, 0x77), stop = RegisterHotKey(Handle, StopKey, 0x4000, 0x78);
+        Emit(new {kind="start", schemaVersion=9, mode=mode, qpcFrequency=System.Diagnostics.Stopwatch.Frequency,
+            runtime=view.CoreWebView2.Environment.BrowserVersionString, pid=System.Diagnostics.Process.GetCurrentProcess().Id,
+            maximumSeconds=300, maximumFileBytes=MaxBytes, nativeCapacity=4096, webCapacity=2048, writerCapacity=8,
+            f8Registered=mark, f9Registered=stop,
+            interpretation="Layer 1 OS observation; layer 2 removed queue message; layers 3/4 window-procedure hook observations. Missing callbacks do not prove loss. Raw input is an independent observation.",
+            provenance=System.IO.File.ReadAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory,"trace-build.json"))});
+        RegisterRaw();
+        rawEligible=OwnForeground(); activationTick=System.Environment.TickCount;
+        if (mode == "detail") {
+            try {
+                int result = AxTraceStart(host.Handle, 300000, 1); nativeStarted = result == 0;
+                Emit(new {kind="native_start", error=result, started=nativeStarted});
+                if (nativeStarted) Discover();
+            } catch(System.Exception e) { Emit(new {kind="native_unavailable",hresult=e.HResult,coverage="unsupported"}); }
+        }
+        host.Text = "AX Workspace [클릭 진단 r9: F8 표시 / F9 기록 종료]";
+        timer.Tick += Tick; timer.Start();
+    }
+    private bool OwnForeground() {
+        var foreground = GetForegroundWindow(); uint pid; GetWindowThreadProcessId(foreground, out pid);
+        return pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id || IsChild(host.Handle, foreground);
+    }
+    private void RegisterRaw() {
+        uint size = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(Device)), count = 0;
+        if (GetRegisteredRawInputDevices(null, ref count, size) == uint.MaxValue || count > 1024) { rawStatus="registration_query_failed"; return; }
+        var devices = new Device[count];
+        if (count > 0 && GetRegisteredRawInputDevices(devices, ref count, size) == uint.MaxValue) { rawStatus="registration_query_failed"; return; }
+        foreach (var device in devices) if (device.page == 1 && device.usage == 2) { rawStatus="existing_registration_preserved"; return; }
+        rawOwned = RegisterRawInputDevices(new[] { new Device { page=1, usage=2, flags=0x100, target=Handle } }, 1, size);
+        rawStatus=rawOwned ? "active" : "registration_failed";
+    }
+    protected override void WndProc(ref System.Windows.Forms.Message message) {
+        if (!disposed && message.Msg == 0x0006) {
+            rawEligible=(message.WParam.ToInt64() & 0xffff) != 0;
+            if (rawEligible) activationTick=System.Environment.TickCount;
+        }
+        if (!disposed && message.Msg == 0x0312 && OwnForeground()) {
+            if (message.WParam.ToInt32() == MarkKey) Emit(new {kind="user_mark"});
+            if (message.WParam.ToInt32() == StopKey) host.BeginInvoke((System.Action)(async delegate { await StopAsync(); }));
+        }
+        if (!disposed && rawOwned && message.Msg == 0x00ff && rawEligible && OwnForeground()) {
+            if (unchecked(GetMessageTime()-activationTick)<0) { rawPreActivationRejected++; base.WndProc(ref message); return; }
+            uint size = 256;
+            uint read = GetRawInputData(message.LParam, 0x10000003, rawBuffer, ref size, 24);
+            if (read == uint.MaxValue || read < 48) rawFailures++;
+            else if (System.Runtime.InteropServices.Marshal.ReadInt32(rawBuffer) == 0) {
+                int flags = System.Runtime.InteropServices.Marshal.ReadInt16(rawBuffer, 28) & 3;
+                if (flags != 0) {
+                    if (raw.Count == 1024) rawDropped++;
+                    else raw.Enqueue(new {qpc=System.Diagnostics.Stopwatch.GetTimestamp(), kind="raw_left", flags=flags,
+                        messageTime=unchecked((uint)GetMessageTime()), foreground=GetForegroundWindow().ToInt64()});
+                }
+            }
+        }
+        base.WndProc(ref message);
+    }
+    private void Discover() {
+        EnumProc add = delegate(System.IntPtr hwnd, System.IntPtr arg) {
+            uint pid; uint tid = GetWindowThreadProcessId(hwnd, out pid);
+            if (!attempted.Contains(tid) && attempted.Count < 32) {
+                attempted.Add(tid); int result = AxTraceAddWindow(hwnd);
+                Emit(new {kind="native_target", hwnd=hwnd.ToInt64(), pid=pid, tid=tid, error=result,
+                    coverage="installation_only_until_target_callback_observed"});
+            }
+            return true;
+        };
+        add(host.Handle, System.IntPtr.Zero); EnumChildWindows(host.Handle, add, System.IntPtr.Zero);
+    }
+    private bool Emit(object value) {
+        if (disposed || writerFailed != 0 || fileLimitReached != 0) return false;
+        string line = json.Serialize(new {qpc=System.Diagnostics.Stopwatch.GetTimestamp(), data=value});
+        if (line.Length > 1024 * 1024 || !pending.TryAdd(line)) { System.Threading.Interlocked.Increment(ref writerDropped); return false; }
+        return true;
+    }
+    private void WriteRows() {
+        try {
+            using (var stream = new System.IO.FileStream(path, System.IO.FileMode.CreateNew, System.IO.FileAccess.Write, System.IO.FileShare.Read))
+            using (var output = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(false))) {
+                foreach (string line in pending.GetConsumingEnumerable()) {
+                    long size = System.Text.Encoding.UTF8.GetByteCount(line) + 2;
+                    if (bytesWritten + size > MaxBytes) { System.Threading.Interlocked.Increment(ref writerDropped); System.Threading.Interlocked.Exchange(ref fileLimitReached,1); continue; }
+                    output.WriteLine(line); output.Flush(); System.Threading.Interlocked.Add(ref bytesWritten, size);
+                }
+            }
+        } catch { System.Threading.Interlocked.Exchange(ref writerFailed, 1); }
+        finally {
+            try { if (finalSummary != null) {
+                var summary=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(finalSummary);
+                summary["writerDropped"]=writerDropped;summary["writerFailed"]=writerFailed;summary["bytesWritten"]=bytesWritten;
+                if(fileLimitReached!=0||writerFailed!=0){summary["finalWebCaptured"]=false;summary["webTailCoverage"]="output_incomplete_do_not_infer_release_loss";}
+                System.IO.File.WriteAllText(path+".summary.json",json.Serialize(summary),new System.Text.UTF8Encoding(false));
+            } }
+            catch { System.Threading.Interlocked.Exchange(ref writerFailed,1); }
+        }
+    }
+    private async void Tick(object sender, System.EventArgs args) {
+        if (disposed || polling || stopping) return;
+        if (elapsed.ElapsedMilliseconds >= 300000 || writerFailed != 0 || fileLimitReached != 0) { await StopAsync(); return; }
+        polling = true; long begin = System.Diagnostics.Stopwatch.GetTimestamp();
+        try {
+            if (nativeStarted) {
+                if (++polls % 4 == 0) Discover();
+                int amount = AxTraceDrain(scratch, scratch.Length);
+                if (amount > 0) { var batch = new Row[amount]; System.Array.Copy(scratch, batch, amount); Emit(new {kind="native", rows=batch}); }
+            }
+            if (raw.Count > 0) { var batch=raw.ToArray(); raw.Clear(); Emit(new {kind="raw", rows=batch}); }
+            long sent = System.Diagnostics.Stopwatch.GetTimestamp();
+            var call = view.CoreWebView2.ExecuteScriptAsync("globalThis.AXClickTrace ? AXClickTrace.take() : null");
+            if (await System.Threading.Tasks.Task.WhenAny(call, System.Threading.Tasks.Task.Delay(2000)) != call) {
+                Emit(new {kind="web_timeout", sentQpc=sent}); Dispose(); return;
+            }
+            string result = await call; long received = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (disposed) return;
+            if(Emit(new {kind="web", sentQpc=sent, receivedQpc=received, sample=json.DeserializeObject(result)}))lastWebSnapshotReceivedQpc=received;
+            Status status = new Status(); if (nativeStarted) AxTraceStatus(out status);
+            using (var process = System.Diagnostics.Process.GetCurrentProcess()) {
+                Emit(new {kind="health", native=status, rawStatus=rawStatus, rawDropped=rawDropped, rawFailures=rawFailures,
+                    rawPreActivationRejected=rawPreActivationRejected, queue=pending.Count, writerDropped=writerDropped, writerFailed=writerFailed, bytesWritten=bytesWritten,
+                    privateBytes=process.PrivateMemorySize64, workingSet=process.WorkingSet64, handles=process.HandleCount,
+                    managedBytes=System.GC.GetTotalMemory(false), pollingElapsedTicks=System.Diagnostics.Stopwatch.GetTimestamp()-begin});
+            }
+        } catch (System.Exception e) { Emit(new {kind="collector_error", hresult=e.HResult}); }
+        finally { polling = false; }
+    }
+    private async System.Threading.Tasks.Task StopAsync() {
+        if(disposed||stopping)return;
+        stopping=true;timer.Stop();rawEligible=false;
+        if(nativeStarted)AxTraceStop();
+        try {
+            // Let an already requested take complete before issuing the final take.
+            for(int i=0;i<100&&polling&&!disposed;i++)await System.Threading.Tasks.Task.Delay(10);
+            if(disposed)return;
+            if(!polling&&!view.IsDisposed&&view.CoreWebView2!=null){
+                long sent=System.Diagnostics.Stopwatch.GetTimestamp();
+                var call=view.CoreWebView2.ExecuteScriptAsync("(()=>{const a=globalThis.AXClickTrace;if(!a)return null;a.stop();return a.take();})()");
+                if(await System.Threading.Tasks.Task.WhenAny(call,System.Threading.Tasks.Task.Delay(1000))==call){
+                    string result=await call;long received=System.Diagnostics.Stopwatch.GetTimestamp();
+                    object sample=json.DeserializeObject(result);
+                    finalWebCaptured=sample!=null&&Emit(new {kind="web",final=true,sentQpc=sent,receivedQpc=received,sample=sample})&&writerFailed==0&&fileLimitReached==0;
+                    if(finalWebCaptured)lastWebSnapshotReceivedQpc=received;
+                }
+            }
+        } catch { }
+        finally { Dispose(); }
+    }
+    public void Dispose() {
+        if (disposed) return;
+        Status finalNative=new Status();
+        timer.Stop(); timer.Tick -= Tick; timer.Dispose();
+        if (nativeStarted) {
+            AxTraceStop();
+            int amount; for (int remaining=4096; remaining>0 && (amount=AxTraceDrain(scratch,scratch.Length))>0;remaining-=amount) {
+                var batch=new Row[amount]; System.Array.Copy(scratch,batch,amount); Emit(new {kind="native",rows=batch});
+            }
+            AxTraceStatus(out finalNative); Emit(new {kind="native_stopped", status=finalNative});
+        }
+        bool rawReleased = !rawOwned || RegisterRawInputDevices(new[] {new Device {page=1,usage=2,flags=1,target=System.IntPtr.Zero}},1,(uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(Device)));
+        if(raw.Count>0){var batch=raw.ToArray();raw.Clear();Emit(new {kind="raw",final=true,rows=batch});}
+        try { if (!view.IsDisposed && view.CoreWebView2 != null) {
+            view.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(scriptId);
+            view.CoreWebView2.ExecuteScriptAsync("globalThis.AXClickTrace && AXClickTrace.stop()");
+        } } catch { }
+        UnregisterHotKey(Handle,MarkKey); UnregisterHotKey(Handle,StopKey);
+        Emit(new {kind="stop",rawReleased=rawReleased,rawDropped=rawDropped,rawFailures=rawFailures,writerDropped=writerDropped,writerFailed=writerFailed});
+        finalSummary=json.Serialize(new {schemaVersion=9,kind="stop",elapsedMs=elapsed.ElapsedMilliseconds,mode=mode,
+            reason=fileLimitReached!=0?"file_limit":writerFailed!=0?"writer_failed":elapsed.ElapsedMilliseconds>=300000?"deadline":"user_or_host_stop",
+            native=finalNative,rawReleased=rawReleased,rawDropped=rawDropped,rawFailures=rawFailures,rawPreActivationRejected=rawPreActivationRejected,
+            finalWebCaptured=finalWebCaptured,lastWebSnapshotReceivedQpc=lastWebSnapshotReceivedQpc,
+            webTailCoverage=finalWebCaptured?"final_snapshot_collected":"unobserved_after_last_successful_snapshot_do_not_infer_release_loss",
+            writerDropped=writerDropped,writerFailed=writerFailed,maximumFileBytes=MaxBytes});
+        disposed=true; raw.Clear(); ReleaseHandle(); System.Runtime.InteropServices.Marshal.FreeHGlobal(rawBuffer);
+        pending.CompleteAdding();
+        // Disk completion is bounded; the background worker owns its stream lifetime.
+        if(writer.Join(1000))pending.Dispose();
+        host.Text="AX Workspace [클릭 진단 r9: 기록 종료]";
+    }
+}

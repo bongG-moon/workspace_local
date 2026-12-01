@@ -5,6 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -602,6 +604,25 @@ class NativeNotificationTests(unittest.TestCase):
         tray.stop()
         self.assertIsNone(native.hwnd)
         self.assertIsNone(native.mutex)
+
+
+@unittest.skipUnless(os.name == 'nt' and os.environ.get('COMPANY_WORKSPACE_TEST_NOTIFICATION_LIFECYCLE') in {'thread', 'foreground'},
+                     'Opt in: isolated WinForms card lifecycle and resource checks; never the installed app')
+class NativeCardLifecycleTests(unittest.TestCase):
+    def test_actual_card_preserves_activation_lifecycle_and_bounded_resources(self):
+        root = Path(__file__).resolve().parents[1]
+        shell = shutil.which('pwsh') or shutil.which('powershell')
+        self.assertIsNotNone(shell, 'PowerShell is required to build the isolated native harness')
+        with tempfile.TemporaryDirectory(prefix='ax-notification-lifecycle-') as output:
+            arguments = [shell, '-NoProfile', '-File', str(root / 'scripts/test-lab/test-notification-card.ps1'),
+                         '-Live', '-OutputDirectory', output]
+            if os.environ['COMPANY_WORKSPACE_TEST_NOTIFICATION_LIFECYCLE'] == 'thread':
+                arguments.append('-ThreadOnly')
+            result = subprocess.run(arguments, cwd=root, capture_output=True, text=True,
+                                    encoding='utf-8', errors='replace', timeout=120)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn('128 visible show-close cycles:', result.stdout)
+        self.assertIn('PASS: non-activation in verified scope;', result.stdout)
 
 
 if __name__ == '__main__':
