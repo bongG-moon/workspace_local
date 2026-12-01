@@ -15,6 +15,8 @@
 - 저장 위치는 실행 시 표시되는 `%LOCALAPPDATA%\CompanyAgent\click-r9\<실행 ID>\records`입니다. `.jsonl`과 같은 이름의 `.summary.json`을 함께 보관합니다.
 - F8/F9가 이미 다른 프로그램에서 사용 중이면 등록 결과가 시작 행에 남습니다. 종료 버튼이 동작하지 않아도 300초 제한은 유지됩니다.
 
+기록 시작과 종료 후에도 본문 창 제목은 `AX Workspace`로 유지합니다. 부모 프로그램의 창 식별과 정상 종료 경로를 보존하기 위한 것이며, 기록 상태는 제목 대신 시작 파일의 안내와 기록의 `start`/`stop`, 종료 요약으로 확인합니다. F9는 기록만 끝내고 앱은 계속 사용할 수 있습니다.
+
 PowerShell에서 모드를 선택할 수도 있습니다.
 
 ```powershell
@@ -77,5 +79,9 @@ powershell -File scripts/test-lab/click-diagnostic-r9/live-test.ps1 -OutputDirec
 ```powershell
 python -X utf8 -B scripts/test-lab/click-diagnostic-r9/summarize.py <기록.jsonl> --output <요약.json>
 ```
+
+요약의 `windowMessageCoverage`는 메시지 종류와 수신 HWND별로 큐 관찰과 처리 전후 훅 관찰을 구분합니다. 정상 클릭 시험에서도 큐와 DOM의 놓음은 기록되지만 처리 전후 훅의 `WM_LBUTTONUP`은 기록되지 않은 사례가 있습니다. 따라서 다른 메시지의 훅이 관찰됐거나 놓음의 훅 기록이 없다는 이유만으로 놓음 전달 실패를 판정하지 않습니다.
+
+`markedTimelines`는 F8 표식 앞 1.5초와 뒤 1초의 네이티브 및 웹 관찰을 함께 보여줍니다. 각 웹 수집의 송수신 구간으로 시계를 정렬하고 오차를 별도 표시합니다. 최대 16개 표식과 표식당 128행으로 제한하며 생략량을 남깁니다. 입력을 자동으로 짝짓거나 누락 횟수를 계산하지 않으므로, 원본 `.jsonl`과 종료 `.summary.json`도 함께 보관하세요.
 
 다른 PC에서 짧게 눌렀을 때 발생한 누락의 원인은 그 환경에서 수집한 기록과 실제 기능 결과로 최종 확인해야 합니다.

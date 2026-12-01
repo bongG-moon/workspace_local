@@ -270,6 +270,9 @@ internal sealed class DesktopWindow : Form
     private readonly string profile;
     private readonly bool background;
     private readonly bool adminApiBridge;
+    // Opt-in field trial. Keep the established routing unless explicitly requested.
+    private readonly bool hostInputProcessing;
+    private bool hostInputProcessingApplied;
     // File/catalog reads and large uploads may take seconds. Keep a bounded
     // lane for interactive POSTs so those reads cannot queue a clicked control.
     private readonly SemaphoreSlim apiGate = new SemaphoreSlim(4, 4);
@@ -305,6 +308,7 @@ internal sealed class DesktopWindow : Form
         if (!Path.IsPathRooted(profile) || profile != Path.GetFullPath(profile)) throw new InvalidDataException();
         background = config.ContainsKey("background") && (bool)config["background"];
         adminApiBridge = config.ContainsKey("adminApiBridge") && (bool)config["adminApiBridge"];
+        hostInputProcessing = config.ContainsKey("hostInputProcessing") && (bool)config["hostInputProcessing"];
         object configuredTheme;
         appearance = config.TryGetValue("theme", out configuredTheme) ? configuredTheme as string : "light";
         if (!WorkspaceAppearance.Valid(appearance)) throw new InvalidDataException();
@@ -522,7 +526,18 @@ internal sealed class DesktopWindow : Form
             view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor, AllowExternalDrop = true };
             Controls.Add(view);
             stage = "controller_creation";
-            await view.EnsureCoreWebView2Async(environment);
+            hostInputProcessingApplied = false;
+            if (hostInputProcessing)
+            {
+                // Use the supported opt-in host routing; no synthetic input replay.
+                // Unsupported runtimes must report initialization failure, not silently
+                // claim this trial mode was applied while using the default path.
+                var controllerOptions = environment.CreateCoreWebView2ControllerOptions();
+                controllerOptions.AllowHostInputProcessing = true;
+                await view.EnsureCoreWebView2Async(environment, controllerOptions);
+                hostInputProcessingApplied = controllerOptions.AllowHostInputProcessing;
+            }
+            else await view.EnsureCoreWebView2Async(environment);
             if (exiting) return;
             stage = "view_configuration";
             var core = view.CoreWebView2;
@@ -592,7 +607,8 @@ internal sealed class DesktopWindow : Form
             if (!started)
             {
                 DesktopProgram.Emit(new { type = "ready", pid = Process.GetCurrentProcess().Id,
-                    hwnd = Handle.ToInt64(), runtime = runtimeVersion, notificationCards = true });
+                    hwnd = Handle.ToInt64(), runtime = runtimeVersion, notificationCards = true,
+                    hostInputProcessing = hostInputProcessingApplied, osVersion = Environment.OSVersion.Version.ToString() });
                 started = true;
             }
             stage = "navigation";

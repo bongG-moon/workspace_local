@@ -26,8 +26,11 @@ if mode == 'missing':
 if mode == 'controller_failed':
  print(json.dumps({'type':'error','code':47,'hresult':-2147019873,'stage':'controller_creation',
                    'runtime':'156.0.4314.58','message':'PRIVATE PATH','url':config['url']}), flush=True); sys.exit(47)
-print(json.dumps({'type':'ready','pid':os.getpid() + (1 if mode=='wrong' else 0),'hwnd':123,'runtime':'fixture',
-                  'notificationCards':mode!='unsupported'}), flush=True)
+ready={'type':'ready','pid':os.getpid() + (1 if mode=='wrong' else 0),'hwnd':123,'runtime':'fixture',
+       'notificationCards':mode!='unsupported'}
+if mode != 'legacy_input':
+ ready['hostInputProcessing']=('true' if mode=='string_input' else config.get('hostInputProcessing',False))
+print(json.dumps(ready), flush=True)
 for line in sys.stdin:
  request=json.loads(line)
  with open(sys.argv[2], 'a', encoding='utf-8') as record:
@@ -58,6 +61,8 @@ for line in sys.stdin:
 @unittest.skipUnless(os.name == 'nt', 'Windows desktop process controller')
 class NativeWindowTests(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(os.environ, {'AX_WORKSPACE_INPUT_COMPATIBILITY': '0'})
+        environment.start(); self.addCleanup(environment.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -77,6 +82,48 @@ class NativeWindowTests(unittest.TestCase):
         self.addCleanup(self.host.close)
         patcher = patch('local_app.native_window.desktop_executable', return_value=self.binary)
         patcher.start(); self.addCleanup(patcher.stop)
+
+    def test_default_input_route_and_legacy_host_remain_usable(self):
+        self.mode = 'legacy_input'
+        self.assertEqual('default', self.host.open()['inputRouting'])
+        config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
+        self.assertIs(config['hostInputProcessing'], False)
+
+    def test_input_trial_opt_in_is_forwarded_and_confirmed_by_host(self):
+        with patch.dict(os.environ, {'AX_WORKSPACE_INPUT_COMPATIBILITY': '1'}):
+            trial = DesktopHost(self.notifier, self.url, self.root, popen=self.host.popen)
+        self.addCleanup(trial.close)
+        self.assertEqual('host', trial.open()['inputRouting'])
+        config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
+        self.assertIs(config['hostInputProcessing'], True)
+
+    def test_unconfirmed_input_trial_is_not_reported_as_applied(self):
+        for mode in ('legacy_input', 'string_input'):
+            with self.subTest(mode=mode):
+                self.mode = mode
+                with patch.dict(os.environ, {'AX_WORKSPACE_INPUT_COMPATIBILITY': '1'}):
+                    trial = DesktopHost(self.notifier, self.url, self.root, popen=self.host.popen)
+                try:
+                    with self.assertRaises(DesktopError):
+                        trial.open()
+                    self.assertIsNone(trial.process)
+                    self.assertIsNotNone(self.processes[-1].poll())
+                finally:
+                    trial.close()
+
+    def test_input_trial_requires_exact_explicit_opt_in(self):
+        for value in ('0', '', 'true', 'TRUE', '1 ', 'yes'):
+            with self.subTest(value=value), patch.dict(os.environ, {'AX_WORKSPACE_INPUT_COMPATIBILITY': value}):
+                trial = DesktopHost(self.notifier, self.url, self.root)
+                self.assertFalse(trial.host_input_processing)
+                trial.close()
+
+    def test_default_mode_also_rejects_malformed_applied_mode(self):
+        self.mode = 'string_input'
+        with self.assertRaises(DesktopError):
+            self.host.open()
+        self.assertIsNone(self.host.process)
+        self.assertIsNotNone(self.processes[-1].poll())
 
     def test_one_owned_process_private_url_repeated_activation_and_clean_exit(self):
         self.assertEqual('opened', self.host.open()['action'])

@@ -49,6 +49,8 @@ class DesktopHost:
         self.lock = threading.RLock()
         self.process = None
         self.admin_api_bridge = admin_api_bridge
+        # Process-local trial switch only. No persistent Windows/profile setting.
+        self.host_input_processing = os.environ.get('AX_WORKSPACE_INPUT_COMPATIBILITY') == '1'
         self.appearance = appearance
         self.reader = None
         self.responses = queue.Queue(maxsize=32)
@@ -289,10 +291,18 @@ class DesktopHost:
                                                name='workspace-desktop-events', daemon=True)
                 self.reader.start()
                 self._write({'url': self.url, 'profile': self.profile, 'background': self.background,
-                             'adminApiBridge': self.admin_api_bridge, 'theme': self.appearance})
+                             'adminApiBridge': self.admin_api_bridge, 'theme': self.appearance,
+                             'hostInputProcessing': self.host_input_processing})
                 ready = self.responses.get(timeout=30)
                 if ready.get('type') != 'ready' or ready.get('pid') != self.process.pid:
                     raise DesktopError(ready.get('code', 47), diagnostic=ready)
+                applied = ready.get('hostInputProcessing', False)
+                if type(applied) is not bool:
+                    raise DesktopError()
+                if applied != self.host_input_processing:
+                    # Detect stale/unsupported hosts rather than labelling a default
+                    # controller as a successful compatibility-mode experiment.
+                    raise DesktopError()
                 hwnd = ready.get('hwnd')
                 if not isinstance(hwnd, int) or hwnd <= 0:
                     raise DesktopError()
@@ -300,6 +310,7 @@ class DesktopHost:
                     raise DesktopError()
                 self.window_handle = hwnd
                 self.presentation['runtime'] = str(ready.get('runtime', ''))[:100]
+                self.presentation['inputRouting'] = 'host' if applied else 'default'
                 with self.notification_lock:
                     self._notification_capable = ready.get('notificationCards') is True
                 return {'ok': True, 'action': 'opened', **self.presentation}

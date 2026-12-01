@@ -93,7 +93,8 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
                 if (nativeStarted) Discover();
             } catch(System.Exception e) { Emit(new {kind="native_unavailable",hresult=e.HResult,coverage="unsupported"}); }
         }
-        host.Text = "AX Workspace [클릭 진단 r9: F8 표시 / F9 기록 종료]";
+        // The parent validates the native window by its original caption.
+        // Recording state belongs in trace rows, never in the host title.
         timer.Tick += Tick; timer.Start();
     }
     private bool OwnForeground() {
@@ -252,6 +253,5 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
         pending.CompleteAdding();
         // Disk completion is bounded; the background worker owns its stream lifetime.
         if(writer.Join(1000))pending.Dispose();
-        host.Text="AX Workspace [클릭 진단 r9: 기록 종료]";
     }
 }

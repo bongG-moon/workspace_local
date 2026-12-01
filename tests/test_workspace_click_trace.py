@@ -17,7 +17,19 @@ class ClickTracePreparationTests(unittest.TestCase):
         result=prepare.instrument_host(source)
         self.assertIn('await ClickTraceSession.Attach(this, view)',result)
         self.assertIn('clickTrace.Dispose(); clickTrace = null',result)
+        self.assertEqual(result.count('        Text = "AX Workspace";'),1)
+        self.assertNotRegex(result,r'\bhost\s*\.\s*Text\s*(?:\+=|=)')
         with self.assertRaises(ValueError):prepare.instrument_host(source.replace('private WebView2 view;','private WebView2 renamed;'))
+
+    def test_recording_and_cleanup_preserve_title_and_keep_stop_controls(self):
+        trace=(HERE/'ClickTraceSession.cs').read_text(encoding='utf-8')
+        self.assertNotRegex(trace,r'\bhost\s*\.\s*Text\s*(?:\+=|=)')
+        self.assertIn('message.WParam.ToInt32() == MarkKey',trace)
+        self.assertIn('message.WParam.ToInt32() == StopKey',trace)
+        self.assertIn('await StopAsync()',trace)
+        self.assertIn('kind="start", schemaVersion=9',trace)
+        self.assertIn('kind="stop",rawReleased=rawReleased',trace)
+        self.assertIn('UnregisterHotKey(Handle,MarkKey); UnregisterHotKey(Handle,StopKey);',trace)
 
     def test_existing_destination_is_preserved(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -38,6 +50,9 @@ class ClickTracePreparationTests(unittest.TestCase):
             def git(args,**kwargs):return ('\0'.join(files)+'\0').encode() if args[1]=='ls-files' else 'a'*40+'\n'
             with patch.object(prepare.subprocess,'check_output',side_effect=git):report=prepare.prepare(destination,root)
             self.assertEqual((destination/'local_app/web/app.js').read_bytes(),files['local_app/web/app.js'])
+            staged_host=(destination/'deploy/Workspace.Desktop.cs').read_text()
+            self.assertEqual(staged_host.count('        Text = "AX Workspace";'),1)
+            self.assertNotRegex(staged_host,r'\bhost\s*\.\s*Text\s*(?:\+=|=)')
             self.assertIn('CompanyAgent/click-r9/direct-state',(destination/'local_app/server.py').read_text())
             self.assertFalse(report['provenance']['routingChanged'])
             self.assertEqual(report['provenance']['edition'],'click-diagnostic-9')

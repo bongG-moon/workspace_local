@@ -10,13 +10,13 @@
 
 화면은 중앙 뉴트럴과 기존 좌우 패널 색상을 조합한 A2 구성입니다. 사이드바의 글자·아이콘·행 간격을 줄여 목록을 간결하게 표시하며 라이트·다크 모드를 함께 지원합니다.
 
-**현재 소스와 배포 버전은 0.23.50이며, 2026-11-30에 같은 버전으로 갱신했습니다.** 답변 아래의 **이번 요청 기록**에서 읽기 쉬운 **전체 내역**과 명령어, JSON, 코드까지 확인하는 **원문 출력**을 선택합니다. 도구 활동은 관련 설명 사이에 표시하고 영어 이름과 구분 색상을 유지합니다. 기존 0.23.50 사용자는 트레이에서 앱을 **완전 종료**한 뒤 최신 설치 파일을 다시 받아 설치하세요. 기존 업무, 대화, 파일, 설정과 Claude 인증은 유지됩니다. [변경 내용](docs/releases/workspace-0.23.50-20261130.md) / [사내 집계 배포 설정](docs/APP_REGISTRATION.md) / [사용량 연결 안내](docs/LLM_USAGE.md)
+**현재 소스와 배포 버전은 0.23.50이며, 2026-12-01에 같은 버전으로 갱신했습니다.** 선택적 입력 호환 모드와 짧은 클릭 비교 시험판, 진단 r9의 시작과 종료 확인을 보완했습니다. 일반 실행의 기본 입력 방식은 유지하며 Windows 10의 클릭 누락 해결은 아직 검증되지 않았습니다. 답변 아래의 **이번 요청 기록**, **전체 내역**, **원문 출력**과 호출별 한 줄 도구 카드를 유지합니다. 기존 0.23.50 사용자는 트레이에서 앱을 **완전 종료**한 뒤 최신 설치 파일을 다시 받아 설치하세요. 기존 업무, 대화, 파일, 설정과 Claude 인증은 유지됩니다. [변경 내용](docs/RELEASE_NOTES_0.23.50.md) / [사내 집계 배포 설정](docs/APP_REGISTRATION.md) / [사용량 연결 안내](docs/LLM_USAGE.md)
 
 **[설치 파일 다운로드](https://github.com/bongG-moon/workspace_local/releases/latest/download/AX-Workspace-Setup.exe)** · [설치 안내](docs/WORKSPACE_NSIS_INSTALLER.md)
 
 **[EXE ZIP 다운로드](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-0.23.50-exe.zip)** / **[VBS ZIP 다운로드](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-0.23.50-vbs.zip)** / **[사내 반입용 소스 ZIP](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/workspace-local-0.23.50-source.zip)**
 
-**별도 검증 프로그램:** [클릭 누락 진단 r5](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Click-Diagnostic-0.23.49-r5.zip) / [Claude 연결 종합 진단 r3](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Connection-Check-All-0.23.49-r3.zip). 두 진단은 0.23.49 기반의 별도 도구입니다. 클릭 진단은 r5로 갱신했고 연결 진단 r3는 유지합니다. 일반 앱 설치 파일과 구분해 새 폴더에 풀어 사용하세요. [진단 범위와 사용 안내](docs/releases/workspace-0.23.50-20261130.md#클릭-누락-진단-r5를-함께-제공합니다)
+**별도 검증 프로그램:** [입력 호환 비교 시험판](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Input-Compatibility-Trial-0.23.50.zip) / [클릭 진단 r9](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Click-Diagnostic-0.23.50-r9.zip)는 이번 0.23.50 소스 기준입니다. [이전 클릭 진단 r5](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Click-Diagnostic-0.23.49-r5.zip)와 [Claude 연결 종합 진단 r3](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Connection-Check-All-0.23.49-r3.zip)는 0.23.49 기반 비교 도구로 유지합니다. 일반 앱 설치 파일과 구분해 새 폴더에 풀어 사용하세요. [검증 범위](docs/VALIDATION_INPUT_COMPATIBILITY_0.23.50.md)
 
 [화면과 웹 차이 확인 예시 및 사용법](examples/html-project-preview/README.ko.md)
 
