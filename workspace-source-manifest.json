@@ -37,8 +37,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "52fbc1afa378961191036b0e5582f752059b7ef5ed0fb0974e7b5a9dc58dfcf5",
-      "size": 49853
+      "sha256": "ec2d2ae04d5ed60ca6a9471dfa273980fd1eeeecdd2895b03fb03b0780358dd5",
+      "size": 50235
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -167,8 +167,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "151c93f89e9e4e6443200a3c5df9a2f8ac013b0629096ed5556d8d08be9e24b9",
-      "size": 121685
+      "sha256": "42de3eede67e422cd9153235e07543ef83414f2589802d5ccac434701a6f1cec",
+      "size": 124743
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -342,8 +342,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.50.md",
-      "sha256": "1aedc534d807997113aff7066c370e39286f6b47b02f05d2dbff26f5594cdd70",
-      "size": 12295
+      "sha256": "3abcd1042b4192efc1b439f04b27925143a279dda39e81d04b9830fbdefabbc4",
+      "size": 15334
     },
     {
       "path": "docs/SHORT_CLICK_REPORT_190_FOLLOWUP_20261202.md",
