@@ -3,7 +3,9 @@
 (() => {
   const kinds=['pointerdown','mousedown','pointerup','mouseup','click'];
   let trial=null, regression=null, setupError=null, setupDone=false;
-  const key=node=>{const e=node?.closest?.('#prompt,#new-chat,#settings-open,#settings-close,#folder-dialog button[value="cancel"],#sessions .session-title-button,#sessions .session-drag');return e?.classList.contains('session-drag')?'drag:'+e.closest('[data-session-id]')?.dataset.sessionId:e?.classList.contains('session-title-button')?e.closest('[data-session-id]')?.dataset.sessionId:e?.matches('#folder-dialog button[value="cancel"]')?'folder-cancel':e?.id||null;};
+  let customDropCount=0,customDropMatches=false;
+  let acceptInternalNoopDrop=false,noopDropCount=0,noopDropTrusted=false;
+  const key=node=>{const element=node?.nodeType===3?node.parentElement:node;const e=element?.closest?.('#native-drag-custom,#native-drag-text,#native-drag-link,#native-drag-target,#prompt,#new-chat,#settings-open,#settings-close,#folder-dialog button[value="cancel"],#sessions .session-title-button,#sessions .session-drag');return e?.classList.contains('session-drag')?'drag:'+e.closest('[data-session-id]')?.dataset.sessionId:e?.classList.contains('session-title-button')?e.closest('[data-session-id]')?.dataset.sessionId:e?.matches('#folder-dialog button[value="cancel"]')?'folder-cancel':e?.id||null;};
   const state=()=>({active:active?.id||null,pending:!!pendingSelection,folder:document.getElementById('folder-dialog').open,settings:document.getElementById('settings-dialog').open,drag:!!sessionPointerDrag,dragId:sessionDragId,listHeld:!!pressedListButton?.list,streamNodes:document.querySelectorAll('#conversation [data-stream-key]').length,conversationElements:document.querySelectorAll('#conversation *').length});
   const mutation=()=>{
     if(!trial)return;
@@ -32,13 +34,17 @@
   });resources.observe({type:'resource',buffered:false});
   const regressionState=()=>({...state(),documentFocused:document.hasFocus(),focusedId:document.activeElement?.id||null,promptExpected:document.getElementById('prompt').value==='ax0',promptLength:document.getElementById('prompt').value.length,
     order:[...document.querySelectorAll('#sessions [data-session-id]')].map(e=>e.dataset.sessionId),dragActive:!!sessionPointerDrag?.active,
+    selectedFixtureText:!!document.getElementById('native-drag-text')&&getSelection()?.toString()==='NATIVE DRAG TEXT',
+    customDropCount,customDropMatches,
+    noopDropCount,noopDropTrusted,
+    selectionLength:getSelection()?.toString().length||0,
     pointerCaptured:[...document.querySelectorAll('#sessions .session-drag,#sessions .session-title-button')].some(e=>e.hasPointerCapture?.(regression?.pointerId??1))});
-  for(const kind of ['keydown','keyup','input','cancel','pointerdown','pointerup','pointermove','pointercancel','gotpointercapture','lostpointercapture','click'])window.addEventListener(kind,e=>{
+  for(const kind of ['keydown','keyup','input','cancel','pointerdown','pointerup','pointermove','pointercancel','gotpointercapture','lostpointercapture','mousedown','mouseup','click','dragstart','dragenter','dragover','drop','dragend','contextmenu','focus','blur'])window.addEventListener(kind,e=>{
     if(!regression)return;
     if(regression.events.length>=256){regression.dropped++;return;}
     if(kind==='pointerdown')regression.pointerId=e.pointerId;
     const allowedKeys=['Tab','Shift','Escape','ArrowLeft','Backspace','Enter'];
-    regression.events.push({kind,observedMs:performance.now(),eventTime:e.timeStamp,trusted:e.isTrusted,target:key(e.target),key:typeof e.key==='string'?(allowedKeys.includes(e.key)?e.key:'character'):null,buttons:e.buttons??null,pointerId:e.pointerId??null});
+    regression.events.push({kind,observedMs:performance.now(),eventTime:e.timeStamp,trusted:e.isTrusted,target:key(e.target),key:typeof e.key==='string'?(allowedKeys.includes(e.key)?e.key:'character'):null,buttons:e.buttons??null,pointerId:e.pointerId??null,x:e.clientX??null,y:e.clientY??null,documentFocused:document.hasFocus(),defaultPrevented:e.defaultPrevented});
   },{capture:true,passive:true});
   window.productClickAudit={
     setup(id){setupError=null;setupDone=false;Promise.resolve(selectSession(id)).then(()=>{setupDone=true;},e=>{setupError=String(e);});return true;},
@@ -52,8 +58,47 @@
     prepareTyping(){const e=document.getElementById('prompt');if(e.disabled||e.readOnly||e.value)throw Error('Typing fixture must be empty and editable');e.focus({preventScroll:true});e.setSelectionRange(0,0);return document.hasFocus()&&document.activeElement===e;},
     cleanupTyping(){const e=document.getElementById('prompt');e.value='';e.dispatchEvent(new Event('input',{bubbles:true}));return true;},
     prepareSettings(){openSettings();document.getElementById('settings-close').focus({preventScroll:true});return true;},
+    configureNoopDropProbe(enabled){acceptInternalNoopDrop=enabled===true;return acceptInternalNoopDrop;},
+    prepareDragFixture(custom=false){
+      if(document.getElementById('native-drag-fixture'))throw Error('Previous fixture still present');
+      const pane=document.createElement('section');pane.id='native-drag-fixture';
+      pane.style.cssText='position:fixed;right:16px;top:80px;z-index:2147483000;width:300px;padding:12px;background:#fff;color:#111;border:2px solid #444;font:18px monospace;user-select:text;';
+      const text=document.createElement('span');text.id='native-drag-text';text.textContent='NATIVE DRAG TEXT';text.style.cssText='display:inline-block;white-space:pre;user-select:text;';
+      const link=document.createElement('a');link.id='native-drag-link';link.href='#native-drag-target';link.textContent='Owned page anchor';link.style.cssText='display:block;margin:18px 0;color:#246;';
+      const target=document.createElement('div');target.id='native-drag-target';target.textContent='Owned noneditable drop area';target.style.cssText='height:56px;border:1px solid #444;user-select:none;font-size:14px;';
+      pane.append(text,link);
+      customDropCount=0;customDropMatches=false;noopDropCount=0;noopDropTrusted=false;
+      if(custom){
+        const source=document.createElement('div');source.id='native-drag-custom';source.draggable=true;source.textContent='Owned custom MIME item';source.style.cssText='padding:6px;margin:8px 0;background:#ddd;user-select:none;font-size:14px;';
+        const mime='application/x-ax-native-input-probe';
+        source.addEventListener('dragstart',e=>{e.dataTransfer.setData(mime,'owned-fixture');e.dataTransfer.effectAllowed='copy';});
+        target.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes(mime)){e.preventDefault();e.dataTransfer.dropEffect='copy';}});
+        target.addEventListener('drop',e=>{if([...e.dataTransfer.types].includes(mime)){e.preventDefault();customDropCount++;customDropMatches=e.isTrusted&&e.dataTransfer.getData(mime)==='owned-fixture';}});
+        pane.append(source);
+      }
+      if(acceptInternalNoopDrop&&!custom){
+        let internalSource=null;
+        const eligible=e=>internalSource&&e.dataTransfer&&![...e.dataTransfer.types].some(t=>t==='Files'||t==='application/x-ax-native-input-probe')&&[...e.dataTransfer.types].some(t=>t==='text/plain'||t==='text/uri-list');
+        pane.addEventListener('dragstart',e=>{const source=key(e.target);internalSource=source==='native-drag-text'||source==='native-drag-link'?source:null;});
+        pane.addEventListener('dragend',()=>{internalSource=null;});
+        target.addEventListener('dragover',e=>{if(eligible(e)){e.preventDefault();e.dataTransfer.dropEffect='copy';}});
+        target.addEventListener('drop',e=>{if(eligible(e)){e.preventDefault();noopDropCount++;noopDropTrusted=e.isTrusted;}});
+      }
+      pane.append(target);document.body.append(pane);getSelection()?.removeAllRanges();return true;
+    },
+    fixturePoint(which){
+      const text=document.getElementById('native-drag-text');if(!text)throw Error('No drag fixture');
+      const r=text.getBoundingClientRect();let x,y,node=text;
+      if(which==='selectionStart'){x=r.left+1;y=r.top+r.height/2;}
+      else if(which==='selectionEnd'){x=r.right-1;y=r.top+r.height/2;}
+      else {node=document.getElementById(which==='custom'?'native-drag-custom':which==='link'?'native-drag-link':which==='drop'?'native-drag-target':'native-drag-text');const a=node.getBoundingClientRect();x=a.left+a.width/2;y=a.top+a.height/2;}
+      if(!node.contains(document.elementFromPoint(x,y)))throw Error('Covered fixture point');
+      return {x,y,width:innerWidth,height:innerHeight,dpr:devicePixelRatio,target:key(node)};
+    },
+    cleanupDragFixture(){getSelection()?.removeAllRanges();document.getElementById('native-drag-fixture')?.remove();return true;},
     regressionStart(kind){if(trial||regression)throw Error('Previous test not drained');regression={kind,events:[],dropped:0,pointerId:null,before:regressionState(),at:performance.now()};return regression.before;},
     regressionPeek(){return regressionState();},
+    regressionSnapshot(){return {now:performance.now(),viewport:{width:innerWidth,height:innerHeight},state:regressionState(),audit:regression};},
     regressionTake(){const value={now:performance.now(),state:regressionState(),audit:regression};regression=null;return value;},
     stop(){observer.disconnect();conversationObserver.disconnect();resources.disconnect();trial=null;}
   };

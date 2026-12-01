@@ -24,18 +24,15 @@ def instrument_trial(text):
         raise ValueError('The reviewed compatibility option is missing from this source.')
     if text.count('        Text = "AX Workspace";') != 1:
         raise ValueError('The native window ownership title contract changed.')
+    if text.count('hostInputProcessing=routingApplied, hostInputProcessingRequested=routingRequested, inputRoutingFallback=routingFallback,') != 1:
+        raise ValueError('The common r9 actual-routing evidence contract changed.')
     text = r9.replace_once(text,
-        '        this.host = host; this.view = view; this.mode = mode; this.scriptId=scriptId;',
-        '        this.host = host; this.view = view; this.mode = mode; this.scriptId=scriptId;\n'
-        '        var appliedField = host.GetType().GetField("hostInputProcessingApplied", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);\n'
-        '        if (appliedField == null || appliedField.FieldType != typeof(bool)) throw new System.InvalidOperationException("Trial routing evidence is unavailable");\n'
-        '        bool routingApplied = (bool)appliedField.GetValue(host);\n'
-        '        string trialMode = routingApplied ? "compatibility" : "baseline";')
+        '        path = System.IO.Path.Combine(directory, "click-r9-"',
+        '        if (!routingApplied.HasValue) throw new System.InvalidOperationException("Trial routing evidence is unavailable");\n'
+        '        string trialMode = routingApplied.Value ? "compatibility" : "baseline";\n'
+        '        path = System.IO.Path.Combine(directory, "click-r9-"')
     text = r9.replace_once(text, '        Emit(new {kind="start", schemaVersion=9, mode=mode,',
-        '        Emit(new {kind="start", schemaVersion=9, edition="input-compatibility-trial-1", trialMode=trialMode,\n'
-        '            hostInputProcessing=routingApplied, routingChanged=routingApplied,\n'
-        '            osVersion=System.Environment.OSVersion.Version.ToString(),\n'
-        '            sdkAssemblyVersion=typeof(Microsoft.Web.WebView2.Core.CoreWebView2).Assembly.GetName().Version.ToString(), mode=mode,')
+        '        Emit(new {kind="start", schemaVersion=9, edition="input-compatibility-trial-1", trialMode=trialMode, mode=mode,')
     # r9 preserves the original caption throughout recording and cleanup.
     # Reject a future lifecycle mutation instead of silently rewriting it.
     if re.search(r'\bhost\s*\.\s*Text\s*(?:\+=|=)', text):

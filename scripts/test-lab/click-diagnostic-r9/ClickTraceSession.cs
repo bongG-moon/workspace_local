@@ -74,12 +74,24 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
     private ClickTraceSession(System.Windows.Forms.Form host, Microsoft.Web.WebView2.WinForms.WebView2 view, string directory, string mode,string scriptId)
     {
         this.host = host; this.view = view; this.mode = mode; this.scriptId=scriptId;
+        var routingFlags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var routingAppliedField = host.GetType().GetField("hostInputProcessingApplied", routingFlags);
+        var routingRequestedField = host.GetType().GetField("hostInputProcessing", routingFlags);
+        var routingFallbackField = host.GetType().GetField("inputRoutingFallback", routingFlags);
+        bool? routingApplied = routingAppliedField != null && routingAppliedField.FieldType == typeof(bool) ? (bool?)routingAppliedField.GetValue(host) : null;
+        bool? routingRequested = routingRequestedField != null && routingRequestedField.FieldType == typeof(bool) ? (bool?)routingRequestedField.GetValue(host) : null;
+        bool routingFallbackObserved = routingFallbackField != null && routingFallbackField.FieldType == typeof(string);
+        string routingFallback = routingFallbackObserved ? (string)routingFallbackField.GetValue(host) : null;
         path = System.IO.Path.Combine(directory, "click-r9-" + System.DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".jsonl");
         writer = new System.Threading.Thread(WriteRows) { IsBackground = true, Name = "AX diagnostic bounded output" }; writer.Start();
         AssignHandle(host.Handle);
         bool mark = RegisterHotKey(Handle, MarkKey, 0x4000, 0x77), stop = RegisterHotKey(Handle, StopKey, 0x4000, 0x78);
         Emit(new {kind="start", schemaVersion=9, mode=mode, qpcFrequency=System.Diagnostics.Stopwatch.Frequency,
             runtime=view.CoreWebView2.Environment.BrowserVersionString, pid=System.Diagnostics.Process.GetCurrentProcess().Id,
+            hostInputProcessing=routingApplied, hostInputProcessingRequested=routingRequested, inputRoutingFallback=routingFallback,
+            routingEvidence=new {appliedObserved=routingApplied.HasValue,requestedObserved=routingRequested.HasValue,fallbackObserved=routingFallbackObserved},
+            osVersion=System.Environment.OSVersion.Version.ToString(),
+            sdkVersion=typeof(Microsoft.Web.WebView2.Core.CoreWebView2).Assembly.GetName().Version.ToString(),
             maximumSeconds=300, maximumFileBytes=MaxBytes, nativeCapacity=4096, webCapacity=2048, writerCapacity=8,
             f8Registered=mark, f9Registered=stop,
             interpretation="Layer 1 OS observation; layer 2 removed queue message; layers 3/4 window-procedure hook observations. Missing callbacks do not prove loss. Raw input is an independent observation.",

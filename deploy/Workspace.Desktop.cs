@@ -292,9 +292,18 @@ internal sealed class DesktopWindow : Form
     private string appearance;
     private bool darkAppearance, highContrastAppearance;
     private bool zoomFeedbackPending, zoomFeedbackRunning, zoomFeedbackVisible;
+    private bool initialWebFocusPending, initialWebFocusQueued, webNavigationReady;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr window, int command);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetFocus();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -323,6 +332,7 @@ internal sealed class DesktopWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         WindowState = FormWindowState.Maximized;
         Shown += async delegate { await InitializeView(); };
+        Activated += delegate { QueueInitialWebFocus(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             if (exiting || e.CloseReason != CloseReason.UserClosing) return;
@@ -524,6 +534,8 @@ internal sealed class DesktopWindow : Form
             CancelEventPoll();
             if (view != null) { Controls.Remove(view); view.Dispose(); }
             view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor, AllowExternalDrop = true };
+            initialWebFocusPending = true;
+            webNavigationReady = false;
             Controls.Add(view);
             stage = "controller_creation";
             hostInputProcessingApplied = false;
@@ -534,6 +546,8 @@ internal sealed class DesktopWindow : Form
                 // claim this trial mode was applied while using the default path.
                 var controllerOptions = environment.CreateCoreWebView2ControllerOptions();
                 controllerOptions.AllowHostInputProcessing = true;
+                if (!controllerOptions.AllowHostInputProcessing)
+                    throw new InvalidOperationException("Input routing option was not applied.");
                 await view.EnsureCoreWebView2Async(environment, controllerOptions);
                 hostInputProcessingApplied = controllerOptions.AllowHostInputProcessing;
             }
@@ -599,6 +613,8 @@ internal sealed class DesktopWindow : Form
                 if (!e.IsSuccess) { DesktopProgram.Emit(new { type = "navigation_failed", code = (int)e.WebErrorStatus }); ShowRecovery(); return; }
                 if (recovery != null) { Controls.Remove(recovery); recovery.Dispose(); recovery = null; }
                 view.BringToFront();
+                webNavigationReady = true;
+                QueueInitialWebFocus();
                 PublishZoomFeedback(false);
                 DesktopProgram.Emit(new { type = "loaded" });
             };
@@ -859,6 +875,34 @@ internal sealed class DesktopWindow : Form
         }
         DesktopProgram.Emit(new { type = "ack", id = id, ok = true,
             notificationAccepted = reason == null, notificationReason = reason });
+    }
+
+    private void QueueInitialWebFocus()
+    {
+        // Async creation otherwise leaves native focus on the empty Form until
+        // the first mouse press. Establish it once, outside navigation callbacks.
+        // Never activate a background app, interrupt a held gesture, or reset an
+        // existing page/native-control selection on later clicks or updates.
+        var target = view;
+        if (!initialWebFocusPending || initialWebFocusQueued || !webNavigationReady ||
+            exiting || IsDisposed || target == null || target.IsDisposed) return;
+        initialWebFocusQueued = true;
+        try { BeginInvoke((Action)delegate
+        {
+            initialWebFocusQueued = false;
+            if (exiting || IsDisposed) return;
+            if (!ReferenceEquals(view, target)) { QueueInitialWebFocus(); return; }
+            if (target.IsDisposed || !initialWebFocusPending || !webNavigationReady) return;
+            if (target.ContainsFocus) { initialWebFocusPending = false; return; }
+            if (GetForegroundWindow() != Handle || GetCapture() != IntPtr.Zero) return;
+            foreach (int button in new[] { 1, 2, 4, 5, 6 })
+                if ((GetAsyncKeyState(button) & 0x8000) != 0) return;
+            IntPtr focused = GetFocus();
+            if (focused != IntPtr.Zero && focused != Handle)
+            { initialWebFocusPending = false; return; }
+            if (target.Focus()) initialWebFocusPending = false;
+        }); }
+        catch (InvalidOperationException) { initialWebFocusQueued = false; }
     }
 
     private void ActivateWindow()

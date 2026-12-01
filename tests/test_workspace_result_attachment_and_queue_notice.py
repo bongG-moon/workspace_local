@@ -105,7 +105,7 @@ class WorkspaceResultAttachmentQueueNoticeTests(unittest.TestCase):
           assert.match(button.title,/확인하기/);assert.equal(button.getAttribute('aria-description'),button.title);
           assert.equal(remove.disabled,false);assert.equal($('inline-queue-list').children[1].children[1].disabled,true);
           $('inline-queue-review').onclick();await settle();assert.equal($('workflow-dialog').open,true);
-          assert.match($('workflow-paused').textContent,/확인 없이 자동 재전송하지 않습니다/);assert.equal(writes,0);
+          assert.match($('workflow-paused').textContent,/전송 여부가 불확실/);assert.match($('workflow-paused').textContent,/자동 재전송하지/);assert.equal(writes,0);
           WorkspaceWorkflow.render();assert.equal($('inline-queue-list').children[0],row);assert.equal(row.children[2],remove);
           assert.equal($('prompt').value,'작성 중');assert.equal(attachments[0],'C:/keep.txt');
         })()""", ("workflow",))

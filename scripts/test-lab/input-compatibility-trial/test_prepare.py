@@ -18,7 +18,23 @@ class TrialWindowIdentityTests(unittest.TestCase):
         staged = trial.instrument_trial(self.instrumented)
         self.assertEqual(staged.count('        Text = "AX Workspace";'), 1)
         self.assertNotRegex(staged, r'\bhost\s*\.\s*Text\s*(?:\+=|=)')
-        self.assertIn('hostInputProcessing=routingApplied, routingChanged=routingApplied', staged)
+        self.assertIn('hostInputProcessing=routingApplied, hostInputProcessingRequested=routingRequested, inputRoutingFallback=routingFallback,', staged)
+        self.assertIn('string trialMode = routingApplied.Value ? "compatibility" : "baseline";', staged)
+
+    def test_common_evidence_is_reused_without_duplicate_members(self):
+        staged = trial.instrument_trial(self.instrumented)
+        for value in ('bool? routingApplied =', 'bool? routingRequested =', 'string routingFallback =',
+                      'hostInputProcessing=routingApplied,', 'inputRoutingFallback=routingFallback,',
+                      'osVersion=System.Environment.OSVersion.Version.ToString()',
+                      'sdkVersion=typeof(Microsoft.Web.WebView2.Core.CoreWebView2)'):
+            with self.subTest(value=value):
+                self.assertEqual(staged.count(value), 1)
+        self.assertNotIn('routingChanged=routingApplied', staged)
+
+    def test_missing_common_actual_evidence_fails_before_staging(self):
+        changed = self.instrumented.replace('inputRoutingFallback=routingFallback,', 'inputRoutingFallback=null,')
+        with self.assertRaisesRegex(ValueError, 'actual-routing evidence contract'):
+            trial.instrument_trial(changed)
 
     def test_future_diagnostic_title_change_fails_before_staging(self):
         for mutation in ('host.Text="Another trace title";', 'host.Text += " [recording]";',

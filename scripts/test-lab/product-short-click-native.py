@@ -21,12 +21,33 @@ def main():
     parser.add_argument('--admin-api-bridge', action='store_true')
     parser.add_argument('--host-input-processing', action='store_true')
     parser.add_argument('--regression-checks', action='store_true')
+    parser.add_argument('--internal-drag-checks', action='store_true')
+    parser.add_argument('--no-native-trace', action='store_true')
+    parser.add_argument('--native-drop-bridge-probe', action='store_true')
+    parser.add_argument('--cancel-drag-probe', action='store_true')
+    parser.add_argument('--custom-drag-first', action='store_true')
+    parser.add_argument('--repeat-custom-after-cancel', action='store_true')
+    parser.add_argument('--accept-internal-noop-drop', action='store_true')
+    parser.add_argument('--external-drop-disabled-only', action='store_true')
+    parser.add_argument('--reregister-drop-after-cancel-probe', action='store_true')
     args = parser.parse_args()
     out = args.output.resolve()
+    if args.cancel_drag_probe and (not args.internal_drag_checks or args.native_drop_bridge_probe):
+        raise ValueError('Cancel-drag probe requires internal checks and the original external-drop path.')
+    if args.custom_drag_first and not args.cancel_drag_probe:
+        raise ValueError('Custom-first ordering requires the explicit cancel-drag probe suite.')
+    if args.repeat_custom_after_cancel and not args.custom_drag_first:
+        raise ValueError('Repeated custom drop requires custom-first ordering.')
+    if args.accept_internal_noop_drop and (not args.internal_drag_checks or args.cancel_drag_probe or args.native_drop_bridge_probe or args.custom_drag_first or args.repeat_custom_after_cancel):
+        raise ValueError('No-op drop probe requires internal checks without other drag interventions.')
+    if args.external_drop_disabled_only and (not args.internal_drag_checks or args.native_drop_bridge_probe or args.cancel_drag_probe or args.accept_internal_noop_drop or args.custom_drag_first or args.repeat_custom_after_cancel):
+        raise ValueError('External-drop-only probe requires internal checks without other drag interventions.')
+    if args.reregister_drop_after_cancel_probe and (not args.cancel_drag_probe or not args.custom_drag_first or not args.repeat_custom_after_cancel):
+        raise ValueError('Drop re-registration probe requires cancel, custom-first and repeat-custom probes.')
     if (not 1 <= args.per_interval <= 20 or not args.hold_ms
             or len(set(args.hold_ms)) != len(args.hold_ms)
             or any(n not in {10, 15, 20, 30, 40, 50, 60, 70, 80} for n in args.hold_ms)
-            or args.per_interval * len(args.hold_ms) * 5 > 150):
+            or args.per_interval * len(args.hold_ms) * 5 + (16 if args.internal_drag_checks else 0) + (4 if args.repeat_custom_after_cancel else 0) + (4 if args.reregister_drop_after_cancel_probe else 0) > 150):
         raise ValueError('Use distinct 10/15/20..80 ms intervals, 1..20 rounds, at most 150 total clicks.')
     exe = out / 'Product.ShortClick.Native.exe'
     if not exe.is_file():
@@ -57,7 +78,16 @@ def main():
                   'profile': str(state / 'webview2'), 'ids': ids, 'perInterval': args.per_interval,
                   'holdMs': args.hold_ms, 'adminApiBridge': args.admin_api_bridge,
                   'hostInputProcessing': args.host_input_processing,
-                  'regressionChecks': args.regression_checks}
+                  'regressionChecks': args.regression_checks or args.internal_drag_checks,
+                  'internalDragChecks': args.internal_drag_checks,
+                  'nativeTraceEnabled': not args.no_native_trace,
+                  'nativeDropBridgeProbe': args.native_drop_bridge_probe,
+                  'cancelDragProbe': args.cancel_drag_probe,
+                  'customDragFirst': args.custom_drag_first,
+                  'repeatCustomAfterCancel': args.repeat_custom_after_cancel,
+                  'acceptInternalNoopDrop': args.accept_internal_noop_drop,
+                  'externalDropDisabledOnly': args.external_drop_disabled_only,
+                  'reregisterDropAfterCancelProbe': args.reregister_drop_after_cancel_probe}
         (out / 'product-run.json').write_text(json.dumps(config), encoding='utf-8')
 
         def stream():

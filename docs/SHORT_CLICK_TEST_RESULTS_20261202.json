@@ -1,0 +1,282 @@
+{
+  "format": 1,
+  "status": "not_a_completed_Windows10_short_click_fix",
+  "publicReleaseUpdated": false,
+  "installedAppUpdated": false,
+  "scope": "Isolated actual DesktopWindow and LocalApp with synthetic background output. Windows SendInput, not physical mouse, Claude, parent/tray/notification E2E, or field Win10.",
+  "finalSafeBaseline": {
+    "passed": true,
+    "complete": true,
+    "error": null,
+    "requestedIntervals": [
+      10,
+      15,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80
+    ],
+    "clicks": 61,
+    "planned": 61,
+    "setupInputs": 1,
+    "regressions": [
+      {
+        "name": "keyboard_ascii_tab",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "modal_escape",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "drag_capture_cancel",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "native_text_selection",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "selected_text_internal_drag",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "link_internal_drag",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "custom_mime_internal_drop",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "button_release_outside",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "native_html_drag_escape",
+        "passed": true,
+        "recoveryAttempted": false
+      }
+    ],
+    "routing": false,
+    "nativeTraceComplete": true,
+    "memory": [
+      {
+        "phase": "before",
+        "totalPrivateMiB": 363.69,
+        "managedMiB": 6.44
+      },
+      {
+        "phase": "regressions_complete",
+        "totalPrivateMiB": 445.15,
+        "managedMiB": 7.09
+      },
+      {
+        "phase": "round_1",
+        "totalPrivateMiB": 446.11,
+        "managedMiB": 12.42
+      },
+      {
+        "phase": "after_settled",
+        "totalPrivateMiB": 436.64,
+        "managedMiB": 4.3
+      }
+    ],
+    "intervals": [
+      {
+        "requestedMs": 10,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          21.175,
+          26.554
+        ],
+        "domMs": [
+          10.6,
+          11
+        ]
+      },
+      {
+        "requestedMs": 15,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          23.047,
+          36.025
+        ],
+        "domMs": [
+          8.1,
+          18
+        ]
+      },
+      {
+        "requestedMs": 20,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          26.718,
+          34.739
+        ],
+        "domMs": [
+          20.4,
+          25.7
+        ]
+      },
+      {
+        "requestedMs": 30,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          36.429,
+          46.56
+        ],
+        "domMs": [
+          28.8,
+          32.1
+        ]
+      },
+      {
+        "requestedMs": 40,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          48.024,
+          56.858
+        ],
+        "domMs": [
+          40,
+          48
+        ]
+      },
+      {
+        "requestedMs": 50,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          59.047,
+          68.963
+        ],
+        "domMs": [
+          50.7,
+          52.8
+        ]
+      },
+      {
+        "requestedMs": 60,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          66.751,
+          80.638
+        ],
+        "domMs": [
+          59.2,
+          61.6
+        ]
+      },
+      {
+        "requestedMs": 70,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          75.117,
+          86.709
+        ],
+        "domMs": [
+          70.1,
+          72.1
+        ]
+      },
+      {
+        "requestedMs": 80,
+        "count": 5,
+        "successful": 5,
+        "actualCallMs": [
+          85.059,
+          98.548
+        ],
+        "domMs": [
+          78.3,
+          86.2
+        ]
+      }
+    ],
+    "sourceResultSha256": "221d269534c849046db1497d47f775325f787a4aa852af56a942e7f27c5b7c07",
+    "osVersion": "10.0.26300.0",
+    "runtime": "158.0.4370.45"
+  },
+  "testedSources": {
+    "deploy/Workspace.Desktop.cs": "95E3C8A4E406A00A48C81ED421C44FDDF7EC454555BDABD943B50459FCAF8F69",
+    "local_app/web/app.js": "03F2E5FEA29AA375640D6AE368789060AA5FAE433562CEAEFA9939A272749D11",
+    "local_app/web/index.html": "10E3261828A2E8477B942E5049BCEDB1ADFFA1BE04AEA70C909714D037E1B33E",
+    "local_app/server.py": "890BBDD1B4672EF2305229A70CA175C1913E95149CA2F452FB7DD1CBD76D3F2A",
+    "scripts/test-lab/product-short-click-native.cs": "8DC99B927E84B2F984447EFD2152612E6C9A23CBF1471DE8DB13F5481DC03060",
+    "scripts/test-lab/product-short-click-native.py": "51753D245062CE0D645C69DDFB408A6AB15804D319625C78594C618152005653",
+    "scripts/test-lab/product-short-click-native.js": "C856B42A1BC773B12E61BA19D243E40B90696DF95549D1B29AFF0FE10E752904"
+  },
+  "baseCommitAtBuild": "7d459408c134b4f2ef4c0778d4011abc0429071e",
+  "nativeCleanup": {
+    "observed": 411,
+    "overflow": 0,
+    "contention": 0,
+    "maxCostTicks": 1503,
+    "frequency": 10000000,
+    "count": 0,
+    "capacity": 4096,
+    "active": 0,
+    "hooks": 0,
+    "failures": 0,
+    "lastError": 0,
+    "cleanupFailures": 0,
+    "threadLimit": 0
+  },
+  "remainingOwnedProcesses": 0,
+  "contractTests": {
+    "nativeReadyAndQueue": 60,
+    "diagnosticPrepare": 4,
+    "trialPrepare": 5
+  },
+  "initialFocusGuardTests": {
+    "passed": 14,
+    "scope": "Actual final-source native guard method; no initialized browser or injected input. Not DOM/full host input proof.",
+    "testedHostSha256": "95E3C8A4E406A00A48C81ED421C44FDDF7EC454555BDABD943B50459FCAF8F69"
+  },
+  "rejectedCandidates": [
+    {
+      "run": "drag-final1",
+      "failure": "missing natural dragend"
+    },
+    {
+      "run": "cancel-drag-probe1",
+      "failure": "custom MIME drop absent after protocol cancellation"
+    },
+    {
+      "run": "external-false-only1",
+      "failure": "custom MIME drop absent with AllowExternalDrop=false"
+    },
+    {
+      "run": "accept-noop-probe1",
+      "failure": "HTML Escape drag cancellation has no natural dragend"
+    },
+    {
+      "run": "drag-reregister-probe1",
+      "failure": "custom MIME drop absent after cancellation and drop registration reset"
+    }
+  ],
+  "buildChecks": {
+    "diagnosticR9HostAndNativeTrace": "passed",
+    "comparisonTrialHost": "passed",
+    "installerOrPublicReleaseBuilt": false
+  }
+}

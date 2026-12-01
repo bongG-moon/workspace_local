@@ -30,6 +30,9 @@ ready={'type':'ready','pid':os.getpid() + (1 if mode=='wrong' else 0),'hwnd':123
        'notificationCards':mode!='unsupported'}
 if mode != 'legacy_input':
  ready['hostInputProcessing']=('true' if mode=='string_input' else config.get('hostInputProcessing',False))
+ ready['inputRoutingFallback']=None
+if mode == 'input_override':
+ ready.update(json.loads(sys.argv[3]))
 print(json.dumps(ready), flush=True)
 for line in sys.stdin:
  request=json.loads(line)
@@ -69,11 +72,13 @@ class NativeWindowTests(unittest.TestCase):
         self.binary = self.root / 'Workspace.Desktop.exe'
         self.binary.write_bytes(b'fixture')
         self.mode, self.processes, self.launches = 'ok', [], []
+        self.input_reply = None
         self.requests = self.root / 'requests.jsonl'
         self.url = 'http://127.0.0.1:54321/#token=' + 'x'*43
         def popen(command, **kwargs):
             self.launches.append((command, kwargs))
-            process = subprocess.Popen([sys.executable, '-u', '-c', FAKE, self.mode, str(self.requests)], **kwargs)
+            process = subprocess.Popen([sys.executable, '-u', '-c', FAKE, self.mode, str(self.requests),
+                                        json.dumps(self.input_reply)], **kwargs)
             self.processes.append(process)
             return process
         self.notifier = Mock()
@@ -83,11 +88,31 @@ class NativeWindowTests(unittest.TestCase):
         patcher = patch('local_app.native_window.desktop_executable', return_value=self.binary)
         patcher.start(); self.addCleanup(patcher.stop)
 
+    def input_route_host(self, value, *, mode='ok', reply=None):
+        self.mode, self.input_reply = mode, reply
+        with patch.dict(os.environ):
+            if value is None:
+                os.environ.pop('AX_WORKSPACE_INPUT_COMPATIBILITY', None)
+            else:
+                os.environ['AX_WORKSPACE_INPUT_COMPATIBILITY'] = value
+            host = DesktopHost(self.notifier, self.url, self.root, popen=self.host.popen)
+        self.addCleanup(host.close)
+        return host
+
     def test_default_input_route_and_legacy_host_remain_usable(self):
         self.mode = 'legacy_input'
         self.assertEqual('default', self.host.open()['inputRouting'])
         config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
         self.assertIs(config['hostInputProcessing'], False)
+        self.assertNotIn('allowInputRoutingFallback', config)
+
+    def test_unset_input_mode_retains_default_route_without_fallback(self):
+        host = self.input_route_host(None)
+        self.assertEqual('default', host.open()['inputRouting'])
+        config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
+        self.assertIs(config['hostInputProcessing'], False)
+        self.assertNotIn('allowInputRoutingFallback', config)
+        self.assertEqual('0', os.environ['AX_WORKSPACE_INPUT_COMPATIBILITY'])
 
     def test_input_trial_opt_in_is_forwarded_and_confirmed_by_host(self):
         with patch.dict(os.environ, {'AX_WORKSPACE_INPUT_COMPATIBILITY': '1'}):
@@ -96,6 +121,75 @@ class NativeWindowTests(unittest.TestCase):
         self.assertEqual('host', trial.open()['inputRouting'])
         config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
         self.assertIs(config['hostInputProcessing'], True)
+        self.assertNotIn('allowInputRoutingFallback', config)
+
+    def test_default_mode_accepts_confirmed_false_and_reuses_owned_host(self):
+        host = self.input_route_host(None, mode='input_override', reply={
+            'hostInputProcessing': False})
+        self.assertEqual('default', host.open()['inputRouting'])
+        self.assertEqual(1, len(self.launches))
+        self.assertEqual('default', host.open()['inputRouting'])
+        self.assertEqual(1, len(self.launches))
+
+    def test_default_mode_rejects_malformed_or_unrequested_routing(self):
+        invalid = [
+            {'hostInputProcessing': True},
+            {'hostInputProcessing': False, 'inputRoutingFallback': 'unknown'},
+            {'hostInputProcessing': False, 'inputRoutingFallback': False},
+            {'hostInputProcessing': True, 'inputRoutingFallback': 'runtime_api_unavailable'},
+            {'hostInputProcessing': 'true'}, {'hostInputProcessing': 'false'},
+            {'hostInputProcessing': 1}, {'hostInputProcessing': 0},
+            {'hostInputProcessing': None},
+        ]
+        for reply in invalid:
+            with self.subTest(reply=reply):
+                host = self.input_route_host(None, mode='input_override', reply=reply)
+                try:
+                    with self.assertRaises(DesktopError):
+                        host.open()
+                    self.assertIsNone(host.process)
+                    self.assertIsNotNone(self.processes[-1].poll())
+                finally:
+                    host.close()
+        self.notifier.bind_owned.assert_not_called()
+
+    def test_default_and_non_opt_in_modes_accept_old_hosts(self):
+        for value in (None, '0', '', 'true', '1 '):
+            with self.subTest(value=value):
+                host = self.input_route_host(value, mode='legacy_input')
+                try:
+                    self.assertEqual('default', host.open()['inputRouting'])
+                    config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
+                    self.assertIs(config['hostInputProcessing'], False)
+                    self.assertNotIn('allowInputRoutingFallback', config)
+                finally:
+                    host.close()
+
+    def test_explicit_modes_reject_fallback_and_wrong_applied_routes(self):
+        for value, reply in (
+            ('1', {'hostInputProcessing': False, 'inputRoutingFallback': 'runtime_api_unavailable'}),
+            ('0', {'hostInputProcessing': False, 'inputRoutingFallback': 'runtime_api_unavailable'}),
+            ('0', {'hostInputProcessing': True}),
+            ('1', {'hostInputProcessing': True, 'inputRoutingFallback': 'unknown'}),
+        ):
+            with self.subTest(value=value, reply=reply):
+                host = self.input_route_host(value, mode='input_override', reply=reply)
+                try:
+                    with self.assertRaises(DesktopError):
+                        host.open()
+                    self.assertIsNone(host.process)
+                    self.assertIsNotNone(self.processes[-1].poll())
+                finally:
+                    host.close()
+
+    def test_default_mode_does_not_retry_or_hide_controller_creation_failure(self):
+        host = self.input_route_host(None, mode='controller_failed')
+        with self.assertRaises(DesktopError) as raised:
+            host.open()
+        self.assertEqual('controller_creation', raised.exception.diagnostic['stage'])
+        self.assertEqual(1, len(self.launches))
+        self.assertIsNone(host.process)
+        self.assertIsNotNone(self.processes[-1].poll())
 
     def test_unconfirmed_input_trial_is_not_reported_as_applied(self):
         for mode in ('legacy_input', 'string_input'):

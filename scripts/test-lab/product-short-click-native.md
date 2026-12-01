@@ -30,7 +30,27 @@ python -X utf8 -B scripts/test-lab/product-short-click-native.py --output output
 - 모달: 설정 화면을 준비한 뒤 실제 Windows Escape 입력으로 닫힙니다.
 - 드래그: 실제 마우스 누름과 OS 커서 이동으로 업무 이동 손잡이의 드래그/캡처를 시작한 뒤 Escape로 취소하고 놓습니다. 업무 순서와 선택이 유지되고 캡처/드래그 상태가 끝나는지 확인합니다. 그 뒤 정상 클릭 시험으로 이어갑니다.
 
-키보드 시험 전에 입력란에 실제 20ms 마우스 입력을 한 번 보내고, 문서 포커스와 신뢰된 누름/놓음/클릭을 확인합니다. 이 준비 입력은 `setupInputs`에 별도로 남깁니다. 현재 관찰 대기는 놓음 이후 1초이며 누름 길이를 늘리거나 같은 클릭을 재생하는 것이 아닙니다. 준비 입력 실패 시 키보드 시험에 진입하지 않습니다. 전후 활성 창/커서와 마지막 웹 조회 QPC 구간도 기록합니다.
+키보드 시험 전에 입력란에 `--hold-ms`의 첫 구간 길이로 실제 마우스 입력을 한 번 보내고, 문서 포커스와 신뢰된 누름/놓음/클릭을 확인합니다. 이 준비 입력은 `setupInputs`에 별도로 남깁니다. 현재 관찰 대기는 놓음 이후 1초이며 누름 길이를 늘리거나 같은 클릭을 재생하는 것이 아닙니다. 준비 입력 실패 시 키보드 시험에 진입하지 않습니다. 전후 활성 창/커서와 마지막 웹 조회 QPC 구간도 기록합니다.
+
+`--internal-drag-checks`는 위 3종 회귀에 페이지 텍스트 선택, 선택한 텍스트와 링크의 내부 드래그, custom MIME 실제 드롭, 버튼 밖에서 놓는 취소, HTML 링크 드래그 중 Escape 취소를 추가해 9종을 검증합니다. 제품의 실제 `AllowExternalDrop=true` 값을 확인합니다. 일반 텍스트/링크의 비편집 target에는 `dragover`/`drop` 취소 핸들러를 두지 않습니다. 선택은 실제 Windows 누름/놓음과 OS 커서 이동으로 만들고, 드래그는 신뢰된 `dragstart`와 `dragend`를 확인합니다. custom MIME target에는 시험 데이터 수신을 위한 정상 드롭 핸들러가 있고 실제 신뢰된 drop 1회와 payload 일치가 필수입니다. Escape는 실제 누른 상태에서 보내며 drop 없이 종료되고 다음 제품 클릭이 동작해야 합니다.
+
+텍스트/링크/custom 드롭과 버튼 밖 놓음 뒤 준비 영역을 제거하고 새 업무 열기/취소와 설정 열기/닫기를 20ms로 검사합니다. 이 16개 제품 입력은 `phase`로 구분하고 전체 계획 횟수에 포함합니다. `--hold-ms 10 15 20 --per-interval 1 --internal-drag-checks`는 제품 버튼31회, 회귀9종, 별도 첫 포커스 준비입력1회입니다. 10/15/20/30/40/50/60/70/80ms를 모두 지정하면 45개 구간별 입력과 16개 후속 입력으로 총61회입니다. 실제 취소나 준비 입력 실패도 보존하며 자동 재생하지 않습니다. 외부 앱/파일 드롭과 IME 검증은 포함하지 않습니다.
+
+`--no-native-trace`는 네이티브 후크를 의도적으로 설치하지 않고 같은 실제 입력, DOM 및 제품 기능 검증을 수행합니다. 결과에 `nativeTraceStatus=intentionally_disabled`, `nativeTraceComplete=null`로 표시합니다. 미지원이나 수집 누락을 통과로 바꾸는 옵션이 아니며, 이 실행으로 창 메시지 전달 경계를 판정할 수 없습니다.
+
+`--native-drop-bridge-probe`는 명시적인 시험 변형입니다. 제품 창 초기화 뒤 시험기에서만 `view.AllowExternalDrop=false`와 `((Control)view).AllowDrop=true`를 설정하고, 원래값과 변경 후 값을 기록합니다. 제품 기본 설정의 통과 증거로 합치지 않습니다. 내부 드래그와 이후 클릭을 비교하는 용도이며 외부 파일 첨부 성공까지 증명하지 않습니다.
+
+`--cancel-drag-probe`는 원래 외부 드롭 설정을 유지하는 다른 시험 변형이며 `--internal-drag-checks`와 함께 사용합니다. 드래그를 실제로 놓고 1초까지 `dragend`가 없을 때만, 소유 창/커서와 OS 왼쪽 버튼 해제 상태를 다시 확인하고 `Input.dispatchDragEvent(type=dragCancel)`을 한 번 호출합니다. 현재 CSS 좌표와 빈 drag data를 사용하며 클릭/놓음 이벤트는 재생하지 않습니다. 호출 전후의 전체 관찰값과 QPC, 응답/오류를 보존하고 호출 뒤 300ms를 추가 관찰합니다. 이는 명시적 프로토콜 개입이며 실제 클릭이나 자연스러운 드래그 종료로 세지 않습니다. `--native-drop-bridge-probe`와 동시에 사용할 수 없습니다.
+
+취소 시험에서도 custom MIME drop은 취소 호출 이전에 정확히 한 번 수신돼야 합니다. 취소 뒤 만들어진 상태를 원래 drop 성공으로 합치지 않습니다. 최신 시험기의 10/15/20ms 한 회차 계획은 제품 버튼31회, 회귀9종, 별도 포커스 준비입력1회입니다.
+
+`--custom-drag-first`는 취소 시험의 순서 대조입니다. 기존 키보드/모달/업무 손잡이 취소 뒤, 페이지 텍스트/링크 드래그보다 custom MIME 드롭을 먼저 시험합니다. 따라서 앞선 프로토콜 취소가 이후 custom drop에 영향을 줬을 가능성을 분리할 수 있습니다. 회수와 엄격한 취소 전 drop 판정은 같으며 별도 결과 폴더에서 실행합니다.
+
+여기에 `--repeat-custom-after-cancel`을 추가하면 첫 custom MIME 성공 뒤 텍스트/링크 드래그와 취소를 거친 다음, 같은 custom MIME 드롭을 다시 검사합니다. 두 custom 결과를 `custom_mime_internal_drop`과 `custom_mime_after_cancel`로 분리하고 각 결과 뒤 제품 버튼4회를 검증합니다. 최신 시험기의 10/15/20ms 한 회차 기준 제품 버튼35회, 회귀10종, 별도 포커스 준비입력1회입니다. 앞쪽 custom 성공만으로 이후 드롭까지 안전하다고 판단하지 않습니다.
+
+`--accept-internal-noop-drop`은 fixture 내부 텍스트/링크만 copy/no-op으로 수락하는 별도 변형입니다. 실제 native drop을 요구하며 custom MIME handler와 구분합니다. CDP 취소나 제품 기본 동작으로 해석하지 않습니다. `--external-drop-disabled-only`는 WebView2 외부 드롭 값만 false로 바꾸고 base `Control.AllowDrop`은 유지하는 다른 변형입니다. 서로 다른 개입을 동시에 켜지 못하게 검사합니다.
+
+마지막 `--reregister-drop-after-cancel-probe`는 취소/custom-first/repeat-custom 옵션을 모두 요구합니다. 실제 놓음 후 미종료 관찰을 보존하고 CDP 취소를 한 뒤 같은 UI 호출에서 `AllowExternalDrop`을 false/true로 재등록합니다. Escape 복구 뒤 custom MIME을 다시 검사하므로 10/15/20ms 한 회차는39버튼/11회귀입니다. 원래 미종료는 `passed=false`로 남고 복구 관찰은 `probeSatisfied`로 분리합니다. 이 변형도 후속 custom drop 보존에 실패했으며 제품 해결책으로 채택하지 않았습니다.
 
 회귀 항목의 준비와 정리는 정규 5종 버튼 측정 입력 성공으로 세지 않습니다. 준비 과정에서 실제 입력을 보낸 경우 그 실패도 별도 결과로 보존해야 합니다. IME, 클립보드, 외부 프로그램으로의 OLE 드롭과 장거리 화면 밖 드래그는 이 범위에 포함되지 않습니다.
 
@@ -40,6 +60,7 @@ python -X utf8 -B scripts/test-lab/product-short-click-native.py --output output
 
 - 각 입력은 신뢰된 `pointerdown → mousedown → pointerup → mouseup → click` 1세트, 목표 대상, 기능 결과를 함께 확인합니다. 업무 전환은 실제 세션 GET 1회, 모달은 열림/닫힘 전환 1회를 요구합니다.
 - 새 업무 창 취소 후 이전 업무가 유지돼야 합니다. 실패 후 재시도나 복구 입력을 최초 성공으로 합치지 않습니다.
+- 프로토콜 개입이 필요했던 회귀는 현재 결과 형식에서 `passed=false`, `recoveryAttempted=true`로 남깁니다. 개입 뒤 기대한 상태를 관찰했는지는 `probeSatisfied`로 별도 표시하며 후속 정상 제품 클릭과 합치지 않습니다.
 - `requestedHoldMs`는 `SendInput` 누름 호출이 반환된 뒤 시작한 타이머의 요청 길이입니다. `actualCallHoldMs`는 호출 시작부터 놓음 호출까지이므로 누름 호출 지연도 포함합니다. `domHoldMs`와 네이티브 메시지 시각은 각각 다른 관측점입니다. 이를 물리 마우스의 정확한 누름 시간으로 표현하지 않습니다.
 - `nativeQueueEvidence`는 한 시험의 관측 구간 안에서 같은 HWND에 단 한 쌍의 누름/놓음이 있는 경우를 후보로 묶습니다. 원래 큐 메시지 시각 차이와 관측 콜백 간격을 별도로 기록하며, 일대일 대응이 불명확하면 따로 표시합니다.
 - UI 스레드의 저수준 훅이 `SendInput`을 지연시키지 않도록 저수준 훅은 끕니다. 관련 창/스레드의 큐와 창 프로시저 관측은 유지합니다. 등록 성공과 실제 메시지 수신 범위는 `nativeCallbackCoverage`로 구분합니다.
@@ -51,13 +72,19 @@ python -X utf8 -B scripts/test-lab/product-short-click-native.py --output output
 
 - `product-click-result.json`: 입력별 이벤트/기능 결과, 네이티브 메시지, 시간 정렬 오차, 메모리 표본
 - `server-result.json`: 합성 이벤트 수, 서버 오류와 호스트 종료 코드
-- `product-build.json`: 제품 및 시험기 소스 SHA-256
+- `product-build.json`: 제품, index.html 및 시험기 소스 SHA-256
 - `target-geometry.json`: 마지막 입력 전 CSS/화면 좌표 및 창 경계
 - `geometry-failure.json`: 소유 창 검증 실패 때 실제 hit/root/foreground 창 정보
 
 실제 제품 코드에서 클릭이 누락된 것과 준비 단계에서 입력을 보내지 못한 것은 구분합니다. `attempted`는 정규 5종 버튼 측정만 세므로 0이어도 `setupInputs`에 실제 입력이 있을 수 있습니다. 실제 입력을 보낸 준비 실패를 입력 전 중단으로 분류하지 않습니다. 첫 실패 뒤에는 원인을 먼저 확인하고 새 출력 폴더에서 다시 실행합니다.
 
 ## 완료한 현지 검증
+
+2026-12-02 최종 `safe-baseline-final1`은 호스트 입력 옵션 false를 유지하고 첫 포커스 전달 보완이 있는 실제 제품 소스로 실행했습니다. 시험용 드롭 변경, JS no-op, CDP 취소 없이 10/15/20/30/40/50/60/70/80ms의 제품 버튼61/61회와 회귀9/9종이 자연 통과했습니다. 첫 prompt 준비 입력10ms도 통과했고 입력 전 문서 포커스가 이미 true였습니다. 네이티브411행에서 overflow/contention/failure는0, 종료 후 hooks는0이었습니다. 요청 시간은 물리 장치의 실제 누름 길이를 뜻하지 않습니다.
+
+이 실행의 host+WebView private 메모리는 시작363.69MiB, 회귀 후445.15MiB, 구간별45회 뒤446.11MiB, 안정화 표본436.64MiB였습니다. 호스트만 보면63.46→64.06→59.61→54.21MiB, 핸들은536→585→588→588입니다. 초기 사용 증가 이후 이 짧은 구간에서 지속 상승을 관찰하지 않았지만 Python 서버는 제외하며 장시간 누수 검증은 아닙니다.
+
+같은 개발 PC의 대조에서는 host 입력 옵션 true와 외부 드롭 true 조합에서 비편집 영역으로 텍스트/링크를 드래그한 뒤 자연 dragend가 누락됐습니다. CDP 취소는 종료와 후속 클릭을 복구했지만 이후 custom MIME 드롭을 보존하지 못했습니다. no-op 수락 변형은 정상 드롭과 후속 custom 드롭을 보존했으나 Escape 취소에서 미종료가 남았습니다. 외부 드롭만 끄는 변형은 custom 드롭을 보존하지 못했고, 취소 뒤 외부 드롭을 재등록하는 마지막 변형도 후속 custom 드롭에 실패했습니다. 해당 후보를 전체 동작이 검증된 개선으로 합치지 않습니다. OS는 `10.0.26300.0`, runtime은 `158.0.4370.45`이며 제공된 Windows10 실패 환경의 근본 원인/해결은 아직 입증하지 못했습니다.
 
 2026-12-01 이 개발 PC에서 실행한 결과입니다. 실제 검증 OS 버전은 `10.0.26300.0`이고 제공된 실패 기록의 OS 버전은 `10.0.19044.0`입니다. 다른 PC에서 신고된 누락의 해결 증거로 확대 해석하지 않습니다.
 

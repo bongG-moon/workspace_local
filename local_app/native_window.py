@@ -299,9 +299,9 @@ class DesktopHost:
                 applied = ready.get('hostInputProcessing', False)
                 if type(applied) is not bool:
                     raise DesktopError()
-                if applied != self.host_input_processing:
-                    # Detect stale/unsupported hosts rather than labelling a default
-                    # controller as a successful compatibility-mode experiment.
+                if applied != self.host_input_processing or ready.get('inputRoutingFallback') is not None:
+                    # Comparisons are strict. Older hosts may omit the field only
+                    # on the default route; no fallback is requested or accepted.
                     raise DesktopError()
                 hwnd = ready.get('hwnd')
                 if not isinstance(hwnd, int) or hwnd <= 0:
