@@ -85,6 +85,38 @@ python -X utf8 -B scripts/test-lab/summarize-product-clicks.py outputs/product-n
 
 ## 판정과 한계
 
+### 첫 키 입력 전후 비교
+
+`--keyboard-transition-key Escape|Shift|Enter`는 별도 선택 시험입니다. 키별로 새 출력 폴더를 빌드하고 새 앱/프로필에서 한 번씩 실행합니다. 기존 `state`가 있으면 실행을 거절하며 한 실행에서 여러 키를 시험하지 않습니다. 기존 키보드/드래그 회귀와 보완 시험 옵션을 함께 지정하면 입력 전에 거절합니다.
+
+```powershell
+powershell -File scripts/test-lab/product-short-click-native.ps1 -OutputDirectory outputs/keyboard-escape-new -BuildOnly
+python -X utf8 -B scripts/test-lab/product-short-click-native.py --output outputs/keyboard-escape-new --keyboard-transition-key Escape --per-interval 1 --hold-ms 10 20 30 50 100 150 300
+```
+
+Shift와 Enter는 각각 다른 새 출력 폴더에서 실행하세요. Runtime/입력 경로 대조 옵션은 별도로 지정할 수 있지만, 이 시험을 추가했다고 제품의 입력 경로 기본값이 바뀌지는 않습니다. 위 예는 키 전 업무 전환 7회와 키 후 같은 순서의 7회입니다. 누름 길이를 생략하면 10/20/30/50/100/150/300ms이며 기본 두 회차는 총 28회입니다. 셔플을 지정해도 키 전후 같은 배열을 재사용합니다.
+
+이 모드의 업무 3개는 메시지 0개, 요청 0개, `lastRunId` 없음, idle 상태로 만듭니다. 합성 응답 스트림과 Claude 실행을 시작하지 않습니다. 최초 서버 상태와 최종 서버 상태는 `keyboardTransitionFixture`/`finalFixture`, 각 단계의 현재 업무 메시지 수와 실행 ID 유무는 `keyboardTransition.stages`에 남습니다. 업무 제목이나 본문은 별도로 수집하지 않습니다.
+
+첫 구간은 기존 키보드 회귀를 실행하지 않습니다. 관측기를 설치한 뒤 ARM을 기다리므로 해당 앱은 마우스로 전경 선택하고, 키보드로 활성화하거나 F8/단축키를 누르지 마세요. 페이지의 모든 keydown/keyup 개수와 예정 키 일치/신뢰 여부만 확인합니다. 첫 구간에 키가 관측되거나 예정 키 외 입력이 관측되면 `invalid_key_boundary`로 중단합니다. 이 계수는 관측기 설치 이후의 DOM 범위이며 앱 시작 이전 또는 다른 프로그램의 전체 키 이력을 증명하지 않습니다. 키값, 입력 문자, scan code, 본문을 보관하지 않습니다.
+
+각 클릭은 준비용 JS로 같은 첫 업무를 복원한 뒤 같은 둘째 업무 제목을 Windows SendInput으로 누릅니다. 준비에 키보드나 DOM click을 사용하지 않으며, 목표와 좌표를 확보하고 측정을 준비한 다음 1초를 기다려 입력합니다. 준비 JS는 측정 성공으로 세지 않습니다. 각 입력의 호출 QPC, 네이티브 큐 관측, DOM 이벤트, 실제 목표 업무 GET/선택 결과를 함께 보관합니다. 기존 호출 시간/큐 관측과 물리 장치 시각의 차이는 그대로 적용됩니다.
+
+Escape/Shift는 마지막 측정 클릭이 남긴 업무 제목 포커스를 그대로 두고 OS 누름/놓음을 정확히 한 번 보냅니다. Enter는 버튼 활성화나 전송을 피하도록 본문 비동작 영역을 JS로 명시적으로 포커스합니다. Enter의 키 전후 각 클릭 준비에도 같은 포커스 준비를 적용하며 이 별도 조건을 `focusPreparation`에 남깁니다. 키 전후 포커스가 바뀌면 `invalid_focus_change`로 분리합니다. 예정 키의 신뢰된 DOM down/up 각 1회가 필요하며 한글 IME 시험은 포함하지 않습니다.
+
+네이티브 계측을 켠 경우 새 `AxTraceStartKeys`를 이 모드에서만 사용하여 Escape/Shift/Enter 관련 큐/창 메시지를 `nativeKeyRows`에 따로 보존합니다. 기존 일반 시험은 원래 `AxTraceStart`를 사용합니다. 구 진단 DLL로 키 계측을 제공할 수 없으면 실패하며 조용히 일반 시험으로 바꾸지 않습니다. `--no-native-trace` 비교에서는 이 네이티브 경계가 없음을 명시합니다.
+
+클릭 실패는 재생하거나 복구 성공으로 바꾸지 않습니다. 외부 입력/전경 변경/송신 실패/관측 손실은 중단하고, 안전 조건을 유지한 개별 클릭 실패는 기록한 뒤 다음 독립 시험의 시작 업무만 복원합니다. `target_changed`는 대상 이동/교체/다른 요소 수신이고 `dom_release_not_observed`와 별도로 집계합니다. 대상 위치는 ARM, 입력 이벤트, 클릭 미관측 종료 시 표본으로 확인하므로 짧은 이동을 모두 관측한다는 뜻은 아닙니다. 정상 click 후 화면 갱신은 입력 대상 이동으로 세지 않습니다.
+
+모든 예정 시험을 끝내도 실패한 클릭이 하나라도 있으면 `complete=true`, `passed=false`이고 프로그램도 비정상 종료합니다. `valid_completed_comparison`은 비교 조건이 유지됐다는 뜻이지 클릭 성공 판정이 아닙니다. 키보드 선행이 없는 결과와 기존 키보드 회귀 뒤 결과를 같은 조건으로 합치지 마세요.
+
+```powershell
+python -X utf8 -B -m unittest tests.test_workspace_keyboard_transition_probe tests.test_workspace_product_runtime_probe
+node scripts/test-lab/verify-keyboard-transition-observer.cjs
+```
+
+위 자동 검사는 구성/관측기의 경계 검사이며 실제 Windows 입력 검증을 대신하지 않습니다.
+
 - 각 입력은 신뢰된 `pointerdown → mousedown → pointerup → mouseup → click` 1세트, 목표 대상, 기능 결과를 함께 확인합니다. 업무 전환은 실제 세션 GET 1회, 모달은 열림/닫힘 전환 1회를 요구합니다.
 - 새 업무 창 취소 후 이전 업무가 유지돼야 합니다. 실패 후 재시도나 복구 입력을 최초 성공으로 합치지 않습니다.
 - 프로토콜 개입이 필요했던 회귀는 현재 결과 형식에서 `passed=false`, `recoveryAttempted=true`로 남깁니다. 개입 뒤 기대한 상태를 관찰했는지는 `probeSatisfied`로 별도 표시하며 후속 정상 제품 클릭과 합치지 않습니다.

@@ -50,11 +50,52 @@ def require_completed_result(output, child_exit_code):
     return report
 
 
+def configure_keyboard_transition(args):
+    """One fresh process, one allowed key, identical before/after mouse schedule."""
+    key = args.keyboard_transition_key
+    if key is not None:
+        if key not in ('Escape', 'Shift', 'Enter'):
+            raise ValueError('Keyboard transition key must be Escape, Shift or Enter.')
+        incompatible = ('regression_checks', 'internal_drag_checks', 'native_drop_bridge_probe',
+                        'cancel_drag_probe', 'custom_drag_first', 'repeat_custom_after_cancel',
+                        'accept_internal_noop_drop', 'external_drop_disabled_only',
+                        'reregister_drop_after_cancel_probe')
+        if any(getattr(args, name, False) for name in incompatible):
+            raise ValueError('Keyboard transition requires a fresh run without prior keyboard/drag regressions or interventions.')
+    if args.hold_ms is None:
+        args.hold_ms = [10, 20, 30, 50, 100, 150, 300] if key else [20, 30, 40, 50, 60, 70, 80]
+    return args.per_interval * len(args.hold_ms) * (2 if key else 5)
+
+
+def seed_fixture(app, keyboard_transition_key):
+    ids = []
+    for index in range(3):
+        row = app.create(trusted=True, managed=True, title='Native input fixture ' + str(index + 1))
+        ids.append(row['id'])
+        if not keyboard_transition_key:
+            with app.lock:
+                item = app.sessions[row['id']]
+                item['lastRunId'] = 'native-fixture-' + str(index)
+                item['messages'] = [{'role': 'assistant', 'text': 'Synthetic product input fixture. No AI or personal data.'}]
+            app.emit(row['id'], 'status', {'state': 'running'})
+    return ids
+
+
+def fixture_summary(app, ids):
+    with app.lock:
+        return [{'id': sid, 'messageCount': len(app.sessions[sid].get('messages') or []),
+                 'lastRunIdPresent': bool(app.sessions[sid].get('lastRunId')),
+                 'requestCount': len(app.sessions[sid].get('requests') or {}),
+                 'state': app.sessions[sid].get('state')} for sid in ids]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--per-interval', type=int, default=2)
-    parser.add_argument('--hold-ms', type=int, nargs='+', default=[20, 30, 40, 50, 60, 70, 80])
+    parser.add_argument('--hold-ms', type=int, nargs='+', default=None)
+    parser.add_argument('--keyboard-transition-key', choices=('Escape', 'Shift', 'Enter'),
+                        help='Fresh mouse-only task-switch baseline, then one native key and the identical mouse schedule. No earlier keyboard regressions.')
     parser.add_argument('--shuffle-seed', type=int, default=None)
     parser.add_argument('--click-gap-ms', type=int, default=1000)
     parser.add_argument('--admin-api-bridge', action='store_true')
@@ -72,6 +113,7 @@ def main():
     parser.add_argument('--external-drop-disabled-only', action='store_true')
     parser.add_argument('--reregister-drop-after-cancel-probe', action='store_true')
     args = parser.parse_args()
+    planned_clicks = configure_keyboard_transition(args)
     out = args.output.resolve()
     browser_folder = runtime_folder(args.browser_executable_folder)
     if args.cancel_drag_probe and (not args.internal_drag_checks or args.native_drop_bridge_probe):
@@ -91,7 +133,7 @@ def main():
             or any(not 10 <= n <= 300 for n in args.hold_ms)
             or not 1000 <= args.click_gap_ms <= 3000
             or (args.shuffle_seed is not None and not 0 <= args.shuffle_seed <= 2147483647)
-            or args.per_interval * len(args.hold_ms) * 5 + (16 if args.internal_drag_checks else 0) + (4 if args.repeat_custom_after_cancel else 0) + (4 if args.reregister_drop_after_cancel_probe else 0) > 150):
+            or planned_clicks + (16 if args.internal_drag_checks else 0) + (4 if args.repeat_custom_after_cancel else 0) + (4 if args.reregister_drop_after_cancel_probe else 0) > 150):
         raise ValueError('Use distinct 10..300 ms holds, 1000..3000 ms gaps, a nonnegative Int32 seed, 1..20 rounds, at most 150 total clicks.')
     exe = out / 'Product.ShortClick.Native.exe'
     if not exe.is_file():
@@ -110,17 +152,11 @@ def main():
     child = None
     ids = []
     try:
-        for i in range(3):
-            row = app.create(trusted=True, managed=True, title='Native input fixture ' + str(i + 1))
-            ids.append(row['id'])
-            with app.lock:
-                item = app.sessions[row['id']]
-                item['lastRunId'] = 'native-fixture-' + str(i)
-                item['messages'] = [{'role': 'assistant', 'text': 'Synthetic product input fixture. No AI or personal data.'}]
-            app.emit(row['id'], 'status', {'state': 'running'})
+        ids = seed_fixture(app, args.keyboard_transition_key)
         config = {'output': str(out), 'url': server.origin + '/#token=' + app.token,
                   'profile': str(state / 'webview2'), 'ids': ids, 'perInterval': args.per_interval,
                   'holdMs': args.hold_ms, 'shuffleSeed': args.shuffle_seed,
+                  'keyboardTransitionKey': args.keyboard_transition_key,
                   'clickGapMs': args.click_gap_ms, 'adminApiBridge': args.admin_api_bridge,
                   'hostInputProcessing': args.host_input_processing,
                   'browserExecutableFolder': str(browser_folder) if browser_folder is not None else None,
@@ -134,6 +170,8 @@ def main():
                   'acceptInternalNoopDrop': args.accept_internal_noop_drop,
                   'externalDropDisabledOnly': args.external_drop_disabled_only,
                   'reregisterDropAfterCancelProbe': args.reregister_drop_after_cancel_probe}
+        if args.keyboard_transition_key:
+            config['keyboardTransitionFixture'] = fixture_summary(app, ids)
         (out / 'product-run.json').write_text(json.dumps(config), encoding='utf-8')
 
         def stream():
@@ -149,8 +187,9 @@ def main():
                         app.emit(ids[2], 'status', {'state': 'running'})
             except Exception as exc:
                 emitted['error'] = repr(exc)
-        producer = threading.Thread(target=stream, daemon=True)
-        producer.start()
+        if not args.keyboard_transition_key:
+            producer = threading.Thread(target=stream, daemon=True)
+            producer.start()
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = 0
@@ -170,7 +209,10 @@ def main():
             except subprocess.TimeoutExpired:
                 child.terminate()
                 child.wait(timeout=5)
-        (out / 'server-result.json').write_text(json.dumps({'syntheticEvents': emitted, 'sessionCount': len(ids), 'claudeStarted': False, 'hostExitCode': child.returncode if child else None,
+        final_fixture = fixture_summary(app, ids)
+        (out / 'server-result.json').write_text(json.dumps({'syntheticEvents': emitted, 'syntheticStreamEnabled': not bool(args.keyboard_transition_key),
+            'keyboardTransitionKey': args.keyboard_transition_key, 'finalFixture': final_fixture,
+            'sessionCount': len(ids), 'claudeStarted': False, 'hostExitCode': child.returncode if child else None,
             'runtimeProbe': {'requested': browser_folder is not None,
                              'requestedFolderName': browser_folder.name if browser_folder is not None else None,
                              'overrideScope': 'owned_child_process_only' if browser_folder is not None else 'runtime_inherited_profile_isolated',

@@ -22,9 +22,10 @@ struct TraceStatus {
     int32_t count, capacity, active, hooks, failures, lastError, cleanupFailures, threadLimit;
 };
 // Windows maps this section into the specifically hooked x64 target processes.
-// One owner per DLL image. No key values, text, titles, paths or business payloads.
+// One owner per DLL image. No unrestricted key codes, text, titles, paths or payloads.
 #pragma data_seg(".axtrace")
 static volatile LONG ownerPid = 0, enabled = 0, gate = 0, count = 0, generation = 0;
+static volatile LONG keyBoundaryEnabled = 0;
 static LONG readIndex = 0, writeIndex = 0;
 static HWND rootWindow = 0;
 static int64_t deadline = 0, frequency = 0;
@@ -41,13 +42,35 @@ static HANDLE stopEvent = 0, watchdog = 0;
 static DWORD collectorPid = 0;
 static SRWLOCK localLock = SRWLOCK_INIT;
 
+static bool KeyBoundaryMessage(UINT m) {
+    return m == WM_KEYDOWN || m == WM_KEYUP || m == WM_SYSKEYDOWN || m == WM_SYSKEYUP || m == WM_GETDLGCODE;
+}
+static UINT AllowedKeyName(WPARAM key) {
+    // Store an allowlist category, never the original VK or scan code.
+    if (key == VK_ESCAPE) return 1;
+    if (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT) return 2;
+    if (key == VK_RETURN) return 3;
+    return 0;
+}
+enum { KeyBoundaryMarker = 0x40000000, KeyNameShift = 8, DialogResultShift = 16,
+       DialogResultMask = DLGC_WANTARROWS | DLGC_WANTTAB | DLGC_WANTALLKEYS | DLGC_HASSETSEL |
+           DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON | DLGC_RADIOBUTTON | DLGC_WANTCHARS | DLGC_STATIC | DLGC_BUTTON };
+static bool SanitizeKeyBoundary(UINT layer, UINT msg, DWORD flags, WPARAM key, LRESULT dialogResult, DWORD* safe) {
+    if (!keyBoundaryEnabled || !KeyBoundaryMessage(msg)) return false;
+    UINT name = AllowedKeyName(key);
+    if (!name) return false;
+    *safe = KeyBoundaryMarker | (name << KeyNameShift) | (flags & 1);
+    if (layer == 4 && msg == WM_GETDLGCODE)
+        *safe |= ((UINT)dialogResult & DialogResultMask) << DialogResultShift;
+    return true;
+}
 static bool Allowed(UINT m) {
     switch (m) {
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_MOUSEACTIVATE: case WM_ACTIVATE: case WM_SETFOCUS: case WM_KILLFOCUS:
     case WM_CAPTURECHANGED: case WM_CANCELMODE: case WM_POINTERDOWN: case WM_POINTERUP:
         return true;
-    default: return false;
+    default: return keyBoundaryEnabled && KeyBoundaryMessage(m);
     }
 }
 static bool Own(HWND hwnd) {
@@ -81,9 +104,22 @@ static void Observe(UINT layer, HWND hwnd, UINT msg, DWORD messageTime, DWORD fl
     }
     InterlockedExchange(&gate, 0);
 }
+static void ObserveWindowMessage(UINT layer, HWND hwnd, UINT msg, DWORD messageTime, DWORD flags,
+    WPARAM key, LPARAM parameters, UINT activation = 0, LRESULT dialogResult = 0) {
+    if (KeyBoundaryMessage(msg)) {
+        // Keep the 88-byte ABI. flags holds only the named-key category and
+        // documented dialog result bits. No lParam pointer/scan/repeat bits are
+        // read or queued, including the MSG* carried by WM_GETDLGCODE.
+        DWORD safe = 0;
+        if (!SanitizeKeyBoundary(layer, msg, flags, key, dialogResult, &safe)) return;
+        Observe(layer, hwnd, msg, messageTime, safe, 0, 0);
+        return;
+    }
+    Observe(layer, hwnd, msg, messageTime, flags, GET_X_LPARAM(parameters), GET_Y_LPARAM(parameters), activation);
+}
 static LRESULT CALLBACK QueueHook(int code, WPARAM remove, LPARAM value) {
     if (code == HC_ACTION && remove == PM_REMOVE) {
-        MSG* m = (MSG*)value; Observe(2, m->hwnd, m->message, m->time, 1, GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam));
+        MSG* m = (MSG*)value; ObserveWindowMessage(2, m->hwnd, m->message, m->time, 1, m->wParam, m->lParam);
     }
     return CallNextHookEx(0, code, remove, value);
 }
@@ -92,7 +128,7 @@ static LRESULT CALLBACK BeforeHook(int code, WPARAM ownThread, LPARAM value) {
         CWPSTRUCT* m = (CWPSTRUCT*)value;
         // For sent messages this is the thread's last retrieved queue time,
         // not necessarily the original time of this particular message.
-        Observe(3, m->hwnd, m->message, (DWORD)GetMessageTime(), (DWORD)ownThread, GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam));
+        ObserveWindowMessage(3, m->hwnd, m->message, (DWORD)GetMessageTime(), (DWORD)ownThread, m->wParam, m->lParam);
     }
     return CallNextHookEx(0, code, ownThread, value);
 }
@@ -101,7 +137,7 @@ static LRESULT CALLBACK AfterHook(int code, WPARAM ownThread, LPARAM value) {
         CWPRETSTRUCT* m = (CWPRETSTRUCT*)value;
         UINT activation = m->message == WM_MOUSEACTIVATE && m->lResult >= MA_ACTIVATE && m->lResult <= MA_NOACTIVATEANDEAT
             ? (UINT)m->lResult : 0;
-        Observe(4, m->hwnd, m->message, (DWORD)GetMessageTime(), (DWORD)ownThread, GET_X_LPARAM(m->lParam), GET_Y_LPARAM(m->lParam), activation);
+        ObserveWindowMessage(4, m->hwnd, m->message, (DWORD)GetMessageTime(), (DWORD)ownThread, m->wParam, m->lParam, activation, m->lResult);
     }
     return CallNextHookEx(0, code, ownThread, value);
 }
@@ -116,6 +152,7 @@ static LRESULT CALLBACK MouseHook(int code, WPARAM msg, LPARAM value) {
 static void DisableHooks() {
     AcquireSRWLockExclusive(&localLock);
     InterlockedExchange(&enabled, 0);
+    InterlockedExchange(&keyBoundaryEnabled, 0);
     InterlockedIncrement(&generation);
     int retained = 0;
     for (int i = 0; i < hookCount; ++i) {
@@ -130,9 +167,9 @@ static DWORD WINAPI Watchdog(void* milliseconds) {
     DisableHooks(); // Native worker removes hooks even if the UI thread stalls.
     return 0;
 }
-extern "C" __declspec(dllexport) int __cdecl AxTraceStart(HWND root, DWORD durationMs, int lowLevel) {
+static int StartTrace(HWND root, DWORD durationMs, int lowLevel, int keyBoundary) {
     DWORD pid = 0; GetWindowThreadProcessId(root, &pid);
-    if (!root || pid != GetCurrentProcessId() || durationMs < 100 || durationMs > 300000 || watchdog || hookCount) return ERROR_INVALID_PARAMETER;
+    if (!root || pid != GetCurrentProcessId() || durationMs < 100 || durationMs > 300000 || watchdog || hookCount || (keyBoundary != 0 && keyBoundary != 1)) return ERROR_INVALID_PARAMETER;
     if (InterlockedCompareExchange(&ownerPid, (LONG)pid, 0) != 0) return ERROR_BUSY;
     if (InterlockedCompareExchange(&gate, 1, 0) != 0) { InterlockedExchange(&ownerPid, 0); return ERROR_BUSY; }
     InterlockedIncrement(&generation);
@@ -142,6 +179,7 @@ extern "C" __declspec(dllexport) int __cdecl AxTraceStart(HWND root, DWORD durat
     InterlockedExchange(&gate, 0); collectorPid = pid;
     failures = lastError = cleanupFailures = threadLimit = 0; stopEvent = CreateEventW(0, TRUE, FALSE, 0);
     if (!stopEvent) { InterlockedExchange(&ownerPid, 0); return GetLastError(); }
+    InterlockedExchange(&keyBoundaryEnabled, keyBoundary);
     InterlockedExchange(&enabled, 1);
     if (lowLevel) {
         HHOOK hook = SetWindowsHookExW(WH_MOUSE_LL, MouseHook, moduleHandle, 0);
@@ -150,6 +188,13 @@ extern "C" __declspec(dllexport) int __cdecl AxTraceStart(HWND root, DWORD durat
     watchdog = CreateThread(0, 0, Watchdog, (void*)(UINT_PTR)durationMs, 0, 0);
     if (!watchdog) { int error = GetLastError(); DisableHooks(); CloseHandle(stopEvent); stopEvent = 0; InterlockedExchange(&ownerPid, 0); return error; }
     return 0;
+}
+extern "C" __declspec(dllexport) int __cdecl AxTraceStart(HWND root, DWORD durationMs, int lowLevel) {
+    // Existing callers preserve their mouse-only observation contract.
+    return StartTrace(root, durationMs, lowLevel, 0);
+}
+extern "C" __declspec(dllexport) int __cdecl AxTraceStartKeys(HWND root, DWORD durationMs, int lowLevel, int keyBoundary) {
+    return StartTrace(root, durationMs, lowLevel, keyBoundary);
 }
 extern "C" __declspec(dllexport) int __cdecl AxTraceAddWindow(HWND hwnd) {
     if (ownerPid != (LONG)GetCurrentProcessId() || !enabled || !Own(hwnd)) return ERROR_ACCESS_DENIED;

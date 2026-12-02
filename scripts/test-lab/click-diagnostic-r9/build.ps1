@@ -22,5 +22,6 @@ $verification=Join-Path $repo ('build\trace-verify-'+[Guid]::NewGuid().ToString(
 & (Join-Path $stageRoot 'deploy\New-WorkspaceStandalone.ps1') -OutputDirectory $out -VerificationDirectory $verification
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-ClickTrace.ps1') -Destination $out
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '클릭-진단-시작.cmd') -Destination $out
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '키-입력-전후-진단-시작.cmd') -Destination $out
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $out '사용안내.md')
 Get-ChildItem -LiteralPath $out -File | Get-FileHash -Algorithm SHA256 | Select-Object Path,Hash

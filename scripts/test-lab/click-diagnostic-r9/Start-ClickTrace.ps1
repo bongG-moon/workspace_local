@@ -3,9 +3,11 @@ param(
   [ValidateSet('off','light','detail')][string]$Mode='light',
   [string]$RunDirectory,
   [string]$BrowserExecutableFolder,
+  [switch]$KeyboardBoundaryTrace,
   [ValidateRange(1,30)][int]$StartupTimeoutSeconds=30
 )
 $ErrorActionPreference='Stop'
+if($KeyboardBoundaryTrace -and $Mode -eq 'off'){throw 'Keyboard boundary observation requires light or detail mode.'}
 $apps=@(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'AX-Workspace-*.exe' -File)
 if($apps.Count -ne 1){throw 'Keep exactly one diagnostic application EXE beside this launcher.'}
 $runtimeFolder=$null
@@ -24,6 +26,7 @@ $resultFile=Join-Path $run 'launch-result.json'
 $records=Join-Path $run 'records'
 $result=[ordered]@{
   format=1;status='starting';mode=$Mode;startedUtc=[DateTime]::UtcNow.ToString('o')
+  keyboardBoundaryRequested=[bool]$KeyboardBoundaryTrace
   runtimeRequested=[bool]$runtimeFolder
   requestedFolderName=$(if($runtimeFolder){Split-Path -Leaf $runtimeFolder}else{$null})
   runtime=$null;loadedFromRequestedFolder=$null;processExitCode=$null
@@ -45,6 +48,8 @@ try {
   $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
   # Only the new child receives these values. Never mutate the launching shell.
   $info.EnvironmentVariables['AX_CLICK_TRACE_MODE']=$Mode
+  # Recording test keys is explicit per run; inherited settings never enable it.
+  $info.EnvironmentVariables['AX_CLICK_TRACE_KEYS']=$(if($KeyboardBoundaryTrace){'1'}else{'0'})
   $info.EnvironmentVariables['AX_CLICK_TRACE_DIR']=$records
   $info.EnvironmentVariables['AX_CLICK_TRACE_STARTUP_FILE']=$startupFile
   $info.EnvironmentVariables.Remove('AX_CLICK_TRACE_BROWSER_EXECUTABLE_FOLDER')

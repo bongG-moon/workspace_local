@@ -27,6 +27,25 @@ PowerShell에서 모드를 선택할 수도 있습니다.
 
 `off`는 관찰자 없이 현재 소스를 실행합니다. `light`는 DOM과 별도 Raw Input, 프로세스 상태만 기록합니다. `detail`은 OS 왼쪽 버튼 훅과 대상 스레드 메시지 훅을 추가합니다. 새 실행마다 같은 업무 화면과 상태를 구성해서 비교하세요. 진단 환경변수와 새 실행의 WebView 프로필 경로는 자식 프로세스에만 전달하며 실행한 셸과 전역 설정을 변경하지 않습니다. EXE를 직접 실행해도 별도 진단 기본 상태를 사용하지만 위 시작 파일로 실행하는 방법을 권장합니다.
 
+### 첫 키 입력 전후의 선택적 경계 관측
+
+**기본 실행에서는 키를 관측하지 않습니다.** 첫 Escape, Shift 또는 Enter 이후 마우스 놓음이 달라지는 조건을 비교할 때만 `키-입력-전후-진단-시작.cmd`를 실행합니다. 이 파일은 상세 관찰과 `-KeyboardBoundaryTrace`를 명시적으로 켭니다. PowerShell에서는 다음과 같이 실행할 수 있습니다.
+
+```powershell
+.\Start-ClickTrace.ps1 -Mode detail -KeyboardBoundaryTrace
+```
+
+런처는 해당 진단 자식 프로세스에만 `AX_CLICK_TRACE_KEYS=1`을 전달합니다. 미설정 또는 `0`은 off이며, 다른 문자열은 허용하지 않습니다. `light`와 이 옵션을 함께 쓰면 웹 경계만 추가하고, `detail`은 기존에 발견한 앱 소유 스레드의 메시지 큐/창 콜백도 관찰합니다. `off`에는 관찰자를 설치하지 않습니다. 전역 키보드 훅은 추가하지 않습니다.
+
+- 네이티브에서는 Escape, Shift, Enter에 해당하는 `WM_KEYDOWN`, `WM_KEYUP`, `WM_SYSKEYDOWN`, `WM_SYSKEYUP`과 `WM_GETDLGCODE`만 보관합니다. 좌우 Shift는 같은 이름으로 합칩니다. 다른 키는 큐에 넣기 전에 제외하며 문자, 원래 VK 값, 스캔 코드, `lParam`과 `MSG*` 주소/내용을 저장하지 않습니다. `WM_GETDLGCODE`의 키가 0이거나 허용 목록 밖이면 기록하지 않습니다.
+- 기존 88바이트 네이티브 행 형식은 유지합니다. 키 행의 `flags` bit 30은 구분 표식, bits 8~9는 Escape=1/Shift=2/Enter=3이며 `x/y`는 0입니다. layer 4의 `WM_GETDLGCODE`에만 문서화된 반환 비트 `0x21ff`를 flags 상위 영역에 담습니다. JSON의 `keyBoundaryName`과 `dialogCodeResult`는 이 제한된 값에서 계산합니다. 입력 처리 방식을 묻는 반환값이며 후속 클릭 성공이나 내부 원인 함수가 확정됐다는 뜻은 아닙니다. [Microsoft WM_GETDLGCODE 문서](https://learn.microsoft.com/en-us/windows/win32/dlgbox/wm-getdlgcode)
+- 웹에서도 Escape, Shift, Enter의 `keydown/keyup`만 남깁니다. 조합 입력은 `compositionstart/end` 누적 횟수만 세며 조합한 글자나 입력값은 읽지 않습니다. 기본 해제 시간과 버퍼 한도를 그대로 사용합니다.
+- `start.keyBoundaryObservation`, `native_start.keyBoundaryApplied`, 웹 스냅샷의 `keyBoundary.enabled`를 함께 확인합니다. 설정 요청, 관찰기 적용과 실제 콜백 관측은 다릅니다. 요약 도구의 `keyBoundary`가 키별/관측 경계별 수를 따로 보여 주며 콜백이 없으면 미관측으로 남깁니다. 키 이벤트를 마우스 클릭 수에 더하지 않습니다.
+
+순수 마우스 구간에서는 **F8/F9를 포함한 키를 먼저 누르지 않습니다.** F8/F9는 허용 키 기록에 들어가지 않더라도 앱의 첫 키 입력 조건을 바꿀 수 있습니다. 먼저 새 앱에서 키 없이 버튼 동작을 확인한 뒤, 비교할 키를 한 번 누르고 같은 버튼을 확인합니다. Escape, Shift, Enter 조건은 각각 앱을 완전히 종료하고 새 실행으로 비교하세요. 단순히 창을 다시 선택하거나 다른 키 조건을 이어서 시험한 결과를 독립된 “첫 키” 조건으로 집계하지 않습니다. 기록 종료와 표식은 해당 비교 구간이 끝난 뒤 수행합니다.
+
+이 관찰은 특정 큐/창과 DOM 사이의 변화 시점을 좁히기 위한 것입니다. 다른 스레드의 전달 여부나 WinForms/WebView2의 정확한 내부 원인을 자동으로 판정하지 않으며, 새로운 키 입력이나 클릭을 재생하지 않습니다.
+
 ### 별도 Runtime 비교와 시작 확인
 
 공식 Fixed Version Runtime을 별도 폴더에 준비한 경우에만 다음 선택 옵션을 사용할 수 있습니다. 폴더를 자동 검색하거나 런타임을 설치하지 않습니다.
@@ -58,7 +77,7 @@ PowerShell에서 모드를 선택할 수도 있습니다.
 
 `pid/tid`는 실제 콜백 실행 프로세스와 스레드입니다. `native_target`은 설치 시도 결과일 뿐이며, 다른 프로세스 WebView 콜백이 실제로 기록됐는지 확인해야 합니다. 해당 하위 창에 아무 콜백도 없으면 `unsupported/not_observed`로 남기고 놓음 유실로 확정하지 않습니다. 창 수명이나 스레드가 바뀔 수 있어 최대 32개 스레드를 동적으로 발견합니다. 한도를 넘으면 계측 범위가 불완전합니다.
 
-Raw Input은 독립 관찰입니다. 다른 앱 전경 입력과 현재 활성화 이전 큐에 대기한 패킷은 내용을 읽기 전에 제외합니다. 기존 마우스 Raw Input 등록이 있으면 바꾸지 않습니다. 좌표, 창 식별자, 포커스/캡처, 버튼 상태와 시각만 기록합니다. 키 입력, 업무 제목, 입력값, 응답 본문은 읽지 않습니다.
+Raw Input은 독립 관찰입니다. 다른 앱 전경 입력과 현재 활성화 이전 큐에 대기한 패킷은 내용을 읽기 전에 제외합니다. 기존 마우스 Raw Input 등록이 있으면 바꾸지 않습니다. 좌표, 창 식별자, 포커스/캡처, 버튼 상태와 시각만 기록하며 키보드 Raw Input은 추가하지 않습니다. 키 경계는 위 명시적 옵션에서 허용한 세 이름에 한정합니다. 업무 제목, 입력값, 응답 본문은 읽지 않습니다.
 
 웹 `eventTime`과 콜백의 `observedMs`는 구분합니다. 웹 수집의 `sentQpc/receivedQpc` 괄호와 `sample.now`로 시계를 정렬하고 그 반구간을 오차로 기록해 해석합니다. 한 번 누름의 후보 번호는 물리 입력의 공통 식별자가 아닙니다. 총계 차이만으로 누락 횟수를 계산하지 않습니다. 정상 클릭 판정에는 DOM 놓음과 클릭 및 실제 업무 결과가 필요합니다.
 
@@ -92,13 +111,17 @@ powershell -File scripts/test-lab/click-diagnostic-r9/build.ps1 -Stage build/cli
 
 ```powershell
 python -X utf8 -B -m unittest tests.test_workspace_click_trace
+python -X utf8 -B -m unittest tests.test_workspace_click_trace_key_boundary tests.test_workspace_click_trace_summary
 node --expose-gc scripts/test-lab/click-diagnostic-r9/verify-dom.cjs
+node scripts/test-lab/click-diagnostic-r9/verify-key-boundary.cjs
 powershell -File scripts/test-lab/click-diagnostic-r9/build-native.ps1 -OutputDirectory outputs/trace-native-test -RunSelfTest
 powershell -File scripts/test-lab/click-diagnostic-r9/live-test.ps1 -OutputDirectory outputs/trace-memory-test -MemoryOnly
 powershell -File scripts/test-lab/click-diagnostic-r9/live-test.ps1 -OutputDirectory outputs/trace-live-test
 ```
 
 마지막 시험은 새 독립 창을 전경으로 선택해야 시작됩니다. 120초 안에 선택되지 않으면 입력 없이 중단합니다. 다른 창이 전경이 되거나 외부 마우스 이동이 관찰되면 남은 입력을 중단합니다. 짧은 누름 100회, 중간/긴 누름 각 30회와 알림 표시 뒤 짧은 누름 100회를 고정된 테스트 버튼에서 실행합니다. 실제 누름 길이를 QPC로 남기며 요청 시간만 보고 60ms 시험이라고 판정하지 않습니다.
+
+`key-boundary-selftest.cpp`는 창 생성/훅 설치/입력 전송 없이 65,536개 VK 값의 허용 목록 필터, 기본 off, 반환값 마스킹과 88바이트 ABI를 검사하는 콘솔 테스트입니다. `key-boundary-managed-selftest.cs`는 실제 `ClickTraceSession.cs`와 함께 컴파일해 엄격한 옵션 값, 문서 스크립트 설정, 88바이트 구조체와 제한된 JSON 필드를 확인합니다. 이 테스트나 합성 DOM 테스트 통과는 실제 첫 키 이후의 클릭 동작 검증과 구분합니다.
 
 메모리 시험은 실제 WebView2 환경의 호스트와 브라우저/렌더러 등 프로세스의 private bytes, working set, 핸들을 함께 표본 수집합니다. 10만 합성 DOM 이벤트, 수집/해제, 종료 후 새 문서의 관찰자 미설치를 확인합니다. 합성 DOM 시험과 숨김 네이티브 메시지 시험은 실제 사용자 마우스 전달의 합격 근거가 아닙니다. 고정 페이지의 Windows 입력 시험도 실제 Claude 명령 실행 중 업무 전환의 검증을 대신하지 않습니다.
 

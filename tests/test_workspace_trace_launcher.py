@@ -38,7 +38,8 @@ class Probe {
         File.WriteAllText(path+".tmp",json.Serialize(row));File.Move(path+".tmp",path);
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(path),"child-environment.json"),json.Serialize(new {
             profile=Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER"),
-            runtime=Environment.GetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER")
+            runtime=Environment.GetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"),
+            keyboardBoundary=Environment.GetEnvironmentVariable("AX_CLICK_TRACE_KEYS")
         }));
         string dir=Environment.GetEnvironmentVariable("AX_CLICK_TRACE_DIR");
         if(scenario!="missing_summary") {
@@ -72,16 +73,18 @@ class TraceLauncherTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.temporary.cleanup()
 
-    def invoke(self, scenario='ok', mode='light', runtime=False):
+    def invoke(self, scenario='ok', mode='light', runtime=False, keyboard=False):
         run = self.base / ('run-' + os.urandom(6).hex())
         env = os.environ.copy()
         env.update(AX_FAKE_TRACE_SCENARIO=scenario, WEBVIEW2_USER_DATA_FOLDER='inherited-shared-profile',
-                   WEBVIEW2_BROWSER_EXECUTABLE_FOLDER='inherited-runtime')
+                   WEBVIEW2_BROWSER_EXECUTABLE_FOLDER='inherited-runtime', AX_CLICK_TRACE_KEYS='1')
         command = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                    str(self.base / LAUNCHER.name), '-RunDirectory', str(run), '-Mode', mode,
                    '-StartupTimeoutSeconds', '2']
         if runtime:
             command.extend(['-BrowserExecutableFolder', str(self.base)])
+        if keyboard:
+            command.append('-KeyboardBoundaryTrace')
         child = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
         result = json.loads((run / 'launch-result.json').read_text(encoding='utf-8-sig'))
         return child, result, run
@@ -95,6 +98,23 @@ class TraceLauncherTests(unittest.TestCase):
         inherited = json.loads((run / 'child-environment.json').read_text())
         self.assertEqual(Path(inherited['profile']), run / 'state/webview2')
         self.assertEqual(inherited['runtime'], 'inherited-runtime')
+        self.assertEqual(inherited['keyboardBoundary'], '0')
+        self.assertFalse(result['keyboardBoundaryRequested'])
+
+    def test_keyboard_observation_is_explicit_and_child_scoped(self):
+        child, result, run = self.invoke(mode='detail', keyboard=True)
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertTrue(result['keyboardBoundaryRequested'])
+        env = json.loads((run / 'child-environment.json').read_text())
+        self.assertEqual(env['keyboardBoundary'], '1')
+
+    def test_keyboard_observation_rejects_off_before_creating_run(self):
+        run = self.base / 'keyboard-off-not-created'
+        child = subprocess.run(['powershell', '-NoProfile', '-File', str(self.base / LAUNCHER.name),
+                                '-RunDirectory', str(run), '-Mode', 'off', '-KeyboardBoundaryTrace'],
+                               capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(child.returncode, 0)
+        self.assertFalse(run.exists())
 
     def test_explicit_runtime_is_checked_without_claiming_completion(self):
         child, result, run = self.invoke(runtime=True)

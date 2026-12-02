@@ -5,6 +5,12 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
     internal struct Row {
         public long qpc, costTicks; public ulong hwnd, foreground, focus, capture;
         public uint pid, tid, layer, message, messageTime, flags; public int x, y, leftDown; public uint mouseActivateResult;
+        // Computed properties add no fields to the native 88-byte layout.
+        public string keyBoundaryName { get {
+            if ((flags & 0x40000000u) == 0 || (message != 0x0100 && message != 0x0101 && message != 0x0104 && message != 0x0105 && message != 0x0087)) return null;
+            switch ((flags >> 8) & 3) { case 1: return "Escape"; case 2: return "Shift"; case 3: return "Enter"; default: return null; }
+        } }
+        public uint? dialogCodeResult { get { return layer == 4 && message == 0x0087 && keyBoundaryName != null ? (uint?)((flags >> 16) & 0x21ffu) : null; } }
     }
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     internal struct Status {
@@ -13,6 +19,8 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
     }
     [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
     internal static extern int AxTraceStart(System.IntPtr root, uint duration, int lowLevel);
+    [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    internal static extern int AxTraceStartKeys(System.IntPtr root, uint duration, int lowLevel, int keyBoundary);
     [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
     internal static extern int AxTraceAddWindow(System.IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("AxClickTrace.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
@@ -44,6 +52,7 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
     private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
     private readonly System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
     private readonly string path, mode, scriptId;
+    private readonly bool keyBoundaryEnabled;
     private readonly System.IntPtr rawBuffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(256);
     private readonly System.Collections.Generic.Queue<object> raw = new System.Collections.Generic.Queue<object>();
     private bool disposed, polling, nativeStarted, rawOwned, stopping, finalWebCaptured;
@@ -61,6 +70,7 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
     {
         string mode = System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_MODE") ?? "light";
         VerifyLauncherRuntime(view);
+        bool keyBoundaryEnabled=ReadKeyBoundaryOption(System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_KEYS"));
         if (mode == "off") return null;
         if (mode != "light" && mode != "detail") throw new System.InvalidOperationException("Invalid trace mode");
         string directory = System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_DIR");
@@ -68,9 +78,22 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
         if (!System.IO.Path.IsPathRooted(directory)) throw new System.InvalidOperationException("Trace output directory must be absolute");
         System.IO.Directory.CreateDirectory(directory);
         string module = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "dom-audit.js");
-        string scriptId=await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(System.IO.File.ReadAllText(module));
-        try { return new ClickTraceSession(host, view, directory, mode,scriptId); }
+        string audit=BuildAuditScript(System.IO.File.ReadAllText(module),keyBoundaryEnabled);
+        string scriptId=await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(audit);
+        try { return new ClickTraceSession(host, view, directory, mode,scriptId,keyBoundaryEnabled); }
         catch { view.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(scriptId); throw; }
+    }
+    internal static bool ReadKeyBoundaryOption(string value) {
+        if (value == null || value == "0") return false;
+        if (value == "1") return true;
+        throw new System.InvalidOperationException("Invalid diagnostic key boundary option");
+    }
+    internal static string BuildAuditScript(string source, bool enabled) {
+        const string marker="/*AX_CLICK_TRACE_KEYS*/false";
+        int at=source.IndexOf(marker,System.StringComparison.Ordinal);
+        if(at<0 || source.IndexOf(marker,at+marker.Length,System.StringComparison.Ordinal)>=0)
+            throw new System.InvalidOperationException("Diagnostic observer option marker is missing or ambiguous");
+        return source.Replace(marker,enabled ? "true" : "false");
     }
     private static void VerifyLauncherRuntime(Microsoft.Web.WebView2.WinForms.WebView2 view)
     {
@@ -109,9 +132,10 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
             else System.IO.File.Move(temporary,destination);
         }
     }
-    private ClickTraceSession(System.Windows.Forms.Form host, Microsoft.Web.WebView2.WinForms.WebView2 view, string directory, string mode,string scriptId)
+    private ClickTraceSession(System.Windows.Forms.Form host, Microsoft.Web.WebView2.WinForms.WebView2 view, string directory, string mode,string scriptId,bool keyBoundaryEnabled)
     {
         this.host = host; this.view = view; this.mode = mode; this.scriptId=scriptId;
+        this.keyBoundaryEnabled=keyBoundaryEnabled;
         var routingFlags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var routingAppliedField = host.GetType().GetField("hostInputProcessingApplied", routingFlags);
         var routingRequestedField = host.GetType().GetField("hostInputProcessing", routingFlags);
@@ -127,6 +151,9 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
         Emit(new {kind="start", schemaVersion=9, mode=mode, qpcFrequency=System.Diagnostics.Stopwatch.Frequency,
             runtime=view.CoreWebView2.Environment.BrowserVersionString, pid=System.Diagnostics.Process.GetCurrentProcess().Id,
             hostInputProcessing=routingApplied, hostInputProcessingRequested=routingRequested, inputRoutingFallback=routingFallback,
+            keyBoundaryObservation=new {requested=keyBoundaryEnabled,domConfigured=keyBoundaryEnabled,nativeRequested=keyBoundaryEnabled&&mode=="detail",
+                allowlist=new[]{"Escape","Shift","Enter"},globalKeyboardHook=false,compositionContents=false,
+                interpretation="Opt-in allowlisted key message boundaries only. Queue/window callbacks do not identify an internal cause or prove physical keyboard delivery."},
             routingEvidence=new {appliedObserved=routingApplied.HasValue,requestedObserved=routingRequested.HasValue,fallbackObserved=routingFallbackObserved},
             osVersion=System.Environment.OSVersion.Version.ToString(),
             sdkVersion=typeof(Microsoft.Web.WebView2.Core.CoreWebView2).Assembly.GetName().Version.ToString(),
@@ -139,8 +166,9 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
         rawEligible=OwnForeground(); activationTick=System.Environment.TickCount;
         if (mode == "detail") {
             try {
-                int result = AxTraceStart(host.Handle, 300000, 1); nativeStarted = result == 0;
-                Emit(new {kind="native_start", error=result, started=nativeStarted});
+                int result = keyBoundaryEnabled ? AxTraceStartKeys(host.Handle, 300000, 1, 1) : AxTraceStart(host.Handle, 300000, 1); nativeStarted = result == 0;
+                Emit(new {kind="native_start", error=result, started=nativeStarted,keyBoundaryApplied=keyBoundaryEnabled&&nativeStarted,
+                    keyBoundaryCoverage="target_message_callbacks_only_no_global_keyboard_hook"});
                 if (nativeStarted) Discover();
             } catch(System.Exception e) { Emit(new {kind="native_unavailable",hresult=e.HResult,coverage="unsupported"}); }
         }
@@ -295,6 +323,7 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
         UnregisterHotKey(Handle,MarkKey); UnregisterHotKey(Handle,StopKey);
         Emit(new {kind="stop",rawReleased=rawReleased,rawDropped=rawDropped,rawFailures=rawFailures,writerDropped=writerDropped,writerFailed=writerFailed});
         finalSummary=json.Serialize(new {schemaVersion=9,kind="stop",elapsedMs=elapsed.ElapsedMilliseconds,mode=mode,
+            keyBoundaryRequested=keyBoundaryEnabled,
             reason=fileLimitReached!=0?"file_limit":writerFailed!=0?"writer_failed":elapsed.ElapsedMilliseconds>=300000?"deadline":"user_or_host_stop",
             native=finalNative,rawReleased=rawReleased,rawDropped=rawDropped,rawFailures=rawFailures,rawPreActivationRejected=rawPreActivationRejected,
             finalWebCaptured=finalWebCaptured,lastWebSnapshotReceivedQpc=lastWebSnapshotReceivedQpc,

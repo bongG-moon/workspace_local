@@ -20,9 +20,14 @@ MESSAGES = {
     0x21: 'WM_MOUSEACTIVATE', 0x6: 'WM_ACTIVATE', 0x7: 'WM_SETFOCUS',
     0x8: 'WM_KILLFOCUS', 0x215: 'WM_CAPTURECHANGED', 0x1f: 'WM_CANCELMODE',
     0x246: 'WM_POINTERDOWN', 0x247: 'WM_POINTERUP',
+    0x100: 'WM_KEYDOWN', 0x101: 'WM_KEYUP', 0x104: 'WM_SYSKEYDOWN',
+    0x105: 'WM_SYSKEYUP', 0x87: 'WM_GETDLGCODE',
 }
+KEY_MESSAGES = {0x100, 0x101, 0x104, 0x105, 0x87}
+KEY_NAMES = {1: 'Escape', 2: 'Shift', 3: 'Enter'}
+KEY_EVENTS = {'keydown', 'keyup'}
 WEB_EVENTS = {'pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup',
-              'click', 'gotpointercapture', 'lostpointercapture', 'focus', 'blur'}
+              'click', 'gotpointercapture', 'lostpointercapture', 'focus', 'blur', *KEY_EVENTS}
 ACTIVATION_RESULTS = {1: 'MA_ACTIVATE', 2: 'MA_ACTIVATEANDEAT',
                       3: 'MA_NOACTIVATE', 4: 'MA_NOACTIVATEANDEAT'}
 MESSAGE_TIME_SOURCES = {1: 'low_level_mouse_hook_time32', 2: 'removed_queue_message_time32',
@@ -42,6 +47,9 @@ WARNINGS = [
     'to another queued message. It is not the original time of a sent message.',
     'Mouse-activation returns are observed only in layer 4 for WM_MOUSEACTIVATE. '
     'They describe that activation decision, not proof of a particular later release delivery.',
+    'Opt-in key boundaries contain only Escape, Shift and Enter. Queue removal, '
+    'window hooks and DOM callbacks are separate observations, not an internal '
+    'cause or physical-key match. Missing key callbacks remain not observed.',
 ]
 
 
@@ -105,12 +113,23 @@ def activation_result(event):
     return None
 
 
+def key_boundary_name(event):
+    flags = event.get('flags')
+    if (event.get('message') in KEY_MESSAGES and event.get('layer') in (2, 3, 4)
+            and integer(flags) and flags <= 0xffffffff and flags & 0x40000000):
+        return KEY_NAMES.get((flags >> 8) & 3)
+    return None
+
+
 def timeline_rows(envelope, frequency):
     """No down/up matching. Yield only independently timed observations."""
     row = envelope['data']
     if row.get('kind') == 'native':
         for event in row.get('rows', []) if isinstance(row.get('rows'), list) else []:
             if native_key(event) is None or event['message'] not in MESSAGES or not integer(event.get('qpc')):
+                continue
+            key_name = key_boundary_name(event)
+            if event['message'] in KEY_MESSAGES and key_name is None:
                 continue
             value = {key: event[key] for key in ('qpc', 'hwnd', 'pid', 'tid', 'layer', 'messageTime',
                      'flags', 'focus', 'capture', 'foreground', 'leftDown', 'x', 'y')
@@ -121,6 +140,13 @@ def timeline_rows(envelope, frequency):
             activation = activation_result(event)
             if activation is not None:
                 value.update(mouseActivateResult=activation, mouseActivateResultName=ACTIVATION_RESULTS[activation])
+            if key_name is not None:
+                value['keyBoundaryName'] = key_name
+                value.pop('x', None)
+                value.pop('y', None)
+                value['flags'] = event['flags'] & (0x40000301 | (0x21ff0000 if event['layer'] == 4 and event['message'] == 0x87 else 0))
+                if event['layer'] == 4 and event['message'] == 0x87:
+                    value['dialogCodeResult'] = (event['flags'] >> 16) & 0x21ff
             yield value
     elif row.get('kind') == 'web' and isinstance(row.get('sample'), dict):
         sample = row['sample']
@@ -132,6 +158,8 @@ def timeline_rows(envelope, frequency):
         for event in sample.get('events', []) if isinstance(sample.get('events'), list) else []:
             if (not isinstance(event, dict) or not isinstance(event.get('kind'), str)
                 or event['kind'] not in WEB_EVENTS or not number(event.get('observedMs'))):
+                continue
+            if event['kind'] in KEY_EVENTS and event.get('key') not in KEY_NAMES.values():
                 continue
             aligned = midpoint + event['observedMs'] - now
             if not number(aligned):
@@ -148,6 +176,8 @@ def timeline_rows(envelope, frequency):
             value.update(source='web', kind=event['kind'], sentQpc=sent, receivedQpc=received,
                          sampleNow=now, observedNativeMs=aligned,
                          clockUncertaintyMs=uncertainty)
+            if event['kind'] in KEY_EVENTS:
+                value['key'] = event['key']
             if isinstance(sample.get('epoch'), str):
                 value['webEpoch'] = sample['epoch'][:96]
             yield value
@@ -159,6 +189,9 @@ def summarize(path):
     malformed, unaligned_web = 0, 0
     identity = final_health = None
     frequency = None
+    native_keys, web_keys = Counter(), Counter()
+    key_requested = dom_configured = native_requested = native_applied = dom_enabled = None
+    composition_epochs = {}
     for envelope in records(path):
         if envelope is None:
             malformed += 1
@@ -170,6 +203,14 @@ def summarize(path):
             candidate = row.get('qpcFrequency')
             if integer(candidate) and candidate > 0:
                 frequency = candidate
+            key_options = row.get('keyBoundaryObservation')
+            if isinstance(key_options, dict):
+                key_requested = key_options.get('requested') if type(key_options.get('requested')) is bool else None
+                dom_configured = key_options.get('domConfigured') if type(key_options.get('domConfigured')) is bool else None
+                native_requested = key_options.get('nativeRequested') if type(key_options.get('nativeRequested')) is bool else None
+        elif kind == 'native_start':
+            value = row.get('keyBoundaryApplied')
+            native_applied = value if type(value) is bool else None
         elif kind == 'native_target':
             if len(targets) < MAX_TARGETS:
                 targets.append(bounded_metadata(row, omitted))
@@ -188,6 +229,22 @@ def summarize(path):
                 items = sample.get('events', []) if isinstance(sample, dict) else []
                 if sample is not None and not isinstance(sample, dict) or row.get('rows'):
                     bad = True
+                options = sample.get('keyBoundary') if isinstance(sample, dict) else None
+                if isinstance(options, dict):
+                    value = options.get('enabled')
+                    if type(value) is bool:
+                        dom_enabled = value
+                    if value is True:
+                        epoch = sample.get('epoch')
+                        epoch = epoch[:96] if isinstance(epoch, str) else 'unknown_epoch'
+                        if epoch not in composition_epochs and len(composition_epochs) >= MAX_TARGETS:
+                            omitted['compositionEpochs'] += 1
+                        else:
+                            counts = composition_epochs.setdefault(epoch, [0, 0])
+                            for i, name in enumerate(('compositionStarts', 'compositionEnds')):
+                                count = options.get(name)
+                                if integer(count):
+                                    counts[i] = max(counts[i], count)
             else:
                 items = row.get('rows', [])
             if not isinstance(items, list):
@@ -199,6 +256,12 @@ def summarize(path):
                         bad = True
                         continue
                     layer, message, pid = key
+                    if message in KEY_MESSAGES:
+                        name = key_boundary_name(event)
+                        if name is None:
+                            omitted['invalidKeyBoundaryRows'] += 1
+                            continue
+                        native_keys[layer, message, name] += 1
                     increment(native, (layer, message), omitted, 'nativeCounterRows')
                     increment(pids, (pid, layer), omitted, 'processCounterRows')
                     if layer in (2, 3, 4) and integer(event.get('hwnd')):
@@ -223,6 +286,11 @@ def summarize(path):
                     if not isinstance(event, dict) or not isinstance(event.get('kind'), str) or len(event['kind']) > 64:
                         bad = True
                         continue
+                    if event['kind'] in KEY_EVENTS:
+                        if event.get('key') not in KEY_NAMES.values():
+                            omitted['nonAllowlistedKeyEvents'] += 1
+                            continue
+                        web_keys[event['kind'], event['key']] += 1
                     increment(web, event['kind'], omitted, 'webCounterRows')
                     sent, received = row.get('sentQpc'), row.get('receivedQpc')
                     if (event['kind'] in WEB_EVENTS and not
@@ -287,6 +355,17 @@ def summarize(path):
                 crossProcessWindowProcedureCoverage='observed_for_listed_messages' if foreign_callbacks else 'not_observed_or_unsupported',
                 releaseDeliveryVerdict='requires_per_input_review_not_counter_subtraction',
                 finalHealth=final_health, stop=stop,
+                keyBoundary=dict(requested=key_requested, domConfigured=dom_configured,
+                    nativeRequested=native_requested, nativeApplied=native_applied, domEnabledObserved=dom_enabled,
+                    nativeCoverage='allowlisted_callbacks_observed' if native_keys else 'not_observed_or_unsupported',
+                    domCoverage='allowlisted_events_observed' if web_keys else 'not_observed',
+                    native=[dict(layer=l, message=hex(m), messageName=MESSAGES[m], key=k, count=n)
+                            for (l, m, k), n in sorted(native_keys.items())],
+                    web=[dict(kind=e, key=k, count=n) for (e, k), n in sorted(web_keys.items())],
+                    compositionStarts=sum(v[0] for v in composition_epochs.values()),
+                    compositionEnds=sum(v[1] for v in composition_epochs.values()),
+                    compositionCountMeaning='Cumulative maxima per retained document epoch; missing epochs are not zero activity.',
+                    contentsCollected=False, interpretation='Separate message/DOM observations, not click counts or an internal cause. Missing callbacks are not a failed key delivery verdict.'),
                 windowMessageCoverage=windows, nativeMessageTimeSources=MESSAGE_TIME_SOURCES,
                 coverageWarnings=WARNINGS, markedTimelines=timelines,
                 timelineClock='native_qpc_with_per_web_collection_bracket' if frequency else 'unavailable_no_valid_qpc_frequency',

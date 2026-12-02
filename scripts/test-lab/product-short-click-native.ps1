@@ -25,6 +25,6 @@ foreach($relative in @('deploy/Workspace.Desktop.cs','local_app/web/app.js','loc
 $baseCommit=(& git -C $repo rev-parse HEAD).Trim()
 & git -C $repo diff --quiet -- deploy/Workspace.Desktop.cs
 $hostChangedFromHead=$LASTEXITCODE -eq 1
-[IO.File]::WriteAllText((Join-Path $out 'product-build.json'),([ordered]@{format=1;productionHostCompiledWithoutTestRewrite=$true;productionHostChangedFromHEAD=$hostChangedFromHead;baseCommit=$baseCommit;parentTrayNotificationE2E=$false;sources=$sources}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $out 'product-build.json'),([ordered]@{format=1;productionHostCompiledWithoutTestRewrite=$true;productionHostChangedFromHEAD=$hostChangedFromHead;baseCommit=$baseCommit;parentTrayNotificationE2E=$false;keyboardTransitionScenario='explicit_opt_in_one_key_fresh_empty_idle_process';sources=$sources}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
 if($BuildOnly){Write-Output $exe;return}
 throw 'Build complete. Launch product-short-click-native.py with --output from the coordinating test session; arm only after observing its owned window.'

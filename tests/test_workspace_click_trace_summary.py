@@ -171,6 +171,77 @@ class ClickTraceSummaryTests(unittest.TestCase):
         self.assertEqual(result['markedTimelines'][0]['events'], [])
         self.assertEqual(result['crossProcessWindowProcedureCoverage'], 'not_observed_or_unsupported')
 
+    def test_opt_in_key_boundaries_are_separate_from_mouse_click_counts(self):
+        escape = 0x40000101
+        enter_result = 0x40000301 | (0x2004 << 16)
+        result = self.summarize([
+            record('start', pid=1, qpcFrequency=1000000, keyBoundaryObservation={
+                'requested': True, 'domConfigured': True, 'nativeRequested': True}),
+            record('native_start', keyBoundaryApplied=True), record('user_mark'),
+            record('native', rows=[native(0x100, flags=escape), native(0x101, flags=escape),
+                                  native(0x87, layer=4, flags=enter_result), native(0x201)]),
+            record('web', sentQpc=1000000, receivedQpc=1002000, sample={'now': 10, 'epoch': 'one',
+                'keyBoundary': {'enabled': True, 'compositionStarts': 2, 'compositionEnds': 1},
+                'events': [{'kind': 'keydown', 'key': 'Escape', 'observedMs': 9},
+                           {'kind': 'keyup', 'key': 'Escape', 'observedMs': 10},
+                           {'kind': 'click', 'observedMs': 10}]}),
+            record('web', sample={'events': [], 'epoch': 'one',
+                'keyBoundary': {'enabled': True, 'compositionStarts': 2, 'compositionEnds': 2}}),
+        ])
+        keys = result['keyBoundary']
+        self.assertTrue(keys['requested'])
+        self.assertTrue(keys['nativeApplied'])
+        self.assertTrue(keys['domEnabledObserved'])
+        self.assertEqual(keys['nativeCoverage'], 'allowlisted_callbacks_observed')
+        self.assertEqual(sum(v['count'] for v in keys['native']), 3)
+        self.assertEqual(sum(v['count'] for v in keys['web']), 2)
+        self.assertEqual((keys['compositionStarts'], keys['compositionEnds']), (2, 2))
+        self.assertEqual(result['web']['click'], 1)
+        self.assertEqual(result['raw'], {})
+        dlg = next(e for e in result['markedTimelines'][0]['events'] if e.get('message') == '0x87')
+        self.assertEqual(dlg['keyBoundaryName'], 'Enter')
+        self.assertEqual(dlg['dialogCodeResult'], 0x2004)
+        self.assertNotIn('x', dlg)
+        self.assertNotIn('lostClicks', result)
+
+    def test_missing_key_rows_remain_unobserved_with_unknown_legacy_settings(self):
+        legacy = self.summarize([record('start', pid=1)])['keyBoundary']
+        self.assertIsNone(legacy['requested'])
+        self.assertIsNone(legacy['nativeApplied'])
+        self.assertIsNone(legacy['domEnabledObserved'])
+        enabled = self.summarize([record('start', pid=1, keyBoundaryObservation={
+            'requested': True, 'nativeRequested': True}),
+            record('native_start', keyBoundaryApplied=True)])['keyBoundary']
+        self.assertEqual(enabled['nativeCoverage'], 'not_observed_or_unsupported')
+        self.assertEqual(enabled['domCoverage'], 'not_observed')
+        self.assertNotIn('failed', enabled)
+        self.assertEqual(enabled['native'], [])
+
+    def test_unapproved_key_payloads_are_not_reproduced_in_summary(self):
+        result = self.summarize([
+            record('start', pid=1, qpcFrequency=1000000), record('user_mark'),
+            record('native', rows=[native(0x100, flags=0, keyBoundaryName='private-secret'),
+                                  native(0x100, flags=0x40000201, keyBoundaryName='private-secret', x=123, y=456)]),
+            record('web', sentQpc=1000000, receivedQpc=1002000, sample={'now': 10, 'events': [
+                {'kind': 'keydown', 'key': 'private-secret', 'observedMs': 9},
+                {'kind': 'keyup', 'key': ['private-secret'], 'observedMs': 9},
+                {'kind': 'keydown', 'key': 'Enter', 'code': 'private-secret', 'data': 'private-secret', 'observedMs': 10}]}),
+        ])
+        self.assertNotIn('private-secret', json.dumps(result))
+        self.assertEqual(result['keyBoundary']['native'][0]['key'], 'Shift')
+        self.assertEqual(result['web'], {'keydown': 1})
+        omitted = result['summaryLimits']['omitted']
+        self.assertEqual(omitted['invalidKeyBoundaryRows'], 1)
+        self.assertEqual(omitted['nonAllowlistedKeyEvents'], 2)
+
+    def test_composition_counts_are_bounded_across_document_recreation(self):
+        result = self.summarize([record('web', sample={'epoch': str(i), 'events': [],
+            'keyBoundary': {'enabled': True, 'compositionStarts': 2, 'compositionEnds': 1}})
+            for i in range(summary.MAX_TARGETS + 7)])
+        self.assertEqual(result['keyBoundary']['compositionStarts'], summary.MAX_TARGETS * 2)
+        self.assertEqual(result['keyBoundary']['compositionEnds'], summary.MAX_TARGETS)
+        self.assertEqual(result['summaryLimits']['omitted']['compositionEpochs'], 7)
+
 
 if __name__ == '__main__':
     unittest.main()
