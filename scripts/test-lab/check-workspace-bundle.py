@@ -40,6 +40,8 @@ expected.update({'local_app/drafts.py', 'local_app/idle_connections.py', 'local_
                  'local_app/web/archived-tasks.js', 'local_app/web/archived-tasks.css'})
 expected.update({'local_app/appearance.py', 'local_app/managed_launcher.py',
                  'local_app/web/appearance.js', 'local_app/web/appearance.css'})
+expected.update({'local_app/input_compatibility.py', 'local_app/web/input-compatibility.js',
+                 'local_app/web/input-compatibility.css', 'docs/REV3_CLICK_COMPATIBILITY_20261202.md'})
 expected.add('local_app/web/focus-navigation.js')
 expected.update({'local_app/web/conversation-nav.js', 'local_app/web/conversation-nav.css'})
 expected.add('local_app/layout_preferences.py')

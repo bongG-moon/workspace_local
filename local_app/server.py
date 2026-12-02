@@ -140,9 +140,11 @@ class LocalApp:
         self.state.mkdir(parents=True, exist_ok=True)
         from .appearance import Appearance
         from .layout_preferences import LayoutPreferences
+        from .input_compatibility import InputCompatibility
         from .managed_launcher import entry_details
         self.appearance = Appearance(state)
         self.layout_preferences = LayoutPreferences(state)
+        self.input_compatibility = InputCompatibility(state)
         self.extensions = ExtensionHost(state)
         from .extension_tasks import ExtensionTasks
         self.extension_tasks = ExtensionTasks(self)
@@ -1181,6 +1183,17 @@ class LocalApp:
         result['connection'] = connection
         return result
 
+    def input_compatibility_state(self):
+        window = self._desktop_window
+        snapshot = getattr(window, 'input_compatibility_state', None)
+        return snapshot() if callable(snapshot) else None
+
+    def input_compatibility_snapshot(self):
+        return self.input_compatibility.snapshot(self.input_compatibility_state())
+
+    def configure_input_compatibility(self, value):
+        return self.input_compatibility.configure(value, self.input_compatibility_state())
+
     def bootstrap(self):
         extension_catalog = self.extensions.snapshot()
         with self.lock:
@@ -1216,6 +1229,7 @@ class LocalApp:
                     "upgradeWarning": self.upgrade.warning,
                     "appearance": self.appearance.snapshot(),
                     "layout": self.layout_preferences.snapshot(),
+                    "inputCompatibility": self.input_compatibility_snapshot(),
                     "extensions": extension_catalog['extensions'],
                     "extensionWarnings": extension_catalog['warnings'],
                     "launcher": self.launcher_details,
@@ -4074,6 +4088,8 @@ class Handler(BaseHTTPRequestHandler):
                     int(query.get('offset', ['0'])[0]), int(query.get('limit', ['50'])[0])))
             if route.path == "/api/appearance":
                 return self.reply(app.appearance.snapshot())
+            if route.path == '/api/input-compatibility':
+                return self.reply(app.input_compatibility_snapshot())
             if route.path == "/api/bootstrap":
                 return self.reply(app.bootstrap())
             if route.path == '/api/extensions':
@@ -4262,6 +4278,8 @@ class Handler(BaseHTTPRequestHandler):
                       "/productivity.js": ("productivity.js", "text/javascript; charset=utf-8"),
                       "/palette.js": ("palette.js", "text/javascript; charset=utf-8"),
                       "/layout.js": ("layout.js", "text/javascript; charset=utf-8"),
+                      "/input-compatibility.js": ("input-compatibility.js", "text/javascript; charset=utf-8"),
+                      "/input-compatibility.css": ("input-compatibility.css", "text/css; charset=utf-8"),
                       "/productivity.css": ("productivity.css", "text/css; charset=utf-8"),
                       "/review.css": ("review.css", "text/css; charset=utf-8"),
                       "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -4582,6 +4600,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(app.configure_appearance(data['theme']))
         if route == '/api/layout':
             return self.reply(app.layout_preferences.configure(data))
+        if route == '/api/input-compatibility':
+            return self.reply(app.configure_input_compatibility(data))
         if route == '/api/launcher/prepare':
             if data:
                 raise ValueError('실행기 준비 요청을 확인해 주세요.')
@@ -4883,7 +4903,8 @@ def main():
         return True
     window = DesktopHost(app.notifier, url, args.state, on_close=quit_from_tray,
                          on_event=app.ui_health.native, admin_api_bridge=app.execution_mode == 'administrator',
-                         appearance=app.appearance.snapshot()['theme'])
+                         appearance=app.appearance.snapshot()['theme'],
+                         host_input_processing=app.input_compatibility.startup_enabled)
     def reopen():
         app.app_updates.check(startup=True)
         result = window.open()

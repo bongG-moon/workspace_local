@@ -264,13 +264,76 @@ internal static class WorkspaceAppearance
     internal static int ColorRef(Color color) { return color.R | color.G << 8 | color.B << 16; }
 }
 
+internal static class WorkspaceInputEnvironment
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+    private static string Architecture(ushort machine)
+    { return machine == 0x8664 ? "x64" : machine == 0xAA64 ? "arm64" : machine == 0x014c ? "x86" : null; }
+    // Read-only, bounded build identity for diagnostics, never route admission.
+    // Missing evidence must not be replaced with an inferred Windows version.
+    internal static Dictionary<string, object> Snapshot(string runtime)
+    {
+        var result = new Dictionary<string, object> {
+            { "productName", null }, { "editionId", null }, { "displayVersion", null },
+            { "buildNumber", null }, { "ubr", null },
+            { "process64Bit", Environment.Is64BitProcess },
+            { "processArchitecture", null }, { "osArchitecture", null },
+            { "sdkAssemblyVersion", null }, { "sdkFileVersion", null },
+            { "runtimeVersion", runtime }
+        };
+        try
+        {
+            ushort processMachine, nativeMachine;
+            if (IsWow64Process2(GetCurrentProcess(), out processMachine, out nativeMachine))
+            {
+                result["osArchitecture"] = Architecture(nativeMachine);
+                result["processArchitecture"] = Architecture(processMachine == 0 ? nativeMachine : processMachine);
+            }
+        }
+        catch { /* Older systems retain unknown architecture rather than guessing. */ }
+        try
+        {
+            using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", false))
+            {
+                if (key != null)
+                {
+                    foreach (var pair in new[] {
+                        new[] { "ProductName", "productName" }, new[] { "EditionID", "editionId" },
+                        new[] { "DisplayVersion", "displayVersion" }, new[] { "CurrentBuildNumber", "buildNumber" }
+                    })
+                    {
+                        var value = key.GetValue(pair[0]) as string;
+                        if (value != null && value.Length <= 128) result[pair[1]] = value;
+                    }
+                    var ubr = key.GetValue("UBR");
+                    if (ubr is int && (int)ubr >= 0) result["ubr"] = (int)ubr;
+                }
+            }
+        }
+        catch { /* Leave unknown fields null; do not block the standard route. */ }
+        try
+        {
+            var assembly = typeof(CoreWebView2Environment).Assembly;
+            result["sdkAssemblyVersion"] = assembly.GetName().Version.ToString();
+            result["sdkFileVersion"] = FileVersionInfo.GetVersionInfo(assembly.Location).FileVersion;
+        }
+        catch { /* A missing SDK identity cannot qualify an environment. */ }
+        return result;
+    }
+
+}
+
 internal sealed class DesktopWindow : Form
 {
     private readonly Uri home;
     private readonly string profile;
     private readonly bool background;
     private readonly bool adminApiBridge;
-    // Opt-in field trial. Keep the established routing unless explicitly requested.
+    // The parent sends the resolved app preference; diagnostics retain explicit modes.
     private readonly bool hostInputProcessing;
     private bool hostInputProcessingApplied;
     private bool userDataFolderVerified;
@@ -547,6 +610,9 @@ internal sealed class DesktopWindow : Form
             if (!userDataFolderVerified)
                 throw new InvalidOperationException("WebView2 user data folder differs from the app-owned profile.");
             if (exiting) return;
+            // Record the actual loaded environment once. It does not override
+            // the parent's startup choice or change the controller's route.
+            var inputEnvironment = WorkspaceInputEnvironment.Snapshot(runtimeVersion);
             stage = "control_creation";
             CancelEventPoll();
             if (view != null) { Controls.Remove(view); view.Dispose(); }
@@ -558,9 +624,9 @@ internal sealed class DesktopWindow : Form
             hostInputProcessingApplied = false;
             if (hostInputProcessing)
             {
-                // Use the supported opt-in host routing; no synthetic input replay.
+                // Use the supported host routing; no synthetic input replay.
                 // Unsupported runtimes must report initialization failure, not silently
-                // claim this trial mode was applied while using the default path.
+                // claim this mode was applied while using the default path.
                 var controllerOptions = environment.CreateCoreWebView2ControllerOptions();
                 controllerOptions.AllowHostInputProcessing = true;
                 if (!controllerOptions.AllowHostInputProcessing)
@@ -641,7 +707,8 @@ internal sealed class DesktopWindow : Form
             {
                 DesktopProgram.Emit(new { type = "ready", pid = Process.GetCurrentProcess().Id,
                     hwnd = Handle.ToInt64(), runtime = runtimeVersion, notificationCards = true,
-                    hostInputProcessing = hostInputProcessingApplied, userDataFolderVerified = userDataFolderVerified,
+                    hostInputProcessing = hostInputProcessingApplied,
+                    userDataFolderVerified = userDataFolderVerified, inputEnvironment = inputEnvironment,
                     osVersion = Environment.OSVersion.Version.ToString() });
                 started = true;
             }

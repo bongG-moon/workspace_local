@@ -47,7 +47,7 @@
       if(url.origin===location.origin&&url.pathname==='/api/session'&&row.startTime>=trial.at)trial.sessionReads.push({id:url.searchParams.get('id'),startTime:row.startTime,duration:row.duration});
     }
   });resources.observe({type:'resource',buffered:false});
-  const regressionState=()=>({...state(),documentFocused:document.hasFocus(),focusedId:document.activeElement?.id||null,promptExpected:document.getElementById('prompt').value==='ax0',promptLength:document.getElementById('prompt').value.length,
+  const regressionState=()=>({...state(),documentFocused:document.hasFocus(),focusedId:document.activeElement?.id||null,focusedTarget:key(document.activeElement),promptExpected:document.getElementById('prompt').value==='ax0',promptLength:document.getElementById('prompt').value.length,
     order:[...document.querySelectorAll('#sessions [data-session-id]')].map(e=>e.dataset.sessionId),dragActive:!!sessionPointerDrag?.active,
     selectedFixtureText:!!document.getElementById('native-drag-text')&&getSelection()?.toString()==='NATIVE DRAG TEXT',
     customDropCount,customDropMatches,

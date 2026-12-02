@@ -26,6 +26,8 @@ $files = @(
     'local_app\web\attachment-storage.js', 'local_app\web\attachment-storage.css',
     'local_app\web\archived-tasks.js', 'local_app\web\archived-tasks.css',
     'local_app\appearance.py', 'local_app\layout_preferences.py', 'local_app\managed_launcher.py', 'local_app\web\appearance.js', 'local_app\web\appearance.css',
+    'local_app\input_compatibility.py', 'local_app\web\input-compatibility.js', 'local_app\web\input-compatibility.css',
+    'docs\REV3_CLICK_COMPATIBILITY_20261202.md',
     'local_app\extensions.py', 'local_app\extension_install.py', 'local_app\extension_open_client.py', 'local_app\web\extensions.js', 'local_app\web\extensions.css', 'local_app\web\extension-import.js',
     'local_app\extension_tasks.py', 'local_app\llm_usage.py', 'local_app\llm_usage_config.py', 'local_app\web\llm-usage.js', 'local_app\web\llm-usage.css', 'docs\LLM_USAGE.md',
     'local_app\registration.py', 'local_app\web\registration.js', 'local_app\web\registration.css', 'docs\APP_REGISTRATION.md',

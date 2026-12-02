@@ -14,6 +14,7 @@ import unicodedata
 
 from .ui_health import NATIVE_EVENTS, native_failure_fields
 from .attention import DEFAULT_REQUEST_SUMMARY, clean_summary
+from .input_compatibility import environment_override, input_environment
 
 
 class DesktopError(OSError):
@@ -52,17 +53,27 @@ def desktop_environment(profile, source=None):
 
 class DesktopHost:
     def __init__(self, notifier, url, state, *, background=False, on_close=None, popen=subprocess.Popen,
-                 on_event=None, admin_api_bridge=False, appearance='light'):
+                 on_event=None, admin_api_bridge=False, appearance='light', host_input_processing=None):
         if not isinstance(appearance, str) or appearance not in {'light', 'dark', 'system'}:
             raise ValueError('Invalid appearance')
+        if host_input_processing is not None and type(host_input_processing) is not bool:
+            raise ValueError('Invalid host input processing choice')
         self.notifier, self.url = notifier, url
         self.profile = str((Path(state).resolve() / 'webview2').resolve())
         self.background, self.on_close, self.popen = background, on_close, popen
         self.lock = threading.RLock()
         self.process = None
         self.admin_api_bridge = admin_api_bridge
-        # Process-local trial switch only. No persistent Windows/profile setting.
-        self.host_input_processing = os.environ.get('AX_WORKSPACE_INPUT_COMPATIBILITY') == '1'
+        # A process-local trial switch still takes precedence over the app-owned
+        # startup choice. Saving a preference cannot mutate this controller.
+        override = environment_override()
+        self.host_input_processing = (override if override is not None else
+                                      host_input_processing if host_input_processing is not None else False)
+        self._input_evidence = None
+        # The host currently reports applied input/profile facts only at its
+        # initial ready. Recovery can recreate a controller without a new ready,
+        # so any window failure retires these facts for this app launch.
+        self._input_evidence_invalidated = False
         self.appearance = appearance
         self.reader = None
         self.responses = queue.Queue(maxsize=32)
@@ -88,6 +99,17 @@ class DesktopHost:
             return bool(not self.closed and self._notification_capable
                         and self.process is not None and self.process.poll() is None
                         and self.reader is not None and self.reader.is_alive())
+
+    def input_compatibility_state(self):
+        # Do not wait on open()'s command lock from an HTTP/bootstrap request.
+        # Publish one immutable evidence object only after ready was validated.
+        process, reader, evidence = self.process, self.reader, self._input_evidence
+        if (self._input_evidence_invalidated or self.closed or process is None or reader is None or not reader.is_alive()
+                or process.poll() is not None or not evidence or evidence['pid'] != process.pid
+                or self.process is not process):
+            return {'ready': False, 'applied': None, 'profileVerified': None, 'environment': {}}
+        return {'ready': True, 'applied': evidence['applied'],
+                'profileVerified': evidence['profileVerified'], 'environment': dict(evidence['environment'])}
 
     def _clear_notification(self, process):
         with self.notification_lock:
@@ -172,6 +194,9 @@ class DesktopHost:
                 # Queue technical diagnostics before waking open(): an error
                 # makes the caller dispose the host immediately.
                 if process is self.process:
+                    if kind in {'process_failed', 'navigation_failed', 'error'}:
+                        self._input_evidence_invalidated = True
+                        self._input_evidence = None
                     self.last_event = kind
                     self._diagnostic(process, event)
                 if kind in {'ready', 'ack', 'error'}:
@@ -183,6 +208,8 @@ class DesktopHost:
         except (OSError, ValueError, queue.Full):
             pass
         finally:
+            if process is self.process:
+                self._input_evidence = None
             self._diagnostic(process, {'type': 'exited'})
             self._clear_notification(process)
             try:
@@ -312,6 +339,7 @@ class DesktopHost:
                 applied = ready.get('hostInputProcessing', False)
                 if type(applied) is not bool:
                     raise DesktopError()
+                environment = input_environment(ready.get('inputEnvironment'))
                 if applied != self.host_input_processing or ready.get('inputRoutingFallback') is not None:
                     # Comparisons are strict. Older hosts may omit the field only
                     # on the default route; no fallback is requested or accepted.
@@ -329,6 +357,18 @@ class DesktopHost:
                 self.presentation['runtime'] = str(ready.get('runtime', ''))[:100]
                 self.presentation['inputRouting'] = 'host' if applied else 'default'
                 self.presentation['userDataFolderVerified'] = ready.get('userDataFolderVerified')
+                # Facts are optional for legacy hosts. A mismatched loaded
+                # Runtime cannot authorize a new persistent input selection.
+                if environment['runtimeVersion'] != ready.get('runtime'):
+                    environment['runtimeVersion'] = None
+                self._input_evidence = None if self._input_evidence_invalidated else {
+                    'pid': self.process.pid,
+                    # Legacy omission is startup-compatible, not proof of a
+                    # particular current route for the preference UI.
+                    'applied': ready.get('hostInputProcessing'),
+                    'profileVerified': ready.get('userDataFolderVerified'),
+                    'environment': environment,
+                }
                 with self.notification_lock:
                     self._notification_capable = ready.get('notificationCards') is True
                 return {'ok': True, 'action': 'opened', **self.presentation}
@@ -339,6 +379,7 @@ class DesktopHost:
                 raise DesktopError() from exc
 
     def _dispose(self):
+        self._input_evidence = None
         process, reader = self.process, self.reader
         with self.notification_lock:
             self._notification_capable = False

@@ -53,6 +53,8 @@ if mode != 'legacy_profile':
 if mode == 'input_override':
  ready.update(json.loads(sys.argv[3]))
 print(json.dumps(ready), flush=True)
+if mode == 'failure_after_ready':
+ print(json.dumps({'type':'process_failed'}), flush=True)
 for line in sys.stdin:
  request=json.loads(line)
  with open(sys.argv[2], 'a', encoding='utf-8') as record:
@@ -107,14 +109,15 @@ class NativeWindowTests(unittest.TestCase):
         patcher = patch('local_app.native_window.desktop_executable', return_value=self.binary)
         patcher.start(); self.addCleanup(patcher.stop)
 
-    def input_route_host(self, value, *, mode='ok', reply=None):
+    def input_route_host(self, value, *, mode='ok', reply=None, choice=None):
         self.mode, self.input_reply = mode, reply
         with patch.dict(os.environ):
             if value is None:
                 os.environ.pop('AX_WORKSPACE_INPUT_COMPATIBILITY', None)
             else:
                 os.environ['AX_WORKSPACE_INPUT_COMPATIBILITY'] = value
-            host = DesktopHost(self.notifier, self.url, self.root, popen=self.host.popen)
+            host = DesktopHost(self.notifier, self.url, self.root, popen=self.host.popen,
+                               host_input_processing=choice)
         self.addCleanup(host.close)
         return host
 
@@ -124,6 +127,27 @@ class NativeWindowTests(unittest.TestCase):
         config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
         self.assertIs(config['hostInputProcessing'], False)
         self.assertNotIn('allowInputRoutingFallback', config)
+
+    def test_app_default_route_is_explicit_and_not_gated_by_environment_metadata(self):
+        from local_app.input_compatibility import InputCompatibility
+        from tests.test_workspace_input_compatibility import ENVIRONMENT
+        choice = InputCompatibility(self.root, environment={})
+        self.assertTrue(choice.startup_enabled)
+        for environment in (ENVIRONMENT, {}, {**ENVIRONMENT, 'ubr': 6333},
+                            {**ENVIRONMENT, 'productName': 'Windows 11 Enterprise',
+                             'runtimeVersion': '159.0.0.1'},
+                            {**ENVIRONMENT, 'processArchitecture': 'arm64'}):
+            with self.subTest(environment=environment):
+                host = self.input_route_host(None, choice=choice.startup_enabled, mode='input_override', reply={
+                    'runtime': environment.get('runtimeVersion'), 'inputEnvironment': environment})
+                try:
+                    self.assertEqual('host', host.open()['inputRouting'])
+                    config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
+                    self.assertIs(config['hostInputProcessing'], True)
+                    self.assertNotIn('autoInputCompatibility', config)
+                    self.assertIs(host.input_compatibility_state()['applied'], True)
+                finally:
+                    host.close()
 
     def test_owned_profile_is_sent_only_to_child_without_changing_parent(self):
         with patch.dict(os.environ, {'WEBVIEW2_USER_DATA_FOLDER': str(self.root / 'other-profile'),
@@ -372,6 +396,121 @@ class NativeWindowTests(unittest.TestCase):
             if self.host._diagnostic_worker is not None:
                 self.host._diagnostic_worker.join(2)
         self.assertFalse(self.host._diagnostic_worker.is_alive())
+
+    def test_persistent_startup_choice_requires_boolean_and_process_override_wins(self):
+        for value in (1, 0, 'true', 'false', [], {}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                DesktopHost(self.notifier, self.url, self.root, host_input_processing=value)
+        for override, preferred, expected in ((None, True, True), (None, False, False),
+                                               ('1', False, True), ('0', True, False)):
+            with self.subTest(override=override, preferred=preferred), patch.dict(os.environ):
+                if override is None:
+                    os.environ.pop('AX_WORKSPACE_INPUT_COMPATIBILITY', None)
+                else:
+                    os.environ['AX_WORKSPACE_INPUT_COMPATIBILITY'] = override
+                host = DesktopHost(self.notifier, self.url, self.root,
+                                   host_input_processing=preferred, popen=self.host.popen)
+            try:
+                self.assertIs(expected, host.host_input_processing)
+                self.assertIsNone(host.input_compatibility_state()['applied'])
+                host.open()
+                self.assertIs(expected, host.input_compatibility_state()['applied'])
+                config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
+                self.assertIs(expected, config['hostInputProcessing'])
+            finally:
+                host.close()
+
+    def test_new_input_environment_uses_loaded_runtime_and_never_raw_unknown_fields(self):
+        environment = {'productName': 'Windows 10 Enterprise LTSC 2021', 'editionId': 'EnterpriseS',
+                       'displayVersion': '21H2', 'buildNumber': '19044', 'ubr': 6332,
+                       'process64Bit': True, 'processArchitecture': 'x64', 'osArchitecture': 'x64',
+                       'sdkAssemblyVersion': '1.0.4258.31', 'sdkFileVersion': '1.0.4258.31',
+                       'runtimeVersion': '158.0.4370.45', 'privatePath': 'PRIVATE'}
+        host = self.input_route_host(None, mode='input_override', reply={
+            'runtime': '158.0.4370.45', 'inputEnvironment': environment})
+        host.open()
+        state = host.input_compatibility_state()
+        self.assertIs(state['ready'], True)
+        self.assertIs(state['applied'], False)
+        self.assertIs(state['profileVerified'], True)
+        self.assertEqual('158.0.4370.45', state['environment']['runtimeVersion'])
+        self.assertNotIn('PRIVATE', json.dumps(state))
+        self.assertNotIn(host.profile, json.dumps(state))
+        self.assertNotIn(self.url, json.dumps(state))
+        state['environment']['runtimeVersion'] = 'modified'
+        self.assertEqual('158.0.4370.45', host.input_compatibility_state()['environment']['runtimeVersion'])
+        host.close()
+        self.assertIs(host.input_compatibility_state()['ready'], False)
+        self.assertIsNone(host.input_compatibility_state()['applied'])
+        mismatched = self.input_route_host(None, mode='input_override', reply={
+            'runtime': '159.0.0.1', 'inputEnvironment': environment})
+        mismatched.open()
+        self.assertIsNone(mismatched.input_compatibility_state()['environment']['runtimeVersion'])
+
+    def test_legacy_or_exited_host_cannot_claim_current_applied_evidence(self):
+        host = self.input_route_host(None, mode='legacy_input')
+        host.open()
+        self.assertTrue(host.input_compatibility_state()['ready'])
+        self.assertIsNone(host.input_compatibility_state()['applied'])
+        process = host.process
+        process.terminate(); process.wait(timeout=5)
+        state = host.input_compatibility_state()
+        self.assertFalse(state['ready'])
+        self.assertIsNone(state['applied'])
+        self.assertEqual({}, state['environment'])
+
+    def test_window_failures_retire_input_evidence_until_full_app_restart(self):
+        from local_app.input_compatibility import InputCompatibility
+        for failure in ('process_failed', 'navigation_failed', 'error'):
+            with self.subTest(failure=failure):
+                host = self.input_route_host(None)
+                host.open()
+                self.assertIs(host.input_compatibility_state()['applied'], False)
+                with host.lock:
+                    host._command('fixture_event', eventType=failure, notificationId='fixture')
+                state = host.input_compatibility_state()
+                self.assertFalse(state['ready'])
+                self.assertIsNone(state['applied'])
+                self.assertIsNone(state['profileVerified'])
+                self.assertEqual({}, state['environment'])
+                saved = self.root / 'input-compatibility.json'
+                saved.write_text('{"enabled":true}', encoding='utf-8')
+                preference = InputCompatibility(self.root, environment={})
+                self.assertFalse(preference.snapshot(state)['canEnable'])
+                self.assertIsNone(preference.snapshot(state)['applied'])
+                self.assertFalse(preference.configure({'enabled': False}, state)['enabled'])
+                # Successful page recovery/activation is not a new controller
+                # applied/profile acknowledgement and cannot restore admission.
+                with host.lock:
+                    host._command('fixture_event', eventType='loaded', notificationId='fixture')
+                self.assertEqual('activated', host.open()['action'])
+                self.assertFalse(host.input_compatibility_state()['ready'])
+                # Even reopening an owned child keeps the app-launch latch.
+                with host.lock:
+                    host._dispose()
+                self.assertEqual('opened', host.open()['action'])
+                self.assertFalse(host.input_compatibility_state()['ready'])
+                host.close()
+                restarted = self.input_route_host(None)
+                restarted.open()
+                self.assertIs(restarted.input_compatibility_state()['applied'], False)
+                restarted.close()
+
+    def test_failure_immediately_after_ready_cannot_publish_late_input_evidence(self):
+        host = self.input_route_host(None, mode='failure_after_ready')
+        host.open()
+        self.wait_for(lambda: host._input_evidence_invalidated)
+        self.assertFalse(host.input_compatibility_state()['ready'])
+        self.assertIsNone(host.input_compatibility_state()['applied'])
+
+    def test_retired_process_failure_cannot_invalidate_current_host_input_evidence(self):
+        self.host.open()
+        old = Mock()
+        old.stdout.readline.side_effect = [json.dumps({'type': 'process_failed'}) + '\n', '']
+        self.host._read(old, queue.Queue(maxsize=4))
+        self.assertFalse(self.host._input_evidence_invalidated)
+        self.assertTrue(self.host.input_compatibility_state()['ready'])
+        self.assertIs(self.host.input_compatibility_state()['applied'], False)
 
     def test_slow_diagnostics_use_one_bounded_worker_and_drop_pending_on_close(self):
         entered, release = threading.Event(), threading.Event()

@@ -67,6 +67,19 @@ def configure_keyboard_transition(args):
     return args.per_interval * len(args.hold_ms) * (2 if key else 5)
 
 
+def regression_plan(args, matrix_clicks):
+    repeats = getattr(args, 'regression_repeats', 1)
+    enabled = getattr(args, 'regression_checks', False) or getattr(args, 'internal_drag_checks', False)
+    if type(repeats) is not int or not 1 <= repeats <= 3:
+        raise ValueError('Regression repeats must be an integer from 1 to 3.')
+    if repeats != 1 and (not enabled or args.keyboard_transition_key is not None):
+        raise ValueError('Repeated regressions require the regression suite and cannot precede a fresh keyboard transition.')
+    followup = ((20 if getattr(args, 'internal_drag_checks', False) else 0)
+                + (4 if getattr(args, 'repeat_custom_after_cancel', False) else 0)
+                + (4 if getattr(args, 'reregister_drop_after_cancel_probe', False) else 0))
+    return matrix_clicks + repeats * followup
+
+
 def seed_fixture(app, keyboard_transition_key):
     ids = []
     for index in range(3):
@@ -103,6 +116,8 @@ def main():
     parser.add_argument('--browser-executable-folder', type=Path,
                         help='Explicit existing Fixed Version runtime directory, child process only.')
     parser.add_argument('--regression-checks', action='store_true')
+    parser.add_argument('--regression-repeats', type=int, default=1,
+                        help='Run the enabled regression suite 1..3 times in the same process; default 1. No click recovery or replay.')
     parser.add_argument('--internal-drag-checks', action='store_true')
     parser.add_argument('--no-native-trace', action='store_true')
     parser.add_argument('--native-drop-bridge-probe', action='store_true')
@@ -113,7 +128,7 @@ def main():
     parser.add_argument('--external-drop-disabled-only', action='store_true')
     parser.add_argument('--reregister-drop-after-cancel-probe', action='store_true')
     args = parser.parse_args()
-    planned_clicks = configure_keyboard_transition(args)
+    planned_clicks = regression_plan(args, configure_keyboard_transition(args))
     out = args.output.resolve()
     browser_folder = runtime_folder(args.browser_executable_folder)
     if args.cancel_drag_probe and (not args.internal_drag_checks or args.native_drop_bridge_probe):
@@ -133,7 +148,7 @@ def main():
             or any(not 10 <= n <= 300 for n in args.hold_ms)
             or not 1000 <= args.click_gap_ms <= 3000
             or (args.shuffle_seed is not None and not 0 <= args.shuffle_seed <= 2147483647)
-            or planned_clicks + (16 if args.internal_drag_checks else 0) + (4 if args.repeat_custom_after_cancel else 0) + (4 if args.reregister_drop_after_cancel_probe else 0) > 150):
+            or planned_clicks > 150):
         raise ValueError('Use distinct 10..300 ms holds, 1000..3000 ms gaps, a nonnegative Int32 seed, 1..20 rounds, at most 150 total clicks.')
     exe = out / 'Product.ShortClick.Native.exe'
     if not exe.is_file():
@@ -161,6 +176,7 @@ def main():
                   'hostInputProcessing': args.host_input_processing,
                   'browserExecutableFolder': str(browser_folder) if browser_folder is not None else None,
                   'regressionChecks': args.regression_checks or args.internal_drag_checks,
+                  'regressionRepeats': args.regression_repeats,
                   'internalDragChecks': args.internal_drag_checks,
                   'nativeTraceEnabled': not args.no_native_trace,
                   'nativeDropBridgeProbe': args.native_drop_bridge_probe,

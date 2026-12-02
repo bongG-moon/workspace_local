@@ -50,7 +50,7 @@ Microsoft API는 `\Edge\Application\`이 포함된 브라우저 경로를 Fixed 
 
 `--internal-drag-checks`는 위 3종 회귀에 페이지 텍스트 선택, 선택한 텍스트와 링크의 내부 드래그, custom MIME 실제 드롭, 버튼 밖에서 놓는 취소, HTML 링크 드래그 중 Escape 취소를 추가해 9종을 검증합니다. 제품의 실제 `AllowExternalDrop=true` 값을 확인합니다. 일반 텍스트/링크의 비편집 target에는 `dragover`/`drop` 취소 핸들러를 두지 않습니다. 선택은 실제 Windows 누름/놓음과 OS 커서 이동으로 만들고, 드래그는 신뢰된 `dragstart`와 `dragend`를 확인합니다. custom MIME target에는 시험 데이터 수신을 위한 정상 드롭 핸들러가 있고 실제 신뢰된 drop 1회와 payload 일치가 필수입니다. Escape는 실제 누른 상태에서 보내며 drop 없이 종료되고 다음 제품 클릭이 동작해야 합니다.
 
-텍스트/링크/custom 드롭과 버튼 밖 놓음 뒤 준비 영역을 제거하고 새 업무 열기/취소와 설정 열기/닫기를 20ms로 검사합니다. 이 16개 제품 입력은 `phase`로 구분하고 전체 계획 횟수에 포함합니다. `--hold-ms 10 15 20 --per-interval 1 --internal-drag-checks`는 제품 버튼31회, 회귀9종, 별도 첫 포커스 준비입력1회입니다. 10/15/20/30/40/50/60/70/80ms를 모두 지정하면 45개 구간별 입력과 16개 후속 입력으로 총61회입니다. 실제 취소나 준비 입력 실패도 보존하며 자동 재생하지 않습니다. 외부 앱/파일 드롭과 IME 검증은 포함하지 않습니다.
+텍스트/링크/custom 드롭, 버튼 밖 놓음, HTML Escape 취소 뒤 준비 영역을 제거하고 새 업무 열기/취소와 설정 열기/닫기를 20ms로 검사합니다. 이 20개 제품 입력은 `phase`로 구분하고 전체 계획 횟수에 포함합니다. 각 묶음 뒤에는 별도 Shift 누름/놓음을 확인합니다. 업무 손잡이 취소 뒤 Shift 확인도 포함해 내부 드래그 한 회차는 회귀9종과 별도 키 확인6회입니다. `--hold-ms 10 15 20 --per-interval 1 --internal-drag-checks`는 제품 버튼35회, 회귀9종, 키 확인6회, 별도 첫 포커스 준비입력1회입니다. 10/15/20/30/40/50/60/70/80ms를 모두 지정하면 45개 구간별 입력과 20개 후속 입력으로 총65회입니다. 실제 취소나 준비 입력 실패도 보존하며 자동 재생하지 않습니다. 외부 앱/파일 드롭과 IME 검증은 포함하지 않습니다.
 
 `--no-native-trace`는 네이티브 후크를 의도적으로 설치하지 않고 같은 실제 입력, DOM 및 제품 기능 검증을 수행합니다. 결과에 `nativeTraceStatus=intentionally_disabled`, `nativeTraceComplete=null`로 표시합니다. 미지원이나 수집 누락을 통과로 바꾸는 옵션이 아니며, 이 실행으로 창 메시지 전달 경계를 판정할 수 없습니다.
 
@@ -58,15 +58,38 @@ Microsoft API는 `\Edge\Application\`이 포함된 브라우저 경로를 Fixed 
 
 `--cancel-drag-probe`는 원래 외부 드롭 설정을 유지하는 다른 시험 변형이며 `--internal-drag-checks`와 함께 사용합니다. 드래그를 실제로 놓고 1초까지 `dragend`가 없을 때만, 소유 창/커서와 OS 왼쪽 버튼 해제 상태를 다시 확인하고 `Input.dispatchDragEvent(type=dragCancel)`을 한 번 호출합니다. 현재 CSS 좌표와 빈 drag data를 사용하며 클릭/놓음 이벤트는 재생하지 않습니다. 호출 전후의 전체 관찰값과 QPC, 응답/오류를 보존하고 호출 뒤 300ms를 추가 관찰합니다. 이는 명시적 프로토콜 개입이며 실제 클릭이나 자연스러운 드래그 종료로 세지 않습니다. `--native-drop-bridge-probe`와 동시에 사용할 수 없습니다.
 
-취소 시험에서도 custom MIME drop은 취소 호출 이전에 정확히 한 번 수신돼야 합니다. 취소 뒤 만들어진 상태를 원래 drop 성공으로 합치지 않습니다. 최신 시험기의 10/15/20ms 한 회차 계획은 제품 버튼31회, 회귀9종, 별도 포커스 준비입력1회입니다.
+취소 시험에서도 custom MIME drop은 취소 호출 이전에 정확히 한 번 수신돼야 합니다. 취소 뒤 만들어진 상태를 원래 drop 성공으로 합치지 않습니다. 최신 시험기의 10/15/20ms 한 회차 계획은 제품 버튼35회, 회귀9종, 별도 키 확인6회와 포커스 준비입력1회입니다.
 
 `--custom-drag-first`는 취소 시험의 순서 대조입니다. 기존 키보드/모달/업무 손잡이 취소 뒤, 페이지 텍스트/링크 드래그보다 custom MIME 드롭을 먼저 시험합니다. 따라서 앞선 프로토콜 취소가 이후 custom drop에 영향을 줬을 가능성을 분리할 수 있습니다. 회수와 엄격한 취소 전 drop 판정은 같으며 별도 결과 폴더에서 실행합니다.
 
-여기에 `--repeat-custom-after-cancel`을 추가하면 첫 custom MIME 성공 뒤 텍스트/링크 드래그와 취소를 거친 다음, 같은 custom MIME 드롭을 다시 검사합니다. 두 custom 결과를 `custom_mime_internal_drop`과 `custom_mime_after_cancel`로 분리하고 각 결과 뒤 제품 버튼4회를 검증합니다. 최신 시험기의 10/15/20ms 한 회차 기준 제품 버튼35회, 회귀10종, 별도 포커스 준비입력1회입니다. 앞쪽 custom 성공만으로 이후 드롭까지 안전하다고 판단하지 않습니다.
+여기에 `--repeat-custom-after-cancel`을 추가하면 첫 custom MIME 성공 뒤 텍스트/링크 드래그와 취소를 거친 다음, 같은 custom MIME 드롭을 다시 검사합니다. 두 custom 결과를 `custom_mime_internal_drop`과 `custom_mime_after_cancel`로 분리하고 각 결과 뒤 제품 버튼4회와 Shift 입력을 검증합니다. 최신 시험기의 10/15/20ms 한 회차 기준 제품 버튼39회, 회귀10종, 별도 키 확인7회와 포커스 준비입력1회입니다. 앞쪽 custom 성공만으로 이후 드롭까지 안전하다고 판단하지 않습니다.
 
 `--accept-internal-noop-drop`은 fixture 내부 텍스트/링크만 copy/no-op으로 수락하는 별도 변형입니다. 실제 native drop을 요구하며 custom MIME handler와 구분합니다. CDP 취소나 제품 기본 동작으로 해석하지 않습니다. `--external-drop-disabled-only`는 WebView2 외부 드롭 값만 false로 바꾸고 base `Control.AllowDrop`은 유지하는 다른 변형입니다. 서로 다른 개입을 동시에 켜지 못하게 검사합니다.
 
-마지막 `--reregister-drop-after-cancel-probe`는 취소/custom-first/repeat-custom 옵션을 모두 요구합니다. 실제 놓음 후 미종료 관찰을 보존하고 CDP 취소를 한 뒤 같은 UI 호출에서 `AllowExternalDrop`을 false/true로 재등록합니다. Escape 복구 뒤 custom MIME을 다시 검사하므로 10/15/20ms 한 회차는39버튼/11회귀입니다. 원래 미종료는 `passed=false`로 남고 복구 관찰은 `probeSatisfied`로 분리합니다. 이 변형도 후속 custom drop 보존에 실패했으며 제품 해결책으로 채택하지 않았습니다.
+마지막 `--reregister-drop-after-cancel-probe`는 취소/custom-first/repeat-custom 옵션을 모두 요구합니다. 실제 놓음 후 미종료 관찰을 보존하고 CDP 취소를 한 뒤 같은 UI 호출에서 `AllowExternalDrop`을 false/true로 재등록합니다. Escape 복구 뒤 custom MIME을 다시 검사하므로 10/15/20ms 한 회차는43버튼/11회귀/별도 키 확인8회입니다. 원래 미종료는 `passed=false`로 남고 복구 관찰은 `probeSatisfied`로 분리합니다. 이 변형도 후속 custom drop 보존에 실패했으며 제품 해결책으로 채택하지 않았습니다.
+
+### 정상 드롭과 거절/취소 구분 및 반복
+
+현장 정상 드롭의 `dragstart/drop/dragend=1/1/1`과 비허용 영역 드롭 또는 Escape 취소의 기대 결과는 다릅니다. 최신 결과에는 각 회귀의 `expectedOutcome`, `dragEvents`, `eventCounts`, `round`를 명시합니다. `postGestureKeyChecks`에는 후속 Shift down/up 각1회와 포커스/입력 길이/업무 유지 결과를 별도로 기록합니다. 키 확인이 성공해도 앞선 드래그 실패를 성공으로 바꾸지 않습니다.
+
+| 시험 조건 | 기대 dragstart/drop/dragend | 현재 CLI 조건 |
+|---|---|---|
+| 수락 가능한 텍스트/링크 target | 1/1/1 | `--internal-drag-checks --accept-internal-noop-drop` |
+| custom MIME 수락 target | 1/1/1 및 payload 일치 | 내부 드래그 suite에 포함 |
+| 비편집 비허용 target | 1/0/1 | `--internal-drag-checks`, 수락 옵션 없음 |
+| 드래그 도중 Escape 취소 | 1/0/1 및 실제 Escape 송신 | 내부 드래그 suite 마지막 단계 |
+
+텍스트/링크 수락 시험은 fixture에서 copy/no-op으로 받으므로 실제 제품 첨부나 편집 내용 변경을 증명하지 않습니다. 수락 영역 시험이 통과해도 비허용 영역과 Escape 취소는 독립적으로 확인해야 합니다. 비허용 영역에서 예상치 않은 drop이 생겨도 통과하지 않습니다. 기존 CDP 복구 옵션을 제외한 아래 명령은 입력 복구나 클릭 재생을 사용하지 않습니다.
+
+```powershell
+# 각 명령은 미리 빌드한 서로 다른 새 출력 폴더에서 실행합니다.
+python -X utf8 -B scripts/test-lab/product-short-click-native.py --output outputs/drag-accepted-new --host-input-processing --internal-drag-checks --accept-internal-noop-drop --regression-repeats 3 --hold-ms 20 --per-interval 1
+python -X utf8 -B scripts/test-lab/product-short-click-native.py --output outputs/drag-rejected-new --host-input-processing --internal-drag-checks --regression-repeats 3 --hold-ms 20 --per-interval 1
+```
+
+`--regression-repeats`는 1~3이며 기본1을 유지합니다. 키보드/모달/업무 손잡이/내부 드래그 suite를 같은 앱에서 반복해 잔류 상태를 검사합니다. 구간별 클릭 matrix는 suite 반복 후 한 번 실행합니다. 위 각 명령은 최대 버튼65회(후속20×3+matrix5), 회귀27회, 별도 키 확인18회, 포커스 준비3회입니다. 실패하면 그 자리에서 중단하므로 계획 횟수를 수행 횟수로 읽지 마세요. 전체 클릭150회와 네이티브 수집300초 제한을 유지하며 키 전후 fresh 비교와 혼용할 수 없습니다.
+
+이전 보존 결과의 회귀/클릭 횟수는 당시 시험기 기준입니다. 과거 `accept-noop-probe1`은 텍스트/링크/custom 수락 드롭 각각1/1/1과 후속 클릭16/16이 성공했지만 마지막 Escape 취소가1/0/0으로 실패했습니다. `true-current`의 비허용 영역 텍스트 드래그도1/0/0이었습니다. 따라서 정상 수락 드롭의 성공과 기존 취소/거절 문제를 구분해야 하며, 다른 Windows 환경의 결과를 동일 조건으로 합치지 않습니다.
 
 회귀 항목의 준비와 정리는 정규 5종 버튼 측정 입력 성공으로 세지 않습니다. 준비 과정에서 실제 입력을 보낸 경우 그 실패도 별도 결과로 보존해야 합니다. IME, 클립보드, 외부 프로그램으로의 OLE 드롭과 장거리 화면 밖 드래그는 이 범위에 포함되지 않습니다.
 

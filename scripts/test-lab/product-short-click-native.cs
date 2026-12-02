@@ -60,7 +60,7 @@ internal sealed class ProductShortClickNative {
     [DllImport("AxClickTrace.dll",CallingConvention=CallingConvention.Cdecl)] static extern void AxTraceStatus(out TraceStatus state);
     [DllImport("AxClickTrace.dll",CallingConvention=CallingConvention.Cdecl)] static extern void AxTraceStop();
     sealed class Trial {
-        public int index,requestedHoldMs;
+        public int index,requestedHoldMs,regressionRound;
         public string kind,target,error,phase,classification;
         public long downCallQpc,downReturnedQpc,upCallQpc,upReturnedQpc,queryStartQpc,queryEndQpc;
         public double actualCallHoldMs,downCallDurationMs,clockUncertaintyMs;
@@ -85,6 +85,9 @@ internal sealed class ProductShortClickNative {
     bool? runtimeFolderMatches,profileMatches;
     bool hostInputProcessingApplied;
     readonly bool regressionChecksRequested;
+    readonly int regressionRepeats;
+    int regressionRound;
+    readonly List<Dictionary<string,object>> postGestureKeyChecks=new List<Dictionary<string,object>>();
     readonly string keyboardTransitionKey;
     readonly object keyboardTransitionFixture;
     readonly List<object> keyboardTransitionStages=new List<object>();
@@ -93,7 +96,7 @@ internal sealed class ProductShortClickNative {
     readonly bool internalDragChecksRequested,nativeTraceEnabled;
     readonly bool nativeDropBridgeProbe,cancelDragProbe,customDragFirst,repeatCustomAfterCancel,acceptInternalNoopDrop,externalDropDisabledOnly,reregisterDropAfterCancelProbe;
     bool externalDropBeforeProbe,baseAllowDropBeforeProbe;
-    int PlannedClicks { get { return perInterval*holdIntervals.Length*(keyboardTransitionKey!=null?2:5)+(internalDragChecksRequested?16:0)+(repeatCustomAfterCancel?4:0)+(reregisterDropAfterCancelProbe?4:0); } }
+    int PlannedClicks { get { return perInterval*holdIntervals.Length*(keyboardTransitionKey!=null?2:5)+regressionRepeats*((internalDragChecksRequested?20:0)+(repeatCustomAfterCancel?4:0)+(reregisterDropAfterCancelProbe?4:0)); } }
     readonly List<Dictionary<string,object>> regressionChecks=new List<Dictionary<string,object>>();
     readonly List<object> setupInputs=new List<object>();
     readonly JavaScriptSerializer json=new JavaScriptSerializer {MaxJsonLength=32*1024*1024};
@@ -146,6 +149,7 @@ internal sealed class ProductShortClickNative {
         requestedProfile=Path.GetFullPath((string)config["profile"]);
         runtimeProbeStatus=browserExecutableFolder==null?"pending_profile_verification":"pending_runtime_and_profile_verification";
         regressionChecksRequested=config.ContainsKey("regressionChecks")&&Convert.ToBoolean(config["regressionChecks"]);
+        regressionRepeats=ParseRegressionRepeats(config,regressionChecksRequested,keyboardTransitionKey);
         internalDragChecksRequested=config.ContainsKey("internalDragChecks")&&Convert.ToBoolean(config["internalDragChecks"]);
         nativeTraceEnabled=!config.ContainsKey("nativeTraceEnabled")||Convert.ToBoolean(config["nativeTraceEnabled"]);
         nativeDropBridgeProbe=config.ContainsKey("nativeDropBridgeProbe")&&Convert.ToBoolean(config["nativeDropBridgeProbe"]);
@@ -175,6 +179,13 @@ internal sealed class ProductShortClickNative {
         string key=value as string;
         if(key==null||!new[]{"Escape","Shift","Enter"}.Contains(key))throw new InvalidDataException("Keyboard transition key must be exactly Escape, Shift or Enter; no fallback to the ordinary scenario");
         return key;
+    }
+    static int ParseRegressionRepeats(Dictionary<string,object> config,bool enabled,string transitionKey) {
+        object value;if(!config.TryGetValue("regressionRepeats",out value))return 1;
+        if(!(value is int)||(int)value<1||(int)value>3)throw new InvalidDataException("Regression repeats must be an integer from 1 to 3");
+        int count=(int)value;
+        if(count!=1&&(!enabled||transitionKey!=null))throw new InvalidDataException("Repeated regressions require their suite and cannot precede a fresh keyboard transition");
+        return count;
     }
     static bool SameFolder(string left,string right) {
         return !String.IsNullOrWhiteSpace(left)&&!String.IsNullOrWhiteSpace(right)&&String.Equals(
@@ -307,10 +318,30 @@ internal sealed class ProductShortClickNative {
     }
     void FinishRegression(string name,Dictionary<string,object> observed,bool passed,object details,bool recovered=false) {
         var audit=(Dictionary<string,object>)observed["audit"];
-        passed=passed&&Convert.ToInt32(audit["dropped"])==0&&Rows(audit["events"]).All(e=>Convert.ToBoolean(e["trusted"]));
-        regressionChecks.Add(new Dictionary<string,object>{{"name",name},{"passed",passed&&!recovered},{"probeSatisfied",passed},{"recoveryAttempted",recovered},{"observed",observed},{"details",details}});
+        var events=Rows(audit["events"]);
+        passed=passed&&Convert.ToInt32(audit["dropped"])==0&&events.All(e=>Convert.ToBoolean(e["trusted"]));
+        regressionChecks.Add(new Dictionary<string,object>{{"name",name},{"round",regressionRound},{"expectedOutcome",ExpectedGestureOutcome(name,acceptInternalNoopDrop)},
+            {"eventCounts",events.GroupBy(e=>Convert.ToString(e["kind"])).ToDictionary(g=>g.Key,g=>g.Count())},
+            {"dragEvents",new{dragstart=events.Count(e=>Convert.ToString(e["kind"])=="dragstart"),drop=events.Count(e=>Convert.ToString(e["kind"])=="drop"),dragend=events.Count(e=>Convert.ToString(e["kind"])=="dragend")}},
+            {"passed",passed&&!recovered},{"probeSatisfied",passed},{"recoveryAttempted",recovered},{"observed",observed},{"details",details}});
         Drain();if(nativeTraceEnabled)AxTraceStatus(out beforeStop);Save();
         if(!passed)throw new InvalidOperationException("Native regression failed: "+name+"; no recovery counted");
+    }
+    static string ExpectedGestureOutcome(string name,bool acceptsInternal) {
+        if(name=="native_html_drag_escape")return "escape_cancel_without_drop";
+        if(name=="drag_capture_cancel")return "pointer_capture_cancel_without_reorder";
+        if(name=="button_release_outside")return "button_release_outside_without_activation";
+        if(name=="native_text_selection")return "text_selection_without_drag";
+        if(name.StartsWith("custom_mime_"))return "accepted_custom_mime_drop";
+        if(name=="selected_text_internal_drag"||name=="link_internal_drag")return acceptsInternal?"accepted_internal_copy_noop_drop":"rejected_noneditable_drop";
+        return name;
+    }
+    static bool DragEventContract(string outcome,int starts,int drops,int ends,bool escapeSent) {
+        if(starts!=1||ends!=1)return false;
+        if(outcome=="accepted_custom_mime_drop"||outcome=="accepted_internal_copy_noop_drop")return drops==1;
+        if(outcome=="escape_cancel_without_drop")return drops==0&&escapeSent;
+        if(outcome=="rejected_noneditable_drop")return drops==0;
+        return false;
     }
     bool PromptFocusObserved(Dictionary<string,object> observed) {
         var state=(Dictionary<string,object>)observed["state"];var audit=(Dictionary<string,object>)observed["audit"];var events=Rows(audit["events"]);
@@ -330,7 +361,7 @@ internal sealed class ProductShortClickNative {
         long foregroundAfterFocus=GetForegroundWindow().ToInt64();Pt cursorAfterFocus;bool cursorReadAfterFocus=GetCursorPos(out cursorAfterFocus);
         bool cursorMovedDuringFocus=!cursorReadAfterFocus||cursorBeforeFocus.x!=cursorAfterFocus.x||cursorBeforeFocus.y!=cursorAfterFocus.y;
         bool focusReady=focusInput.error==null&&PromptFocusObserved(focusObserved)&&foregroundBeforeFocus==Handle.ToInt64()&&foregroundAfterFocus==Handle.ToInt64()&&!cursorMovedDuringFocus;
-        setupInputs.Add(new{kind="keyboard_focus_setup",passed=focusReady,
+        setupInputs.Add(new{kind="keyboard_focus_setup",round=regressionRound,passed=focusReady,
             input=new{focusInput.requestedHoldMs,focusInput.downCallQpc,focusInput.downReturnedQpc,focusInput.upCallQpc,focusInput.upReturnedQpc,focusInput.actualCallHoldMs,focusInput.downCallDurationMs,focusInput.error},
             observation=new{requestedWindowAfterReleaseMs=focusObservationWindowMs,observedAfterReleaseMs=Ms(focusInput.queryEndQpc-focusInput.upReturnedQpc),focusInput.queryStartQpc,focusInput.queryEndQpc,clockUncertaintyMs=Ms(focusInput.queryEndQpc-focusInput.queryStartQpc)/2},
             context=new{expectedForeground=Handle.ToInt64(),foregroundBefore=foregroundBeforeFocus,foregroundAfter=foregroundAfterFocus,cursorBefore=cursorBeforeFocus,cursorAfter=cursorAfterFocus,cursorReadAfter=cursorReadAfterFocus,cursorMoved=cursorMovedDuringFocus,coordinate=focusCoordinate},
@@ -372,6 +403,7 @@ internal sealed class ProductShortClickNative {
         await Task.Delay(150);var drag=Decode(await Js("productClickAudit.regressionTake()"));var dragState=(Dictionary<string,object>)drag["state"];var dragAudit=(Dictionary<string,object>)drag["audit"];var dragEvents=Rows(dragAudit["events"]);
         bool dragOk=!Convert.ToBoolean(cancelledState["drag"])&&!Convert.ToBoolean(dragState["drag"])&&!Convert.ToBoolean(dragState["pointerCaptured"])&&!Convert.ToBoolean(dragState["listHeld"])&&json.Serialize(before["order"])==json.Serialize(dragState["order"])&&Convert.ToString(before["active"])==Convert.ToString(dragState["active"])&&dragEvents.Count(e=>Convert.ToString(e["kind"])=="pointerdown")==1&&dragEvents.Count(e=>Convert.ToString(e["kind"])=="pointerup")==1&&dragEvents.Any(e=>Convert.ToString(e["kind"])=="gotpointercapture")&&dragEvents.Any(e=>Convert.ToString(e["kind"])=="lostpointercapture");
         FinishRegression("drag_capture_cancel",drag,dragOk,new{started=started,moved=moved,cancelled=cancelledState,scope="Native down/up, OS cursor movement inside owned product window, native Escape while held. Order and active task unchanged; no drop/drag replay."});
+        await PostGestureKeyCheck("after_pointer_drag_escape");
         if(internalDragChecksRequested)await RunInternalDragRegressions();
         SampleMemory("regressions_complete");
     }
@@ -417,6 +449,25 @@ internal sealed class ProductShortClickNative {
         await RunTrial("folder_cancel","folder-cancel","#folder-dialog button[value='cancel']",expectedId,20,phase);
         await RunTrial("settings_open","settings-open","#settings-open",expectedId,20,phase);
         await RunTrial("settings_close","settings-close","#settings-close",expectedId,20,phase);
+        await PostGestureKeyCheck(phase);
+    }
+    async Task PostGestureKeyCheck(string phase) {
+        CheckModifiersReleased();VerifyTarget();
+        var before=Decode(await Js("productClickAudit.regressionStart("+Quote(phase+"_shift")+")"));
+        long sent=Stopwatch.GetTimestamp();string failure=null;
+        try{await Task.Run(()=>PulseKey(16));}catch(Exception ex){failure=ex.GetType().Name+": "+ex.Message;}
+        long returned=Stopwatch.GetTimestamp();await Task.Delay(150);
+        var observed=Decode(await Js("productClickAudit.regressionTake()"));var state=(Dictionary<string,object>)observed["state"];var audit=(Dictionary<string,object>)observed["audit"];var events=Rows(audit["events"]);
+        Pt cursor;bool stable=GetCursorPos(out cursor)&&cursor.x==targetPoint.x&&cursor.y==targetPoint.y;
+        bool passed=failure==null&&GetForegroundWindow()==Handle&&stable&&Convert.ToBoolean(state["documentFocused"])&&Convert.ToInt32(audit["dropped"])==0&&events.All(e=>Convert.ToBoolean(e["trusted"]))&&
+            events.Count(e=>Convert.ToString(e["kind"])=="keydown"&&Convert.ToString(e["key"])=="Shift")==1&&events.Count(e=>Convert.ToString(e["kind"])=="keyup"&&Convert.ToString(e["key"])=="Shift")==1&&
+            events.Count(e=>Convert.ToString(e["kind"])=="keydown"||Convert.ToString(e["kind"])=="keyup")==2&&!events.Any(e=>Convert.ToString(e["kind"])=="input")&&
+            Convert.ToString(before["focusedTarget"])==Convert.ToString(state["focusedTarget"])&&Convert.ToString(before["active"])==Convert.ToString(state["active"])&&
+            Convert.ToInt32(before["promptLength"])==Convert.ToInt32(state["promptLength"])&&!Convert.ToBoolean(state["drag"])&&!Convert.ToBoolean(state["pointerCaptured"])&&!Convert.ToBoolean(state["listHeld"]);
+        postGestureKeyChecks.Add(new Dictionary<string,object>{{"phase",phase},{"round",regressionRound},{"passed",passed},{"key","Shift"},{"sendStartQpc",sent},{"sendReturnedQpc",returned},{"error",failure},{"observed",observed},
+            {"meaning","Separate native Shift down/up after the preceding gesture/checks. Any earlier gesture recovery remains separately failed; this key check inserts no text and performs no drag recovery."}});
+        Drain();if(nativeTraceEnabled)AxTraceStatus(out beforeStop);Save();
+        if(!passed)throw new InvalidOperationException("Post-gesture native key failed at "+phase+"; no recovery counted");
     }
     async Task GestureRegression(string name,Pt destination,string expectedId) {
         bool customMime=name.StartsWith("custom_mime_");
@@ -461,7 +512,9 @@ internal sealed class ProductShortClickNative {
         bool behavior;
         if(name=="native_text_selection")behavior=Convert.ToBoolean(state["selectedFixtureText"])&&events.Count(e=>Convert.ToString(e["kind"])=="pointerdown")==1&&events.Count(e=>Convert.ToString(e["kind"])=="pointerup")==1&&!events.Any(e=>Convert.ToString(e["kind"])=="dragstart");
         else if(name=="button_release_outside")behavior=!Convert.ToBoolean(state["folder"])&&events.Count(e=>Convert.ToString(e["kind"])=="pointerdown"&&Convert.ToString(e["target"])=="new-chat")==1&&events.Count(e=>Convert.ToString(e["kind"])=="pointerup")==1&&!events.Any(e=>Convert.ToString(e["kind"])=="click"&&Convert.ToString(e["target"])=="new-chat");
-        else {string source=customMime?"native-drag-custom":name=="link_internal_drag"||name=="native_html_drag_escape"?"native-drag-link":"native-drag-text";behavior=events.Count(e=>Convert.ToString(e["kind"])=="dragstart"&&Convert.ToString(e["target"])==source)==1&&events.Count(e=>Convert.ToString(e["kind"])=="dragend"&&Convert.ToString(e["target"])==source)==1&&customDropBeforeCancel;
+        else {string source=customMime?"native-drag-custom":name=="link_internal_drag"||name=="native_html_drag_escape"?"native-drag-link":"native-drag-text";behavior=DragEventContract(ExpectedGestureOutcome(name,acceptInternalNoopDrop),
+                events.Count(e=>Convert.ToString(e["kind"])=="dragstart"&&Convert.ToString(e["target"])==source),events.Count(e=>Convert.ToString(e["kind"])=="drop"),
+                events.Count(e=>Convert.ToString(e["kind"])=="dragend"&&Convert.ToString(e["target"])==source),Convert.ToInt64(input["escapeSentQpc"])>0)&&customDropBeforeCancel;
             if(customMime)behavior=behavior&&Convert.ToInt32(state["customDropCount"])==1&&Convert.ToBoolean(state["customDropMatches"])&&events.Count(e=>Convert.ToString(e["kind"])=="drop")==1;
             if(acceptInternalNoopDrop&&!customMime&&name!="native_html_drag_escape")behavior=behavior&&Convert.ToInt32(state["noopDropCount"])==1&&Convert.ToBoolean(state["noopDropTrusted"])&&events.Count(e=>Convert.ToString(e["kind"])=="drop")==1;
             if(name=="native_html_drag_escape")behavior=behavior&&Convert.ToInt64(input["escapeSentQpc"])>0&&!events.Any(e=>Convert.ToString(e["kind"])=="drop");
@@ -487,7 +540,7 @@ internal sealed class ProductShortClickNative {
         await GestureRegression("button_release_outside",ScreenPoint(destination),id);await PostGestureButtons("after_outside_release",id);
         {
             await Js("productClickAudit.prepareDragFixture()");await Task.Delay(150);await PlaceFixturePoint("link");destination=Decode(await Js("productClickAudit.fixturePoint('drop')"));
-            await GestureRegression("native_html_drag_escape",ScreenPoint(destination),id);await Js("productClickAudit.cleanupDragFixture()");
+            await GestureRegression("native_html_drag_escape",ScreenPoint(destination),id);await PostGestureButtons("after_html_drag_escape",id);
         }
         if(reregisterDropAfterCancelProbe)await CustomMimeRegression(id,"custom_mime_after_escape");
     }
@@ -539,7 +592,7 @@ internal sealed class ProductShortClickNative {
         File.WriteAllText(Path.Combine(output,"target-geometry.json"),json.Serialize(lastGeometry),new UTF8Encoding(false));
         if(!SetCursorPos(point.X,point.Y))throw new Win32Exception(Marshal.GetLastWin32Error(),"Cannot position owned target");
         cursorPositioned=true;VerifyTarget();
-        var trial=new Trial{index=trials.Count+1,kind=kind,target=target,phase=phase,requestedHoldMs=hold,foregroundBefore=true,coordinate=new{css=coordinate,scaleX=sx,scaleY=sy,screen=targetPoint}};
+        var trial=new Trial{index=trials.Count+1,kind=kind,target=target,phase=phase,regressionRound=regressionRound,requestedHoldMs=hold,foregroundBefore=true,coordinate=new{css=coordinate,scaleX=sx,scaleY=sy,screen=targetPoint}};
         await Js("productClickAudit.arm("+json.Serialize(new{kind=kind,target=target,expectedId=expectedId,index=trial.index,selector=selector})+")");
         trials.Add(trial);
         try {
@@ -641,9 +694,11 @@ internal sealed class ProductShortClickNative {
     }
     void Save() {
         bool traceComplete=nativeStartResult==0&&beforeStop.active!=0&&beforeStop.threadLimit==0&&nativeTargetErrors==0&&nativeDrainErrors==0&&beforeStop.failures==0&&beforeStop.overflow==0&&beforeStop.contention==0&&nativeRowsOmitted==0&&afterStop.cleanupFailures==0&&afterStop.active==0&&afterStop.hooks==0&&afterStop.count==0;
-        int expectedRegressions=internalDragChecksRequested?9+(repeatCustomAfterCancel?1:0)+(reregisterDropAfterCancelProbe?1:0):3;
-        bool regressionsPassed=!regressionChecksRequested||(regressionChecks.Count==expectedRegressions&&regressionChecks.All(r=>Convert.ToBoolean(r["passed"])));
-        bool regressionProbeSatisfied=!regressionChecksRequested||(regressionChecks.Count==expectedRegressions&&regressionChecks.All(r=>Convert.ToBoolean(r["probeSatisfied"])));
+        int expectedRegressions=regressionRepeats*(internalDragChecksRequested?9+(repeatCustomAfterCancel?1:0)+(reregisterDropAfterCancelProbe?1:0):3);
+        int expectedPostGestureKeys=regressionChecksRequested?regressionRepeats*(internalDragChecksRequested?6+(repeatCustomAfterCancel?1:0)+(reregisterDropAfterCancelProbe?1:0):1):0;
+        bool postGestureKeysPassed=postGestureKeyChecks.Count==expectedPostGestureKeys&&postGestureKeyChecks.All(r=>Convert.ToBoolean(r["passed"]));
+        bool regressionsPassed=!regressionChecksRequested||(regressionChecks.Count==expectedRegressions&&regressionChecks.All(r=>Convert.ToBoolean(r["passed"]))&&postGestureKeysPassed);
+        bool regressionProbeSatisfied=!regressionChecksRequested||(regressionChecks.Count==expectedRegressions&&regressionChecks.All(r=>Convert.ToBoolean(r["probeSatisfied"]))&&postGestureKeysPassed);
         var report=new{format=1,complete=complete,passed=complete&&error==null&&trials.Count==PlannedClicks&&trials.All(t=>t.success)&&(!nativeTraceEnabled||traceComplete)&&regressionsPassed,error=error,
             probeSatisfied=complete&&error==null&&trials.Count==PlannedClicks&&trials.All(t=>t.success)&&(!nativeTraceEnabled||traceComplete)&&regressionProbeSatisfied,
             scope=keyboardTransitionKey==null?"Actual DesktopWindow compiled without test rewriting, actual LocalApp HTML/API and isolated demo state. Native SendInput. Synthetic server stream, not Claude, physical hardware, parent/tray/notification E2E.":"Fresh actual DesktopWindow with three empty idle tasks, no request, no stored messages and no synthetic stream. Before/after one allowed native key. Not physical hardware or parent/tray/notification E2E.",
@@ -661,6 +716,7 @@ internal sealed class ProductShortClickNative {
             externalDropDisabledOnly=externalDropDisabledOnly,
             dropConfiguration=new {externalDropBeforeProbe=externalDropBeforeProbe,baseAllowDropBeforeProbe=baseAllowDropBeforeProbe,explicitTestOverride=nativeDropBridgeProbe||externalDropDisabledOnly,meaning=externalDropDisabledOnly?"Test-only WebView2.AllowExternalDrop=false. Base Control.AllowDrop is unchanged; no CDP or no-op DOM drop handlers.":nativeDropBridgeProbe?"Test-only external=false/base Control.AllowDrop=true override. Not the unmodified production configuration.":"Unmodified product drop settings"},
             regressionChecksRequested=regressionChecksRequested,regressionChecks=regressionChecks,regressionsPassed=regressionsPassed,
+            regressionRepeats=regressionRepeats,postGestureKeyChecks=postGestureKeyChecks,expectedPostGestureKeys=expectedPostGestureKeys,postGestureKeysPassed=postGestureKeysPassed,
             setupInputs=setupInputs,
             keyboardTransition=new{enabled=keyboardTransitionKey!=null,key=keyboardTransitionKey,validity=keyboardTransitionValidity,freshProcessRequired=true,emptyServerFixture=keyboardTransitionFixture,syntheticStreamEnabled=keyboardTransitionKey==null,
                 stages=keyboardTransitionStages,input=keyboardTransitionInput,
@@ -712,7 +768,8 @@ internal sealed class ProductShortClickNative {
             SampleMemory("before");
             if(keyboardTransitionKey!=null)await RunKeyboardTransition();
             else {
-            if(regressionChecksRequested)await RunRegressions();
+            if(regressionChecksRequested)for(regressionRound=1;regressionRound<=regressionRepeats;regressionRound++)await RunRegressions();
+            regressionRound=0;
             int pair=0;
             var random=shuffleSeed.HasValue?new Random(shuffleSeed.Value):null;
             for(int round=0;round<perInterval;round++){
