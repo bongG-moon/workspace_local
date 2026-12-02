@@ -24,6 +24,22 @@ python -X utf8 -B scripts/test-lab/product-short-click-native.py --output output
 
 추가로 10ms와 15ms도 선택할 수 있습니다. `--hold-ms 10 15 20 --per-interval 2`는 세 구간과 5종 버튼으로 총 30회입니다. `--host-input-processing`을 추가하면 제품 호스트의 입력 호환 옵션을 요청합니다. 실제 컨트롤 초기화 후 `hostInputProcessingApplied` 값이 요청과 일치하는지 확인하며, 불일치하면 입력 전에 중단합니다. 기본값은 false이고 PC 전체 설정이나 일반 앱 환경 변수는 변경하지 않습니다.
 
+### 별도 Runtime 비교
+
+`--browser-executable-folder`로 별도로 준비한 Fixed Version Runtime 폴더를 지정할 수 있습니다. 설치된 Runtime을 찾거나 내려받거나 교체하지 않습니다. 경로가 없거나 디렉터리가 아니면 앱이나 상태를 만들기 전에 중단합니다. 폴더가 존재한다는 사실만으로 유효한 Runtime이라고 판정하지 않습니다.
+
+```powershell
+python -X utf8 -B scripts/test-lab/product-short-click-native.py --output outputs/product-native-fixed --browser-executable-folder C:\AX-Test\FixedRuntime --hold-ms 10 20 30 --per-interval 1 --host-input-processing --internal-drag-checks
+```
+
+위 출력 폴더는 먼저 빌드하고, 각 비교 실행은 새 출력 폴더와 프로필을 사용합니다. `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`는 Runtime 폴더를 명시한 경우에만 시험 자식 프로세스에서 바꿉니다. 기본 대조 실행도 `WEBVIEW2_USER_DATA_FOLDER`는 항상 해당 시험의 새 프로필로 지정하며, 상속된 공용 프로필 경로를 사용하지 않습니다. 부모 환경, Windows 공용 환경 변수, 레지스트리와 운영 앱 프로필은 바꾸지 않습니다. Runtime 옵션을 생략하면 기존 Runtime 초기화와 그 환경 값의 상속을 유지합니다.
+
+입력을 시작하기 전에 실제 `BrowserVersionString`과 WebView 사용자 데이터 폴더를 확인합니다. Runtime을 명시하면 실제 브라우저 프로세스의 실행 디렉터리도 대조합니다. 격리 프로필이나 지정 Runtime과 다르거나 필요한 실행 위치를 확인할 수 없으면 입력 없이 실패하며 설치 Runtime으로 재시도하지 않습니다. `product-click-result.json`의 `runtimeProbe`에 요청 폴더 이름, 실제 버전, 일치 여부와 검증 상태를 남깁니다. 초기화 전에 실패하면 `server-result.json`의 요청과 자식 종료 코드 및 `startup-error.txt`가 있는지 함께 확인합니다. 이 기록은 Runtime 비교 조건을 확인한 것이며 클릭 개선 효과의 증거가 아닙니다.
+
+기본 대조와 Runtime 비교 모두 Python 명령의 성공 종료에는 자식 종료 코드 0과 최종 JSON의 `complete=true`, `passed=true`가 필요합니다. JSON이 없거나 불완전하거나 실패하면 명령도 실패합니다. `probeSatisfied=true`라도 자연 입력이 실패한 보완 시험을 성공 종료로 바꾸지 않습니다. 앞선 시험기의 종료 코드만 비교하지 말고 해당 실행의 최종 JSON도 확인하세요.
+
+Microsoft API는 `\Edge\Application\`이 포함된 브라우저 경로를 Fixed Version 경로로 사용하는 것을 지원하지 않습니다. 설치된 Edge 버전 폴더를 임의로 복사하거나 공용 권한을 변경하지 말고, 공식 Fixed Version 배포본을 별도 시험 폴더에 준비하세요. Windows 10의 해당 Fixed Version 배포 접근 권한 조건은 공식 안내를 확인해야 하며 이 시험기는 권한을 변경하지 않습니다. [환경 생성 API](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2environment.createasync), [Runtime 배포 안내](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
+
 `--hold-ms 20 --per-interval 1 --regression-checks`는 다음 세 회귀 항목과 이후 정상 클릭 5회를 검증합니다. 호환 옵션 대조에는 `--host-input-processing`을 추가합니다.
 
 - 키보드: 격리된 빈 입력란에 Windows Unicode 입력으로 ASCII 문자를 넣고 방향키/Backspace로 편집한 뒤 Tab/Shift+Tab으로 복귀합니다. 전송 키는 누르지 않습니다.

@@ -1,0 +1,202 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "0.23.50",
+  "purpose": "Separate local regression evidence for the 2026-12-02 profile-protection release refresh; not the user-provided Windows 10 field trial.",
+  "resultSavedKst": "2026-12-02T10:46:39.734351+09:00",
+  "timeMeaning": "Filesystem result-save timestamp, not the beginning or duration of the full run.",
+  "environment": {
+    "osVersion": "10.0.26300.0",
+    "runtime": "158.0.4370.45",
+    "sdk": "1.0.4258.31",
+    "hostInputProcessingRequested": false,
+    "hostInputProcessingApplied": false
+  },
+  "build": {
+    "baseCommit": "ad3824b1e158d1656d14af7c63c820e320c97f2f",
+    "productionHostChangedFromBaseCommit": true,
+    "productionHostCompiledWithoutTestRewrite": true,
+    "sourceSha256": {
+      "deploy/Workspace.Desktop.cs": "ea8b5c30d9fc0162cf504ad196303198cd6ce5e5131c3f409e09d25cde5ef12b",
+      "local_app/web/app.js": "c5b485bed084128ecf07a837e552fd33d14df23cea7a633c831d7c760a303351",
+      "local_app/web/index.html": "10e3261828a2e8477b942e5049bcedb1adffa1be04aea70c909714d037e1b33e",
+      "local_app/server.py": "890bbdd1b4672ef2305229a70ca175c1913e95149ca2f452fb7dd1cbd76d3f2a",
+      "scripts/test-lab/product-short-click-native.cs": "44c364fde97d80dafb5dfdcbddd5d7ffc9ad0a72f9f5b7580768a97976799f94",
+      "scripts/test-lab/product-short-click-native.py": "193fe4e3baf68c92aca23bbee6bc6f302dcb42fd418e9c1d8fd0694126085ca9",
+      "scripts/test-lab/product-short-click-native.js": "c856b42a1bc773b12e61ba19d243e40b90696df95549d1b29aff0fe10e752904"
+    }
+  },
+  "scope": {
+    "input": "Tagged Windows SendInput",
+    "application": "Actual DesktopWindow and LocalApp HTML/API with isolated demo state",
+    "stream": "Synthetic server stream",
+    "claudeStarted": false,
+    "physicalMouseTested": false,
+    "parentTrayNotificationE2E": false,
+    "windows10FieldReproduction": false,
+    "fullImeAndExternalFileDropCoverage": false,
+    "lowLevelObserverEnabled": false
+  },
+  "result": {
+    "complete": true,
+    "passed": true,
+    "error": null,
+    "hostExitCode": 0,
+    "plannedButtons": 41,
+    "attemptedButtons": 41,
+    "successfulButtons": 41,
+    "eachExpectedActionExactlyOnce": true,
+    "regressionCount": 9,
+    "regressionsPassed": true,
+    "regressions": [
+      {
+        "name": "keyboard_ascii_tab",
+        "passed": true
+      },
+      {
+        "name": "modal_escape",
+        "passed": true
+      },
+      {
+        "name": "drag_capture_cancel",
+        "passed": true
+      },
+      {
+        "name": "native_text_selection",
+        "passed": true
+      },
+      {
+        "name": "selected_text_internal_drag",
+        "passed": true
+      },
+      {
+        "name": "link_internal_drag",
+        "passed": true
+      },
+      {
+        "name": "custom_mime_internal_drop",
+        "passed": true
+      },
+      {
+        "name": "button_release_outside",
+        "passed": true
+      },
+      {
+        "name": "native_html_drag_escape",
+        "passed": true
+      }
+    ]
+  },
+  "inputSchedule": {
+    "requestedHoldMs": [
+      10,
+      20,
+      30,
+      50,
+      80
+    ],
+    "holdMeaning": "Requested durations; not direct physical-device hold measurements.",
+    "shuffleSeed": 239,
+    "minimumClickStartGapMs": 2000,
+    "buttonCountByPhase": {
+      "after_selected_text_drag": 4,
+      "after_link_drag": 4,
+      "after_custom_mime_drop": 4,
+      "after_outside_release": 4,
+      "short_click_matrix": 25
+    },
+    "buttonCountByRequestedHoldMs": {
+      "10": 5,
+      "20": 21,
+      "30": 5,
+      "50": 5,
+      "80": 5
+    }
+  },
+  "profileAndRuntime": {
+    "requested": false,
+    "requestedFolderName": null,
+    "overrideScope": "runtime_inherited_profile_isolated",
+    "status": "verified_isolated_profile_runtime_inherited",
+    "browserVersionString": "158.0.4370.45",
+    "browserExecutableName": null,
+    "loadedFromRequestedFolder": null,
+    "isolatedProfileMatches": true,
+    "meaning": "Explicit runtime is a test variant. Matching loaded directory/profile and BrowserVersionString do not prove click or drag improvement."
+  },
+  "nativeObservation": {
+    "traceComplete": true,
+    "rows": 291,
+    "rowsOmitted": 0,
+    "startError": 0,
+    "targetErrors": 0,
+    "drainErrors": 0,
+    "afterStop": {
+      "observed": 291,
+      "overflow": 0,
+      "contention": 0,
+      "maxCostTicks": 862,
+      "frequency": 10000000,
+      "count": 0,
+      "capacity": 4096,
+      "active": 0,
+      "hooks": 0,
+      "failures": 0,
+      "lastError": 0,
+      "cleanupFailures": 0,
+      "threadLimit": 0
+    }
+  },
+  "memory": {
+    "scope": "Host and WebView process private bytes, excludes Python server. Short observation, not a long-duration leak test.",
+    "samples": [
+      {
+        "phase": "before",
+        "privateBytes": 355491840,
+        "privateMiB": 339.02
+      },
+      {
+        "phase": "regressions_complete",
+        "privateBytes": 430964736,
+        "privateMiB": 411.0
+      },
+      {
+        "phase": "round_1",
+        "privateBytes": 417337344,
+        "privateMiB": 398.0
+      },
+      {
+        "phase": "after_settled",
+        "privateBytes": 413642752,
+        "privateMiB": 394.48
+      }
+    ]
+  },
+  "syntheticServer": {
+    "ticks": 1500,
+    "deltas": 4500,
+    "error": null
+  },
+  "artifacts": [
+    {
+      "path": "outputs/release-0.23.50-r9-refresh-20261202/product-regression/product-click-result.json",
+      "sha256": "61a509ec75f995fd21d160ce6211ef4448d86c624e3a19e7f173ab3ec5b26531",
+      "bytes": 326981
+    },
+    {
+      "path": "outputs/release-0.23.50-r9-refresh-20261202/product-regression/product-build.json",
+      "sha256": "d214db1d13803fea66922f78b65b7930ee5bc4b6c907bfe2cdf5c636e0bf996c",
+      "bytes": 1153
+    },
+    {
+      "path": "outputs/release-0.23.50-r9-refresh-20261202/product-regression/server-result.json",
+      "sha256": "842886e5d7e5f50f3f072bffbf312d64f01e314d5cd0a7a1233a28ec513b29ae",
+      "bytes": 366
+    }
+  ],
+  "releasePolicy": {
+    "defaultInputRouteChanged": false,
+    "compatibilitySettingsUiAdded": false,
+    "windows10ShortClickFixVerified": false
+  },
+  "privacy": "Relative artifact paths and hashes only. No user paths, API tokens, conversation contents, or raw keyboard/input event rows are reproduced."
+}

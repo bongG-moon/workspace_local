@@ -38,6 +38,18 @@ def desktop_executable():
     return (root / 'build/desktop-host/Workspace.Desktop.exe').resolve()
 
 
+def desktop_environment(profile, source=None):
+    """Bind only this host's WebView data to its app-owned profile."""
+    # WebView2 environment variables can override CreateAsync's profile argument.
+    # Windows names are case-insensitive; do not retain a second spelling or
+    # change the parent environment, runtime selection, or other WebView options.
+    source = os.environ if source is None else source
+    child = {key: value for key, value in source.items()
+             if key.upper() != 'WEBVIEW2_USER_DATA_FOLDER'}
+    child['WEBVIEW2_USER_DATA_FOLDER'] = str(profile)
+    return child
+
+
 class DesktopHost:
     def __init__(self, notifier, url, state, *, background=False, on_close=None, popen=subprocess.Popen,
                  on_event=None, admin_api_bridge=False, appearance='light'):
@@ -286,7 +298,8 @@ class DesktopHost:
                 self.responses = queue.Queue(maxsize=32)
                 self.process = self.popen([str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1,
-                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), cwd=str(executable.parent))
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), cwd=str(executable.parent),
+                    env=desktop_environment(self.profile))
                 self.reader = threading.Thread(target=self._read, args=(self.process, self.responses),
                                                name='workspace-desktop-events', daemon=True)
                 self.reader.start()
@@ -303,6 +316,10 @@ class DesktopHost:
                     # Comparisons are strict. Older hosts may omit the field only
                     # on the default route; no fallback is requested or accepted.
                     raise DesktopError()
+                if 'userDataFolderVerified' in ready and ready['userDataFolderVerified'] is not True:
+                    # A legacy host may omit this evidence. Never turn omission,
+                    # a string or a numeric value into a verified profile claim.
+                    raise DesktopError()
                 hwnd = ready.get('hwnd')
                 if not isinstance(hwnd, int) or hwnd <= 0:
                     raise DesktopError()
@@ -311,6 +328,7 @@ class DesktopHost:
                 self.window_handle = hwnd
                 self.presentation['runtime'] = str(ready.get('runtime', ''))[:100]
                 self.presentation['inputRouting'] = 'host' if applied else 'default'
+                self.presentation['userDataFolderVerified'] = ready.get('userDataFolderVerified')
                 with self.notification_lock:
                     self._notification_capable = ready.get('notificationCards') is True
                 return {'ok': True, 'action': 'opened', **self.presentation}

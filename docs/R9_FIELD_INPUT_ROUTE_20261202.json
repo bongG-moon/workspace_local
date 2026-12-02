@@ -1,0 +1,412 @@
+{
+  "format": 1,
+  "dateKST": "2026-12-02",
+  "source": "User-provided r9 test report and inline CSV received after ad3824b release",
+  "independentlyRerun": false,
+  "implementationStatus": "User requested adding a product option only after compatibility regression validation passes; no setting or default route change before that gate.",
+  "fieldEnvironment": {
+    "windowsProduct": "Windows 10 Enterprise LTSC 2021",
+    "editionId": "EnterpriseS",
+    "displayVersion": "21H2",
+    "build": "19044.6332",
+    "architecture": "x64",
+    "dotNetVersion": "4.8.04084",
+    "dotNetRelease": 528372,
+    "clr": "4.0.30319.42000",
+    "runtime": "158.0.4370.45",
+    "sdkAssembly": "1.0.4258.31",
+    "sdkFile": "1.0.4258.31"
+  },
+  "provenance": {
+    "publishedZipSha256": "50a302730fbf18bc10070eb41d50a417a5982621ab967a7d5911628676680502",
+    "publishedZipHashIndependentlyMatched": true,
+    "publishedCommit": "ad3824b1e158d1656d14af7c63c820e320c97f2f",
+    "fieldModifiedDesktopExeSha256": "8f0140a8fced9d5963ea08add93d9f07106a0ed76eb6432a0c869d754c503166",
+    "fieldModifiedDesktopExeIndependentlyInspected": false,
+    "fieldHostModificationReported": "Local state/preparation channel inserted after trace Attach and recompiled; input/focus/notification/task handlers reportedly unchanged"
+  },
+  "formalTotals": {
+    "trials": 239,
+    "success": 199,
+    "failed": 40
+  },
+  "baselineSchedule": {
+    "trials": 190,
+    "success": 151,
+    "failed": 39,
+    "newTaskDialog": {
+      "trials": 95,
+      "success": 76,
+      "failed": 19
+    },
+    "taskSwitch": {
+      "trials": 95,
+      "success": 75,
+      "failed": 20
+    }
+  },
+  "baselineNotificationFirstClick": {
+    "trials": 1,
+    "success": 0,
+    "failed": 1,
+    "actualHoldMs": 50.8152,
+    "foregroundMainBeforeAndAfter": true,
+    "transientForegroundChangesExcluded": false
+  },
+  "idleComparison": {
+    "baseline": {
+      "trials": 48,
+      "success": 30,
+      "failed": 18,
+      "domDownMedianMs": 65.85140000000001
+    },
+    "compatibility": {
+      "trials": 48,
+      "success": 48,
+      "failed": 0,
+      "domDownMedianMs": 19.137349999999998,
+      "hostQueueDownObserved": 48,
+      "hostQueueUpObserved": 48,
+      "hostQueueDownDelayRangeMs": [
+        0.6263,
+        6.1452
+      ]
+    },
+    "sameSchedule": true,
+    "randomizedCrossoverProven": false
+  },
+  "baselineQueueObservations": {
+    "failuresIncludingNotification": 40,
+    "osDownUpPairs": 40,
+    "browserQueueDownObserved": 40,
+    "browserQueueUpObserved": 0,
+    "domUpObserved": 0,
+    "domClickObserved": 0,
+    "queueDownAfterOsUp": 40,
+    "queueDownDelayRangeMs": [
+      122.938,
+      319.4975
+    ],
+    "successfulTrials": 151,
+    "successQueueDownUpObserved": 151,
+    "successQueueDownAfterOsUp": 0,
+    "successQueueDownDelayRangeMs": [
+      0.9488,
+      124.097
+    ],
+    "queueObserver": "WH_GETMESSAGE PM_REMOVE",
+    "observationWindow": "Approximately OS down -10ms through OS up +800ms; limited installed threads and collection scope"
+  },
+  "baselineDragState": {
+    "scheduleFailures": 39,
+    "sessionPointerDragFalseBeforeAndAfter": 39
+  },
+  "holdExtremesMs": {
+    "longestBaselineFailure": 152.6572,
+    "shortestBaselineSuccess": 10.9953
+  },
+  "phaseRows": [
+    {
+      "phase": "idle",
+      "trials": 48,
+      "success": 30,
+      "failed": 18
+    },
+    {
+      "phase": "command_running",
+      "trials": 48,
+      "success": 32,
+      "failed": 16
+    },
+    {
+      "phase": "first_after_background_completion",
+      "trials": 1,
+      "success": 0,
+      "failed": 1
+    },
+    {
+      "phase": "completed",
+      "trials": 7,
+      "success": 5,
+      "failed": 2
+    },
+    {
+      "phase": "completed_reopened",
+      "trials": 9,
+      "success": 7,
+      "failed": 2
+    },
+    {
+      "phase": "fine_completed",
+      "trials": 42,
+      "success": 41,
+      "failed": 1
+    },
+    {
+      "phase": "fine_1ms_completed",
+      "trials": 32,
+      "success": 32,
+      "failed": 0
+    },
+    {
+      "phase": "fine_1ms_completed_reopened",
+      "trials": 4,
+      "success": 4,
+      "failed": 0
+    },
+    {
+      "phase": "idle_compatibility",
+      "trials": 48,
+      "success": 48,
+      "failed": 0
+    }
+  ],
+  "holdRowsBaselineOnly": [
+    {
+      "requestedMs": 10,
+      "failed": 12,
+      "trials": 14
+    },
+    {
+      "requestedMs": 30,
+      "failed": 12,
+      "trials": 14
+    },
+    {
+      "requestedMs": 50,
+      "failed": 11,
+      "trials": 14
+    },
+    {
+      "requestedMs": 70,
+      "failed": 1,
+      "trials": 14
+    },
+    {
+      "requestedMs": 100,
+      "failed": 1,
+      "trials": 14
+    },
+    {
+      "requestedMs": 110,
+      "failed": 0,
+      "trials": 6
+    },
+    {
+      "requestedMs": 115,
+      "failed": 0,
+      "trials": 6
+    },
+    {
+      "requestedMs": 120,
+      "failed": 0,
+      "trials": 6
+    },
+    {
+      "requestedMs": 125,
+      "failed": 1,
+      "trials": 6
+    },
+    {
+      "requestedMs": 130,
+      "failed": 0,
+      "trials": 6
+    },
+    {
+      "requestedMs": 135,
+      "failed": 0,
+      "trials": 6
+    },
+    {
+      "requestedMs": 140,
+      "failed": 0,
+      "trials": 6
+    },
+    {
+      "requestedMs": 141,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 142,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 143,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 144,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 145,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 146,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 147,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 148,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 149,
+      "failed": 0,
+      "trials": 4
+    },
+    {
+      "requestedMs": 150,
+      "failed": 1,
+      "trials": 14
+    },
+    {
+      "requestedMs": 200,
+      "failed": 0,
+      "trials": 14
+    },
+    {
+      "requestedMs": 300,
+      "failed": 0,
+      "trials": 14
+    }
+  ],
+  "independentlyCheckedArithmetic": {
+    "phaseTotals": true,
+    "holdTableTotals": true,
+    "idleDomDownMedians": true,
+    "method": "Recomputed phase/hold aggregate tables and the two 48-value inline CSV DOM delay sequences; not an independent reprocessing of raw diagnostic events"
+  },
+  "idleDomDownDelaySamplesMs": {
+    "baseline": [
+      4.8591,
+      10.4,
+      284.1279,
+      172.4699,
+      52.6507,
+      81.151,
+      65.9967,
+      63.2437,
+      53.8573,
+      155.8567,
+      52.5358,
+      55.6564,
+      168.8961,
+      145.6245,
+      58.3337,
+      62.7531,
+      75.3898,
+      157.9066,
+      52.6884,
+      189.1686,
+      52.8857,
+      57.6125,
+      81.7692,
+      157.5583,
+      163.6787,
+      143.7267,
+      68.1972,
+      64.924,
+      168.4289,
+      61.9076,
+      186.8281,
+      61.5718,
+      58.0937,
+      152.8828,
+      62.2951,
+      175.0641,
+      154.6335,
+      61.8345,
+      147.1929,
+      61.4147,
+      175.1857,
+      162.8896,
+      59.0162,
+      54.0994,
+      67.9695,
+      65.7061,
+      64.852,
+      64.3172
+    ],
+    "compatibility": [
+      88.5956,
+      15.2205,
+      26.4629,
+      28.2786,
+      17.885,
+      19.6442,
+      28.6418,
+      17.9162,
+      17.5188,
+      24.2605,
+      16.9062,
+      19.1642,
+      23.9142,
+      21.1718,
+      17.6776,
+      16.2378,
+      18.4932,
+      15.512,
+      16.0465,
+      19.7761,
+      22.0051,
+      24.0351,
+      24.5021,
+      20.0104,
+      18.8169,
+      21.4222,
+      18.2691,
+      22.9338,
+      21.5767,
+      22.81,
+      20.9439,
+      17.0092,
+      27.0577,
+      19.1105,
+      16.0221,
+      22.1468,
+      23.6271,
+      18.7734,
+      16.7469,
+      17.9702,
+      17.8624,
+      16.9675,
+      18.8492,
+      24.5351,
+      20.7741,
+      18.8725,
+      16.5271,
+      16.4856
+    ]
+  },
+  "limits": [
+    "Field results supplied by user, not reproduced on this development PC.",
+    "Field executable was modified and recompiled; packaged executable byte identity is not claimed.",
+    "Compatibility route tested only while idle; no real command, streamed response or completion notification case in that route.",
+    "No full gesture, file-drop, IME or keyboard regression under compatibility mode in the supplied field test.",
+    "Queue removal observation is not completed window-procedure or application handling.",
+    "Queue up absence is limited to installed scope and observation interval, not all Windows threads.",
+    "No OS, SDK or runtime comparison.",
+    "Source log loss and cleanup results are reported by the field test, not independently audited here.",
+    "No physical-mouse-only or final unmodified product binary rerun.",
+    "No fixed minimum click duration or exact internal defective function established."
+  ],
+  "productAdoptionGate": {
+    "userChoice": "Only add after validation passes",
+    "settingsOptionAdded": false,
+    "defaultRoutingChanged": false,
+    "currentWork": "Separate compatibility/regression investigation and runtime comparison; no product setting rollout"
+  }
+}

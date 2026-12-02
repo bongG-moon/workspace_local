@@ -11,9 +11,26 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from local_app.native_window import DesktopHost, DesktopError
+from local_app.native_window import DesktopHost, DesktopError, desktop_environment
 from local_app.attention import DEFAULT_REQUEST_SUMMARY, AttentionNotifier, WindowBinding, WindowsAttention
 from local_app.ui_health import UiHealthLog
+
+
+class DesktopEnvironmentTests(unittest.TestCase):
+    def test_profile_override_removes_case_aliases_without_mutating_source(self):
+        source = {'Path': 'unchanged', 'WEBVIEW2_USER_DATA_FOLDER': 'first',
+                  'WebView2_User_Data_Folder': 'second',
+                  'WEBVIEW2_BROWSER_EXECUTABLE_FOLDER': 'runtime',
+                  'AX_WORKSPACE_INPUT_COMPATIBILITY': '0'}
+        before = dict(source)
+        child = desktop_environment('app-owned-profile', source)
+        self.assertEqual(source, before)
+        self.assertEqual(child, {'Path': 'unchanged',
+                                'WEBVIEW2_USER_DATA_FOLDER': 'app-owned-profile',
+                                'WEBVIEW2_BROWSER_EXECUTABLE_FOLDER': 'runtime',
+                                'AX_WORKSPACE_INPUT_COMPATIBILITY': '0'})
+        child['Path'] = 'child-only'
+        self.assertEqual(source['Path'], 'unchanged')
 
 FAKE = r'''
 import json, os, sys
@@ -31,6 +48,8 @@ ready={'type':'ready','pid':os.getpid() + (1 if mode=='wrong' else 0),'hwnd':123
 if mode != 'legacy_input':
  ready['hostInputProcessing']=('true' if mode=='string_input' else config.get('hostInputProcessing',False))
  ready['inputRoutingFallback']=None
+if mode != 'legacy_profile':
+ ready['userDataFolderVerified']=True
 if mode == 'input_override':
  ready.update(json.loads(sys.argv[3]))
 print(json.dumps(ready), flush=True)
@@ -105,6 +124,43 @@ class NativeWindowTests(unittest.TestCase):
         config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
         self.assertIs(config['hostInputProcessing'], False)
         self.assertNotIn('allowInputRoutingFallback', config)
+
+    def test_owned_profile_is_sent_only_to_child_without_changing_parent(self):
+        with patch.dict(os.environ, {'WEBVIEW2_USER_DATA_FOLDER': str(self.root / 'other-profile'),
+                                    'WEBVIEW2_BROWSER_EXECUTABLE_FOLDER': 'unchanged-runtime',
+                                    'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS': '--existing-test-setting'}):
+            before = dict(os.environ)
+            result = self.host.open()
+            self.assertEqual(before, dict(os.environ))
+        environment = self.launches[0][1]['env']
+        self.assertEqual(self.host.profile, environment['WEBVIEW2_USER_DATA_FOLDER'])
+        self.assertEqual('unchanged-runtime', environment['WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'])
+        self.assertEqual('--existing-test-setting', environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'])
+        config = json.loads(Path(str(self.requests) + '.config').read_text('utf-8'))
+        self.assertEqual(config['profile'], environment['WEBVIEW2_USER_DATA_FOLDER'])
+        self.assertIs(result['userDataFolderVerified'], True)
+        self.assertNotIn(self.host.profile, json.dumps(result))
+        self.assertNotIn(self.url, json.dumps(result))
+
+    def test_legacy_profile_evidence_is_unknown_and_not_claimed_as_verified(self):
+        self.mode = 'legacy_profile'
+        result = self.host.open()
+        self.assertIsNone(result['userDataFolderVerified'])
+        self.assertEqual('opened', result['action'])
+
+    def test_unverified_or_malformed_profile_reply_is_rejected_before_binding(self):
+        for value in (False, None, 0, 1, 'true', 'false', {}, []):
+            with self.subTest(value=value):
+                host = self.input_route_host(None, mode='input_override',
+                                             reply={'userDataFolderVerified': value})
+                try:
+                    with self.assertRaises(DesktopError):
+                        host.open()
+                    self.assertIsNone(host.process)
+                    self.assertIsNotNone(self.processes[-1].poll())
+                finally:
+                    host.close()
+        self.notifier.bind_owned.assert_not_called()
 
     def test_unset_input_mode_retains_default_route_without_fallback(self):
         host = self.input_route_host(None)

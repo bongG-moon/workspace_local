@@ -79,6 +79,9 @@ internal sealed class ProductShortClickNative {
     readonly string[] ids;
     readonly bool adminApiBridge;
     readonly bool hostInputProcessingRequested;
+    readonly string browserExecutableFolder,requestedProfile;
+    string runtimeProbeStatus,browserExecutableName;
+    bool? runtimeFolderMatches,profileMatches;
     bool hostInputProcessingApplied;
     readonly bool regressionChecksRequested;
     readonly bool internalDragChecksRequested,nativeTraceEnabled;
@@ -111,6 +114,7 @@ internal sealed class ProductShortClickNative {
             if(!info.Exists||info.Length>8192)return 2;
             var j=new JavaScriptSerializer{MaxJsonLength=8192};var config=j.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
             if(!String.Equals(Path.GetFullPath((string)config["output"]).TrimEnd(Path.DirectorySeparatorChar),output,StringComparison.OrdinalIgnoreCase))return 2;
+            ValidateRuntimeEnvironment(config);
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             using(var window=new DesktopWindow(new Dictionary<string,object>{{"url",config["url"]},{"profile",config["profile"]},{"theme","dark"},{"background",false},{"adminApiBridge",config["adminApiBridge"]},{"hostInputProcessing",config.ContainsKey("hostInputProcessing")&&Convert.ToBoolean(config["hostInputProcessing"])}})) {
                 typeof(DesktopWindow).GetField("controlReaderStarted",Private).SetValue(window,true);
@@ -129,6 +133,9 @@ internal sealed class ProductShortClickNative {
         if(ids.Length!=3)throw new InvalidDataException("Three isolated sessions required");
         adminApiBridge=Convert.ToBoolean(config["adminApiBridge"]);
         hostInputProcessingRequested=config.ContainsKey("hostInputProcessing")&&Convert.ToBoolean(config["hostInputProcessing"]);
+        browserExecutableFolder=config.ContainsKey("browserExecutableFolder")&&config["browserExecutableFolder"]!=null?Path.GetFullPath((string)config["browserExecutableFolder"]):null;
+        requestedProfile=Path.GetFullPath((string)config["profile"]);
+        runtimeProbeStatus=browserExecutableFolder==null?"pending_profile_verification":"pending_runtime_and_profile_verification";
         regressionChecksRequested=config.ContainsKey("regressionChecks")&&Convert.ToBoolean(config["regressionChecks"]);
         internalDragChecksRequested=config.ContainsKey("internalDragChecks")&&Convert.ToBoolean(config["internalDragChecks"]);
         nativeTraceEnabled=!config.ContainsKey("nativeTraceEnabled")||Convert.ToBoolean(config["nativeTraceEnabled"]);
@@ -153,6 +160,38 @@ internal sealed class ProductShortClickNative {
         form.Shown+=async delegate{await Run();};
     }
     static double Ms(long ticks){return ticks*1000.0/Stopwatch.Frequency;}
+    static bool SameFolder(string left,string right) {
+        return !String.IsNullOrWhiteSpace(left)&&!String.IsNullOrWhiteSpace(right)&&String.Equals(
+            Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar),
+            Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar),StringComparison.OrdinalIgnoreCase);
+    }
+    static void ValidateRuntimeEnvironment(Dictionary<string,object> config) {
+        object profileValue;
+        if(!config.TryGetValue("profile",out profileValue)||!SameFolder(profileValue as string,Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER")))
+            throw new InvalidDataException("Owned profile child environment mismatch; no input allowed");
+        object value;
+        if(!config.TryGetValue("browserExecutableFolder",out value)||value==null)return;
+        var folder=value as string;
+        if(String.IsNullOrWhiteSpace(folder)||!Directory.Exists(folder))throw new InvalidDataException("Explicit runtime directory unavailable; no fallback or input allowed");
+        if(!SameFolder(folder,Environment.GetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER")))
+            throw new InvalidDataException("Explicit runtime child environment mismatch; no fallback or input allowed");
+    }
+    void VerifyRequestedRuntime() {
+        runtimeProbeStatus="verification_failed";
+        profileMatches=SameFolder(requestedProfile,view.CoreWebView2.Environment.UserDataFolder);
+        if(profileMatches!=true)throw new InvalidOperationException("Actual profile differs from isolated request; no input sent");
+        if(browserExecutableFolder==null){runtimeProbeStatus="verified_isolated_profile_runtime_inherited";return;}
+        // Check the browser that actually started, not merely the requested SDK
+        // option or the installed Edge version. A policy redirect must fail closed.
+        using(var browser=Process.GetProcessById((int)view.CoreWebView2.BrowserProcessId)) {
+            var executable=browser.MainModule.FileName;
+            browserExecutableName=Path.GetFileName(executable);
+            runtimeFolderMatches=SameFolder(browserExecutableFolder,Path.GetDirectoryName(executable));
+        }
+        if(runtimeFolderMatches!=true)
+            throw new InvalidOperationException("Actual runtime directory differs from explicit request; no input sent");
+        runtimeProbeStatus="verified_loaded_directory_and_profile";
+    }
     static void WaitUntil(long start,int ms) {
         IntPtr timer=CreateWaitableTimerExW(IntPtr.Zero,null,2,0x00100002);
         if(timer==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error(),"High-resolution local timer unavailable");
@@ -536,6 +575,9 @@ internal sealed class ProductShortClickNative {
             probeSatisfied=complete&&error==null&&trials.Count==PlannedClicks&&trials.All(t=>t.success)&&(!nativeTraceEnabled||traceComplete)&&regressionProbeSatisfied,
             scope="Actual DesktopWindow compiled without test rewriting, actual LocalApp HTML/API and isolated demo state. Native SendInput. Synthetic server stream, not Claude, physical hardware, parent/tray/notification E2E.",
             runtime=runtime,sdk=typeof(CoreWebView2).Assembly.GetName().Version.ToString(),qpcFrequency=Stopwatch.Frequency,adminApiBridge=adminApiBridge,
+            runtimeProbe=new{requested=browserExecutableFolder!=null,requestedFolderName=browserExecutableFolder==null?null:Path.GetFileName(browserExecutableFolder.TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar)),
+                overrideScope=browserExecutableFolder==null?"runtime_inherited_profile_isolated":"owned_child_process_only",status=runtimeProbeStatus,browserVersionString=runtime,browserExecutableName=browserExecutableName,
+                loadedFromRequestedFolder=runtimeFolderMatches,isolatedProfileMatches=profileMatches,meaning="Explicit runtime is a test variant. Matching loaded directory/profile and BrowserVersionString do not prove click or drag improvement."},
             hostInputProcessingRequested=hostInputProcessingRequested,hostInputProcessingApplied=hostInputProcessingApplied,osVersion=Environment.OSVersion.Version.ToString(),
             allowExternalDrop=view!=null&&view.AllowExternalDrop,internalDragChecksRequested=internalDragChecksRequested,nativeTraceEnabled=nativeTraceEnabled,nativeTraceStatus=nativeTraceEnabled?"enabled":"intentionally_disabled",
             nativeDropBridgeProbe=nativeDropBridgeProbe,baseAllowDrop=view!=null&&((Control)view).AllowDrop,
@@ -565,6 +607,7 @@ internal sealed class ProductShortClickNative {
                 return await Js("Boolean(typeof selectSession==='function'&&typeof boot!=='undefined'&&boot&&document.getElementById('settings-open')&&sessions?.length===3)")=="true";
             },"Actual product page boot",200);
             runtime=view.CoreWebView2.Environment.BrowserVersionString;
+            VerifyRequestedRuntime();
             var appliedField=typeof(DesktopWindow).GetField("hostInputProcessingApplied",Private);
             if(appliedField==null)throw new InvalidOperationException("Product host does not expose applied input compatibility state");
             hostInputProcessingApplied=Convert.ToBoolean(appliedField.GetValue(form));

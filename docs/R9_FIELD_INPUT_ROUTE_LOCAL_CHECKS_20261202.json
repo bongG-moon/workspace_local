@@ -1,0 +1,605 @@
+{
+  "format": 1,
+  "dateKST": "2026-12-02",
+  "source": "Current local isolated validation runs; separate from user-supplied 239-trial Win10 report",
+  "runs": [
+    {
+      "name": "true-current",
+      "resultSavedUtc": "2026-12-02T01:18:05.537843+00:00",
+      "resultSavedKST": "2026-12-02T10:18:05.537843+09:00",
+      "timestampMeaning": "Filesystem last-write time of completed result JSON, not full run start/end or physical input timestamp",
+      "baseCommit": "ad3824b1e158d1656d14af7c63c820e320c97f2f",
+      "productionHostCompiledWithoutTestRewrite": true,
+      "productionHostChangedFromHEAD": false,
+      "osVersion": "10.0.26300.0",
+      "runtime": "158.0.4370.45",
+      "sdk": "1.0.4258.31",
+      "hostInputProcessingRequested": true,
+      "hostInputProcessingApplied": true,
+      "runtimeProbe": null,
+      "complete": false,
+      "passed": false,
+      "error": "InvalidOperationException: Native regression failed: selected_text_internal_drag; no recovery counted",
+      "hostExitCode": 1,
+      "plannedButtonTrials": 41,
+      "attemptedButtonTrials": 0,
+      "successfulButtonTrials": 0,
+      "buttonInterpretation": "No regular button trials attempted; failed during preceding regression gate",
+      "regressionChecks": [
+        {
+          "name": "keyboard_ascii_tab",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "modal_escape",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "drag_capture_cancel",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "native_text_selection",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "selected_text_internal_drag",
+          "passed": false,
+          "recoveryAttempted": false
+        }
+      ],
+      "regressionAttempted": 5,
+      "regressionPassed": 4,
+      "regressionFailed": 1,
+      "selectedTextDragEvents": {
+        "pointermove": 3,
+        "pointerdown": 1,
+        "mousedown": 1,
+        "dragstart": 1,
+        "pointercancel": 1,
+        "dragenter": 4,
+        "dragover": 14
+      },
+      "recoveryUsed": false,
+      "requestedIntervalsMs": [
+        10,
+        20,
+        30,
+        50,
+        80
+      ],
+      "shuffleSeed": 239,
+      "minimumClickStartGapMs": 2000,
+      "unmodifiedDropSettings": true,
+      "allowExternalDrop": true,
+      "baseAllowDrop": false,
+      "nativeTrace": {
+        "rows": 15,
+        "complete": true,
+        "omitted": 0,
+        "targetErrors": 0,
+        "drainErrors": 0,
+        "afterStop": {
+          "overflow": 0,
+          "contention": 0,
+          "count": 0,
+          "active": 0,
+          "hooks": 0,
+          "failures": 0,
+          "cleanupFailures": 0
+        }
+      },
+      "memory": [
+        {
+          "phase": "before",
+          "hostAndWebViewPrivateBytes": 325971968,
+          "hostAndWebViewPrivateMiB": 310.87,
+          "processCount": 6
+        }
+      ],
+      "memoryMeaning": "Point-in-time host plus WebView private bytes; Python excluded; early failed runs have only a before sample; no leak verdict",
+      "sourceSha256": {
+        "deploy/Workspace.Desktop.cs": "95e3c8a4e406a00a48c81ed421c44fddf7ec454555bdabd943b50459fcaf8f69",
+        "local_app/web/app.js": "c5b485bed084128ecf07a837e552fd33d14df23cea7a633c831d7c760a303351",
+        "local_app/web/index.html": "10e3261828a2e8477b942e5049bcedb1adffa1be04aea70c909714d037e1b33e",
+        "local_app/server.py": "890bbdd1b4672ef2305229a70ca175c1913e95149ca2f452fb7dd1cbd76d3f2a",
+        "scripts/test-lab/product-short-click-native.cs": "a43745e975c7479249600a7629daad74495c4d5207b82600edcfea1be0c3d3b6",
+        "scripts/test-lab/product-short-click-native.py": "7476bc71cc349273f6eaa236fbd62d0bf4aafcefa099653643ca33092197c0a1",
+        "scripts/test-lab/product-short-click-native.js": "c856b42a1bc773b12e61ba19d243e40b90696df95549d1b29aff0fe10e752904"
+      },
+      "artifacts": [
+        {
+          "path": "outputs/r9-field-route-20261202/true-current/product-click-result.json",
+          "sha256": "0b4998a6c329c28c33f58d7a65ca72855d3ef7517bb8906552b8582748703cc7"
+        },
+        {
+          "path": "outputs/r9-field-route-20261202/true-current/product-build.json",
+          "sha256": "7914f620f63b2f86c8da95fa7fcead46f50a2a33cc8d0a6b9bd76d8f636b1de8"
+        },
+        {
+          "path": "outputs/r9-field-route-20261202/true-current/server-result.json",
+          "sha256": "656d9783b78f99f9a39dd39ac877f70bfb82335bb79e6819c30cd5d7be0d5c5a"
+        }
+      ],
+      "scope": {
+        "input": "Tagged Windows SendInput, not DOM click or physical-mouse-only",
+        "application": "Actual DesktopWindow and LocalApp HTML/API, isolated demo state",
+        "stream": "Synthetic server stream; no actual Claude request",
+        "parentTrayNotificationE2E": false,
+        "win10FieldClickReproduction": false,
+        "claudeStarted": false
+      }
+    },
+    {
+      "name": "runtime-probe-build",
+      "resultSavedUtc": "2026-12-02T01:21:56.409042+00:00",
+      "resultSavedKST": "2026-12-02T10:21:56.409042+09:00",
+      "timestampMeaning": "Filesystem last-write time of completed result JSON, not full run start/end or physical input timestamp",
+      "baseCommit": "ad3824b1e158d1656d14af7c63c820e320c97f2f",
+      "productionHostCompiledWithoutTestRewrite": true,
+      "productionHostChangedFromHEAD": false,
+      "osVersion": "10.0.26300.0",
+      "runtime": "157.0.4341.46",
+      "sdk": "1.0.4258.31",
+      "hostInputProcessingRequested": true,
+      "hostInputProcessingApplied": true,
+      "runtimeProbe": {
+        "requested": true,
+        "requestedFolderName": "157.0.4341.46",
+        "overrideScope": "owned_child_process_only",
+        "status": "verified_loaded_directory_and_profile",
+        "browserVersionString": "157.0.4341.46",
+        "browserExecutableName": "msedgewebview2.exe",
+        "loadedFromRequestedFolder": true,
+        "isolatedProfileMatches": true
+      },
+      "complete": false,
+      "passed": false,
+      "error": "InvalidOperationException: Native regression failed: selected_text_internal_drag; no recovery counted",
+      "hostExitCode": 1,
+      "plannedButtonTrials": 41,
+      "attemptedButtonTrials": 0,
+      "successfulButtonTrials": 0,
+      "buttonInterpretation": "No regular button trials attempted; failed during preceding regression gate",
+      "regressionChecks": [
+        {
+          "name": "keyboard_ascii_tab",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "modal_escape",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "drag_capture_cancel",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "native_text_selection",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "selected_text_internal_drag",
+          "passed": false,
+          "recoveryAttempted": false
+        }
+      ],
+      "regressionAttempted": 5,
+      "regressionPassed": 4,
+      "regressionFailed": 1,
+      "selectedTextDragEvents": {
+        "pointermove": 3,
+        "pointerdown": 1,
+        "mousedown": 1,
+        "dragstart": 1,
+        "pointercancel": 1,
+        "dragenter": 4,
+        "dragover": 14
+      },
+      "recoveryUsed": false,
+      "requestedIntervalsMs": [
+        10,
+        20,
+        30,
+        50,
+        80
+      ],
+      "shuffleSeed": 239,
+      "minimumClickStartGapMs": 2000,
+      "unmodifiedDropSettings": true,
+      "allowExternalDrop": true,
+      "baseAllowDrop": false,
+      "nativeTrace": {
+        "rows": 15,
+        "complete": true,
+        "omitted": 0,
+        "targetErrors": 0,
+        "drainErrors": 0,
+        "afterStop": {
+          "overflow": 0,
+          "contention": 0,
+          "count": 0,
+          "active": 0,
+          "hooks": 0,
+          "failures": 0,
+          "cleanupFailures": 0
+        }
+      },
+      "memory": [
+        {
+          "phase": "before",
+          "hostAndWebViewPrivateBytes": 378802176,
+          "hostAndWebViewPrivateMiB": 361.25,
+          "processCount": 6
+        }
+      ],
+      "memoryMeaning": "Point-in-time host plus WebView private bytes; Python excluded; early failed runs have only a before sample; no leak verdict",
+      "sourceSha256": {
+        "deploy/Workspace.Desktop.cs": "95e3c8a4e406a00a48c81ed421c44fddf7ec454555bdabd943b50459fcaf8f69",
+        "local_app/web/app.js": "c5b485bed084128ecf07a837e552fd33d14df23cea7a633c831d7c760a303351",
+        "local_app/web/index.html": "10e3261828a2e8477b942e5049bcedb1adffa1be04aea70c909714d037e1b33e",
+        "local_app/server.py": "890bbdd1b4672ef2305229a70ca175c1913e95149ca2f452fb7dd1cbd76d3f2a",
+        "scripts/test-lab/product-short-click-native.cs": "c2117f4215856cddb79e138d23d9376ef4ddd14ea32218b677d5eb9a1e78a460",
+        "scripts/test-lab/product-short-click-native.py": "2e6f91534ba84442ffcbbb45ba70b272bfcb68cf5e377244a5fed4cb41349e34",
+        "scripts/test-lab/product-short-click-native.js": "c856b42a1bc773b12e61ba19d243e40b90696df95549d1b29aff0fe10e752904"
+      },
+      "artifacts": [
+        {
+          "path": "outputs/r9-field-route-20261202/runtime-probe-build/product-click-result.json",
+          "sha256": "bd53eaffa6f4f7d97bd1df53c86c0acfcf4c562831098fcb29c0996316c6c9cf"
+        },
+        {
+          "path": "outputs/r9-field-route-20261202/runtime-probe-build/product-build.json",
+          "sha256": "d5f117ddfe977525712ff4098189b6a78fce36e5e8559be1951ecb172d9dfadc"
+        },
+        {
+          "path": "outputs/r9-field-route-20261202/runtime-probe-build/server-result.json",
+          "sha256": "00875b0b5e528c6bd9d42567ddbdc7bda1a60748f8f486ffd6795bf68e8e2e9f"
+        }
+      ],
+      "scope": {
+        "input": "Tagged Windows SendInput, not DOM click or physical-mouse-only",
+        "application": "Actual DesktopWindow and LocalApp HTML/API, isolated demo state",
+        "stream": "Synthetic server stream; no actual Claude request",
+        "parentTrayNotificationE2E": false,
+        "win10FieldClickReproduction": false,
+        "claudeStarted": false
+      }
+    },
+    {
+      "name": "default-control",
+      "resultSavedUtc": "2026-12-02T01:27:17.702760+00:00",
+      "resultSavedKST": "2026-12-02T10:27:17.702760+09:00",
+      "timestampMeaning": "Filesystem last-write time of completed result JSON, not full run start/end or physical input timestamp",
+      "baseCommit": "ad3824b1e158d1656d14af7c63c820e320c97f2f",
+      "productionHostCompiledWithoutTestRewrite": true,
+      "productionHostChangedFromHEAD": false,
+      "osVersion": "10.0.26300.0",
+      "runtime": "158.0.4370.45",
+      "sdk": "1.0.4258.31",
+      "hostInputProcessingRequested": false,
+      "hostInputProcessingApplied": false,
+      "runtimeProbe": {
+        "requested": false,
+        "requestedFolderName": null,
+        "overrideScope": "unchanged",
+        "status": "not_requested",
+        "browserVersionString": "158.0.4370.45",
+        "browserExecutableName": null,
+        "loadedFromRequestedFolder": null,
+        "isolatedProfileMatches": null
+      },
+      "complete": true,
+      "passed": true,
+      "error": null,
+      "hostExitCode": 0,
+      "plannedButtonTrials": 41,
+      "attemptedButtonTrials": 41,
+      "successfulButtonTrials": 41,
+      "buttonInterpretation": "All attempted regular and post-gesture button trials passed",
+      "regressionChecks": [
+        {
+          "name": "keyboard_ascii_tab",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "modal_escape",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "drag_capture_cancel",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "native_text_selection",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "selected_text_internal_drag",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "link_internal_drag",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "custom_mime_internal_drop",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "button_release_outside",
+          "passed": true,
+          "recoveryAttempted": false
+        },
+        {
+          "name": "native_html_drag_escape",
+          "passed": true,
+          "recoveryAttempted": false
+        }
+      ],
+      "regressionAttempted": 9,
+      "regressionPassed": 9,
+      "regressionFailed": 0,
+      "selectedTextDragEvents": {
+        "pointermove": 4,
+        "pointerdown": 1,
+        "mousedown": 1,
+        "dragstart": 1,
+        "pointercancel": 1,
+        "dragenter": 4,
+        "dragover": 14,
+        "dragend": 1
+      },
+      "recoveryUsed": false,
+      "requestedIntervalsMs": [
+        10,
+        20,
+        30,
+        50,
+        80
+      ],
+      "shuffleSeed": 239,
+      "minimumClickStartGapMs": 2000,
+      "unmodifiedDropSettings": true,
+      "allowExternalDrop": true,
+      "baseAllowDrop": false,
+      "nativeTrace": {
+        "rows": 291,
+        "complete": true,
+        "omitted": 0,
+        "targetErrors": 0,
+        "drainErrors": 0,
+        "afterStop": {
+          "overflow": 0,
+          "contention": 0,
+          "count": 0,
+          "active": 0,
+          "hooks": 0,
+          "failures": 0,
+          "cleanupFailures": 0
+        }
+      },
+      "memory": [
+        {
+          "phase": "before",
+          "hostAndWebViewPrivateBytes": 395935744,
+          "hostAndWebViewPrivateMiB": 377.59,
+          "processCount": 6
+        },
+        {
+          "phase": "regressions_complete",
+          "hostAndWebViewPrivateBytes": 478740480,
+          "hostAndWebViewPrivateMiB": 456.56,
+          "processCount": 6
+        },
+        {
+          "phase": "round_1",
+          "hostAndWebViewPrivateBytes": 472973312,
+          "hostAndWebViewPrivateMiB": 451.06,
+          "processCount": 6
+        },
+        {
+          "phase": "after_settled",
+          "hostAndWebViewPrivateBytes": 471556096,
+          "hostAndWebViewPrivateMiB": 449.71,
+          "processCount": 6
+        }
+      ],
+      "memoryMeaning": "Point-in-time host plus WebView private bytes; Python excluded; early failed runs have only a before sample; no leak verdict",
+      "sourceSha256": {
+        "deploy/Workspace.Desktop.cs": "95e3c8a4e406a00a48c81ed421c44fddf7ec454555bdabd943b50459fcaf8f69",
+        "local_app/web/app.js": "c5b485bed084128ecf07a837e552fd33d14df23cea7a633c831d7c760a303351",
+        "local_app/web/index.html": "10e3261828a2e8477b942e5049bcedb1adffa1be04aea70c909714d037e1b33e",
+        "local_app/server.py": "890bbdd1b4672ef2305229a70ca175c1913e95149ca2f452fb7dd1cbd76d3f2a",
+        "scripts/test-lab/product-short-click-native.cs": "c2117f4215856cddb79e138d23d9376ef4ddd14ea32218b677d5eb9a1e78a460",
+        "scripts/test-lab/product-short-click-native.py": "2e6f91534ba84442ffcbbb45ba70b272bfcb68cf5e377244a5fed4cb41349e34",
+        "scripts/test-lab/product-short-click-native.js": "c856b42a1bc773b12e61ba19d243e40b90696df95549d1b29aff0fe10e752904"
+      },
+      "artifacts": [
+        {
+          "path": "outputs/r9-field-route-20261202/default-control/product-click-result.json",
+          "sha256": "068e258106b4c802d09fe273fc6e70b4e76ed1e8d7eb2f14365af57004052f9a"
+        },
+        {
+          "path": "outputs/r9-field-route-20261202/default-control/product-build.json",
+          "sha256": "d5f117ddfe977525712ff4098189b6a78fce36e5e8559be1951ecb172d9dfadc"
+        },
+        {
+          "path": "outputs/r9-field-route-20261202/default-control/server-result.json",
+          "sha256": "33d34ea0baef4e16bcdbb2094921b99fdc723188bb89bb7d7bf0c6fb9ccbd41c"
+        }
+      ],
+      "scope": {
+        "input": "Tagged Windows SendInput, not DOM click or physical-mouse-only",
+        "application": "Actual DesktopWindow and LocalApp HTML/API, isolated demo state",
+        "stream": "Synthetic server stream; no actual Claude request",
+        "parentTrayNotificationE2E": false,
+        "win10FieldClickReproduction": false,
+        "claudeStarted": false
+      }
+    }
+  ],
+  "conclusion": {
+    "compatibilityRegressionReproduced": true,
+    "regression": "selected_text_internal_drag did not naturally emit dragend before observation completed",
+    "runtimeRollbackTo157ResolvedRegression": false,
+    "defaultDevelopmentControlPassed": true,
+    "win10FieldClickResolved": false,
+    "productSettingAdded": false,
+    "defaultRouteChanged": false,
+    "productCodeDiffAtReview": [],
+    "publicReleaseChangedByThisInvestigation": false,
+    "adoptionDecision": "Do not add the option or change the default before short-click and gesture regressions pass, as requested by the user"
+  },
+  "externalReferences": [
+    {
+      "url": "https://github.com/MicrosoftEdge/WebView2Feedback/issues/5613",
+      "description": "User report in the vendor repository: HostInputProcessing with AllowExternalDrop can block later input after text drag; similar symptom, not proof of identical internal defect."
+    },
+    {
+      "url": "https://github.com/MicrosoftEdge/WebView2Feedback/issues/4772",
+      "description": "User report in the vendor repository: link drag can freeze input with host input routing; exact application root cause remains unconfirmed."
+    }
+  ],
+  "limits": [
+    "Local OS is build26300, not field Windows10LTSC19044.6332.",
+    "The two true runs failed the gesture gate before regular short-button trials, so they do not measure true-path button failure rates.",
+    "Runtime157 was explicitly selected only for the owned test child with isolated profile and verified actual executable/profile; no machine-wide runtime replacement.",
+    "No full real Claude, physical mouse, parent/tray/notification, IME or external file-drop validation in these runs.",
+    "Passing default control on this PC does not negate the user-supplied Win10 default-path failures.",
+    "Similar vendor issue reports do not identify the exact defective function in this application."
+  ],
+  "finalToolSmoke": {
+    "name": "runtime-probe-reviewed-build",
+    "resultSavedUtc": "2026-12-02T01:30:13.546940+00:00",
+    "resultSavedKST": "2026-12-02T10:30:13.546940+09:00",
+    "scope": "Separate smoke validation of final runtime/profile/result-gate changes; not another full internal HTML drag test and not a Win10 field reproduction",
+    "baseCommit": "ad3824b1e158d1656d14af7c63c820e320c97f2f",
+    "complete": true,
+    "passed": true,
+    "error": null,
+    "hostExitCode": 0,
+    "launcherExitCode": 0,
+    "launcherExitCodeEvidence": "Observed successful Python launcher completion in the current task",
+    "runtime": "158.0.4370.45",
+    "sdk": "1.0.4258.31",
+    "osVersion": "10.0.26300.0",
+    "hostInputProcessingRequested": false,
+    "hostInputProcessingApplied": false,
+    "runtimeProbe": {
+      "requested": false,
+      "overrideScope": "runtime_inherited_profile_isolated",
+      "status": "verified_isolated_profile_runtime_inherited",
+      "browserVersionString": "158.0.4370.45",
+      "isolatedProfileMatches": true
+    },
+    "plannedButtonTrials": 5,
+    "attemptedButtonTrials": 5,
+    "successfulButtonTrials": 5,
+    "requestedIntervalsMs": [
+      20
+    ],
+    "regressionChecks": [
+      {
+        "name": "keyboard_ascii_tab",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "modal_escape",
+        "passed": true,
+        "recoveryAttempted": false
+      },
+      {
+        "name": "drag_capture_cancel",
+        "passed": true,
+        "recoveryAttempted": false
+      }
+    ],
+    "internalDragChecksRequested": false,
+    "nativeTrace": {
+      "rows": 42,
+      "complete": true,
+      "afterStop": {
+        "overflow": 0,
+        "contention": 0,
+        "count": 0,
+        "active": 0,
+        "hooks": 0,
+        "failures": 0,
+        "cleanupFailures": 0
+      }
+    },
+    "sourceSha256": {
+      "deploy/Workspace.Desktop.cs": "95e3c8a4e406a00a48c81ed421c44fddf7ec454555bdabd943b50459fcaf8f69",
+      "local_app/web/app.js": "c5b485bed084128ecf07a837e552fd33d14df23cea7a633c831d7c760a303351",
+      "local_app/web/index.html": "10e3261828a2e8477b942e5049bcedb1adffa1be04aea70c909714d037e1b33e",
+      "local_app/server.py": "890bbdd1b4672ef2305229a70ca175c1913e95149ca2f452fb7dd1cbd76d3f2a",
+      "scripts/test-lab/product-short-click-native.cs": "44c364fde97d80dafb5dfdcbddd5d7ffc9ad0a72f9f5b7580768a97976799f94",
+      "scripts/test-lab/product-short-click-native.py": "193fe4e3baf68c92aca23bbee6bc6f302dcb42fd418e9c1d8fd0694126085ca9",
+      "scripts/test-lab/product-short-click-native.js": "c856b42a1bc773b12e61ba19d243e40b90696df95549d1b29aff0fe10e752904"
+    },
+    "artifacts": [
+      {
+        "path": "outputs/r9-field-route-20261202/runtime-probe-reviewed-build/product-click-result.json",
+        "sha256": "107d58812aeb712509ee9558e4e6378fe61bfbbd8a638ecddf2a7ebc6fa7e42f"
+      },
+      {
+        "path": "outputs/r9-field-route-20261202/runtime-probe-reviewed-build/product-build.json",
+        "sha256": "da25323a955d2a8254d3500c633e2b6dbe37da7de00706df1dfac849439b2764"
+      },
+      {
+        "path": "outputs/r9-field-route-20261202/runtime-probe-reviewed-build/server-result.json",
+        "sha256": "b15bd2193d48ccd57482930abb7e6e3253a4d9c817a78dbae8b59bb8cfb5ad44"
+      },
+      {
+        "path": "outputs/r9-field-route-20261202/runtime-probe-reviewed-build/runtime-boundary-checks.json",
+        "sha256": "6bc20ebc5a2a5e7c778bd8991c7c2f8ad896f8cc906a0147de6338384aa7f95e"
+      }
+    ]
+  },
+  "toolingChanges": {
+    "runtimeSelection": "--browser-executable-folder controls only the owned test child; records actual loaded executable directory and BrowserVersionString, rejects mismatch before sending input",
+    "profileIsolation": "Overrides inherited user-data-folder for both baseline and explicit-runtime tests and verifies the isolated profile in the created WebView",
+    "failurePropagation": "Python launcher requires child exit zero and final JSON complete=true plus passed=true; incomplete/recovery-only/probe-only success is not a passing natural-input run",
+    "productCodeChanged": false
+  },
+  "toolingValidation": {
+    "pythonTests": {
+      "modules": [
+        "tests.test_workspace_product_runtime_probe",
+        "tests.test_workspace_product_click_summary"
+      ],
+      "passed": 13,
+      "failed": 0,
+      "scope": "Runtime/profiles/result-gate and summary unit tests; not native physical-click evidence"
+    },
+    "startupBoundaryChecks": {
+      "passed": 6,
+      "nativeInputSent": false,
+      "cases": [
+        "baseline-owned-profile",
+        "baseline-shared-profile-rejected",
+        "missing-runtime-directory",
+        "wrong-child-runtime",
+        "wrong-child-profile",
+        "matching-child-overrides"
+      ]
+    }
+  }
+}

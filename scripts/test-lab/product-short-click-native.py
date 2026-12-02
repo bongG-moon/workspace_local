@@ -13,6 +13,43 @@ sys.path.insert(0, str(ROOT))
 from local_app.server import LocalApp, Server
 
 
+def runtime_folder(value):
+    """Resolve only an explicitly supplied directory; never discover/install a runtime."""
+    if value is None:
+        return None
+    folder = Path(value).resolve(strict=True)
+    if not folder.is_dir():
+        raise ValueError('Browser executable folder must be an existing directory.')
+    return folder
+
+
+def child_environment(base, browser_folder, profile):
+    """Keep runtime/profile overrides inside the owned child process."""
+    # An inherited override must never redirect either the baseline or comparison
+    # into the user's normal WebView profile.
+    env = {key: value for key, value in base.items() if key.upper() != 'WEBVIEW2_USER_DATA_FOLDER'}
+    env['WEBVIEW2_USER_DATA_FOLDER'] = str(profile)
+    if browser_folder is not None:
+        # Windows environment names are case-insensitive. Remove alternate casing
+        # before assigning the explicit values; never mutate os.environ here.
+        env = {key: value for key, value in env.items() if key.upper() != 'WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'}
+        env['WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'] = str(browser_folder)
+    return env
+
+
+def require_completed_result(output, child_exit_code):
+    """Exit zero alone is insufficient: recovery probes can leave passed=false."""
+    if child_exit_code != 0:
+        raise RuntimeError('Native input harness failed or did not exit; see the isolated result files.')
+    try:
+        report = json.loads((Path(output) / 'product-click-result.json').read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError) as error:
+        raise RuntimeError('Final native input result is missing or malformed.') from error
+    if not isinstance(report, dict) or report.get('complete') is not True or report.get('passed') is not True:
+        raise RuntimeError('Native input test was incomplete or failed; recovery/probe success is not a natural-input pass.')
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
@@ -22,6 +59,8 @@ def main():
     parser.add_argument('--click-gap-ms', type=int, default=1000)
     parser.add_argument('--admin-api-bridge', action='store_true')
     parser.add_argument('--host-input-processing', action='store_true')
+    parser.add_argument('--browser-executable-folder', type=Path,
+                        help='Explicit existing Fixed Version runtime directory, child process only.')
     parser.add_argument('--regression-checks', action='store_true')
     parser.add_argument('--internal-drag-checks', action='store_true')
     parser.add_argument('--no-native-trace', action='store_true')
@@ -34,6 +73,7 @@ def main():
     parser.add_argument('--reregister-drop-after-cancel-probe', action='store_true')
     args = parser.parse_args()
     out = args.output.resolve()
+    browser_folder = runtime_folder(args.browser_executable_folder)
     if args.cancel_drag_probe and (not args.internal_drag_checks or args.native_drop_bridge_probe):
         raise ValueError('Cancel-drag probe requires internal checks and the original external-drop path.')
     if args.custom_drag_first and not args.cancel_drag_probe:
@@ -83,6 +123,7 @@ def main():
                   'holdMs': args.hold_ms, 'shuffleSeed': args.shuffle_seed,
                   'clickGapMs': args.click_gap_ms, 'adminApiBridge': args.admin_api_bridge,
                   'hostInputProcessing': args.host_input_processing,
+                  'browserExecutableFolder': str(browser_folder) if browser_folder is not None else None,
                   'regressionChecks': args.regression_checks or args.internal_drag_checks,
                   'internalDragChecks': args.internal_drag_checks,
                   'nativeTraceEnabled': not args.no_native_trace,
@@ -113,7 +154,8 @@ def main():
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = 0
-        child = subprocess.Popen([str(exe)], cwd=out, startupinfo=startup)
+        child = subprocess.Popen([str(exe)], cwd=out, startupinfo=startup,
+                                 env=child_environment(os.environ, browser_folder, state / 'webview2'))
         (out / 'runner-ready.json').write_text(json.dumps({'hostPid': child.pid, 'state': str(state), 'claudeStarted': False}), encoding='utf-8')
         child.wait(timeout=420)
     finally:
@@ -128,11 +170,16 @@ def main():
             except subprocess.TimeoutExpired:
                 child.terminate()
                 child.wait(timeout=5)
-        (out / 'server-result.json').write_text(json.dumps({'syntheticEvents': emitted, 'sessionCount': len(ids), 'claudeStarted': False, 'hostExitCode': child.returncode if child else None}), encoding='utf-8')
+        (out / 'server-result.json').write_text(json.dumps({'syntheticEvents': emitted, 'sessionCount': len(ids), 'claudeStarted': False, 'hostExitCode': child.returncode if child else None,
+            'runtimeProbe': {'requested': browser_folder is not None,
+                             'requestedFolderName': browser_folder.name if browser_folder is not None else None,
+                             'overrideScope': 'owned_child_process_only' if browser_folder is not None else 'runtime_inherited_profile_isolated',
+                             'effectEvidence': 'product-click-result.json/runtimeProbe; requested folder alone is not proof of loaded runtime'}}), encoding='utf-8')
         app.close()
         server.shutdown()
         server.server_close()
         serving.join(3)
+    require_completed_result(out, child.returncode if child is not None else None)
 
 
 if __name__ == '__main__':

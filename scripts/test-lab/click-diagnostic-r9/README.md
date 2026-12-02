@@ -25,7 +25,27 @@ PowerShell에서 모드를 선택할 수도 있습니다.
 .\Start-ClickTrace.ps1 -Mode detail
 ```
 
-`off`는 관찰자 없이 현재 소스를 실행합니다. `light`는 DOM과 별도 Raw Input, 프로세스 상태만 기록합니다. `detail`은 OS 왼쪽 버튼 훅과 대상 스레드 메시지 훅을 추가합니다. 새 실행마다 같은 업무 화면과 상태를 구성해서 비교하세요. 실행 후 셸의 진단 환경변수는 원래 값으로 복원됩니다. EXE를 직접 실행해도 별도 진단 기본 상태를 사용하지만 위 시작 파일로 실행하는 방법을 권장합니다.
+`off`는 관찰자 없이 현재 소스를 실행합니다. `light`는 DOM과 별도 Raw Input, 프로세스 상태만 기록합니다. `detail`은 OS 왼쪽 버튼 훅과 대상 스레드 메시지 훅을 추가합니다. 새 실행마다 같은 업무 화면과 상태를 구성해서 비교하세요. 진단 환경변수와 새 실행의 WebView 프로필 경로는 자식 프로세스에만 전달하며 실행한 셸과 전역 설정을 변경하지 않습니다. EXE를 직접 실행해도 별도 진단 기본 상태를 사용하지만 위 시작 파일로 실행하는 방법을 권장합니다.
+
+### 별도 Runtime 비교와 시작 확인
+
+공식 Fixed Version Runtime을 별도 폴더에 준비한 경우에만 다음 선택 옵션을 사용할 수 있습니다. 폴더를 자동 검색하거나 런타임을 설치하지 않습니다.
+
+```powershell
+.\Start-ClickTrace.ps1 -Mode detail -BrowserExecutableFolder 'C:\AX-Diagnostic\Runtime' -RunDirectory 'C:\AX-Diagnostic\run-new'
+```
+
+명시한 폴더가 없으면 실행하지 않습니다. 폴더를 지정하면 해당 자식 프로세스의 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`에만 적용하고, 실제 WebView 환경의 `BrowserVersionString`과 실제 브라우저 프로세스 실행 파일의 디렉터리 일치를 확인합니다. 실행 불가, 조회 불가, 경로 불일치가 있으면 실패하며 다른 Runtime으로 자동 대체하지 않습니다. 폴더를 생략하면 기존 Runtime 선택 경로를 유지합니다. Windows 10의 Fixed Version 배포 권한 등 공식 지원 조건은 별도로 충족해야 하며, 공유 설치 Runtime 폴더가 독립 배포본처럼 실행된다고 가정하지 않습니다. 공용 Runtime 파일이나 권한을 변경하지 않습니다.
+
+각 실행은 새 `state\webview2` 프로필을 사용합니다. 상속된 `WEBVIEW2_USER_DATA_FOLDER`가 있어도 이 실행의 프로필로 덮어쓰며, 제품 호스트가 실제 생성된 프로필도 확인합니다. 입력 호환 옵션의 기본값은 바꾸지 않습니다. Runtime 비교 자체가 클릭 개선 효과를 입증하지는 않습니다.
+
+런처는 최대 30초 동안 Runtime 확인을 기다린 후 돌아옵니다. 필요하면 `-StartupTimeoutSeconds 1`부터 `30`까지 지정할 수 있습니다. 시작 결과는 실행 폴더의 `startup-runtime.json`과 `launch-result.json`에 저장됩니다. 요청 폴더 이름, 실제 Runtime 버전, 명시 경로 일치 여부와 호스트 PID를 기록하며 키 입력이나 업무 본문은 수집하지 않습니다. `off`에서도 Runtime 시작 확인은 수행합니다.
+
+- `started`: 프로세스 실행 및 Runtime 확인. 앱 전체 준비, 기록 완료, 클릭 성공을 뜻하지 않습니다. `recordingStatus=not_confirmed`와 `clickSuccessVerified=false`를 유지합니다.
+- `failed`: 시작 시간 초과, Runtime 검증 실패 또는 시작기 오류. 런처도 비정상 종료 코드를 반환합니다. 실행 전에 지정 경로가 잘못된 경우에는 결과 폴더를 만들지 않고 오류를 반환합니다.
+- 실제 앱 종료까지 기다리는 옵션은 제공하지 않습니다. 배포 EXE의 시작 프로세스는 앱보다 먼저 끝나므로 그 종료를 앱 완료로 판단하지 않습니다. F9 이후 `.summary.json`의 최종 웹 수집, 드롭, 쓰기 실패와 해제 결과를 확인하고 실제 기능 결과를 별도로 대조해야 합니다.
+
+시작 실패 시에도 프로세스 트리를 강제 종료하지 않습니다. 진단 앱이 남아 있으면 해당 앱의 트레이에서 종료하세요. 일반 운영 앱은 종료하지 않으며, 실패 시 `childMayStillBeRunning`이 이 한계를 표시합니다.
 
 ## 관측 경계와 판정
 

@@ -273,6 +273,7 @@ internal sealed class DesktopWindow : Form
     // Opt-in field trial. Keep the established routing unless explicitly requested.
     private readonly bool hostInputProcessing;
     private bool hostInputProcessingApplied;
+    private bool userDataFolderVerified;
     // File/catalog reads and large uploads may take seconds. Keep a bounded
     // lane for interactive POSTs so those reads cannot queue a clicked control.
     private readonly SemaphoreSlim apiGate = new SemaphoreSlim(4, 4);
@@ -516,6 +517,15 @@ internal sealed class DesktopWindow : Form
         finally { zoomFeedbackRunning = false; }
     }
 
+    internal static bool SameUserDataFolder(string requested, string actual)
+    {
+        if (String.IsNullOrWhiteSpace(requested) || String.IsNullOrWhiteSpace(actual)) return false;
+        return String.Equals(
+            Path.GetFullPath(requested).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            Path.GetFullPath(actual).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task InitializeView()
     {
         if (initializing || exiting) return;
@@ -527,8 +537,15 @@ internal sealed class DesktopWindow : Form
             var options = new CoreWebView2EnvironmentOptions();
             options.ExclusiveUserDataFolderAccess = true;
             stage = "environment_creation";
+            userDataFolderVerified = false;
             var environment = await CoreWebView2Environment.CreateAsync(null, profile, options);
             runtimeVersion = environment.BrowserVersionString;
+            // The environment can override the requested folder. Confirm the
+            // folder actually in use before creating a controller or navigating.
+            // Report only verification evidence, never either private path.
+            userDataFolderVerified = SameUserDataFolder(profile, environment.UserDataFolder);
+            if (!userDataFolderVerified)
+                throw new InvalidOperationException("WebView2 user data folder differs from the app-owned profile.");
             if (exiting) return;
             stage = "control_creation";
             CancelEventPoll();
@@ -624,7 +641,8 @@ internal sealed class DesktopWindow : Form
             {
                 DesktopProgram.Emit(new { type = "ready", pid = Process.GetCurrentProcess().Id,
                     hwnd = Handle.ToInt64(), runtime = runtimeVersion, notificationCards = true,
-                    hostInputProcessing = hostInputProcessingApplied, osVersion = Environment.OSVersion.Version.ToString() });
+                    hostInputProcessing = hostInputProcessingApplied, userDataFolderVerified = userDataFolderVerified,
+                    osVersion = Environment.OSVersion.Version.ToString() });
                 started = true;
             }
             stage = "navigation";

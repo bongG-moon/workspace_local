@@ -60,6 +60,7 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
     internal static async System.Threading.Tasks.Task<ClickTraceSession> Attach(System.Windows.Forms.Form host, Microsoft.Web.WebView2.WinForms.WebView2 view)
     {
         string mode = System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_MODE") ?? "light";
+        VerifyLauncherRuntime(view);
         if (mode == "off") return null;
         if (mode != "light" && mode != "detail") throw new System.InvalidOperationException("Invalid trace mode");
         string directory = System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_DIR");
@@ -70,6 +71,43 @@ internal sealed class ClickTraceSession : System.Windows.Forms.NativeWindow, Sys
         string scriptId=await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(System.IO.File.ReadAllText(module));
         try { return new ClickTraceSession(host, view, directory, mode,scriptId); }
         catch { view.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(scriptId); throw; }
+    }
+    private static void VerifyLauncherRuntime(Microsoft.Web.WebView2.WinForms.WebView2 view)
+    {
+        // Diagnostic launcher handshake only. This is not included in the normal
+        // product host and does not infer successful clicks from initialization.
+        string destination=System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_STARTUP_FILE");
+        if(string.IsNullOrEmpty(destination))return;
+        if(!System.IO.Path.IsPathRooted(destination)||System.IO.Path.GetFileName(destination)!="startup-runtime.json")
+            throw new System.InvalidOperationException("Invalid diagnostic startup result path");
+        string requested=System.Environment.GetEnvironmentVariable("AX_CLICK_TRACE_BROWSER_EXECUTABLE_FOLDER");
+        bool explicitRuntime=!string.IsNullOrWhiteSpace(requested);
+        var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
+        var result=new System.Collections.Generic.Dictionary<string,object> {
+            {"format",1},{"status","failed"},{"hostPid",System.Diagnostics.Process.GetCurrentProcess().Id},
+            {"requested",explicitRuntime},{"requestedFolderName",explicitRuntime?System.IO.Path.GetFileName(requested.TrimEnd('\\','/')):null},
+            {"runtime",view.CoreWebView2.Environment.BrowserVersionString},{"loadedFromRequestedFolder",null},
+            {"clickSuccessVerified",false},{"meaning","Startup/runtime verification only; not recording completion or click success."}
+        };
+        try {
+            if(explicitRuntime) {
+                string actual;
+                using(var browser=System.Diagnostics.Process.GetProcessById((int)view.CoreWebView2.BrowserProcessId))
+                    actual=System.IO.Path.GetDirectoryName(browser.MainModule.FileName);
+                bool matches=System.IO.Directory.Exists(requested)&&System.String.Equals(
+                    System.IO.Path.GetFullPath(requested).TrimEnd('\\','/'),System.IO.Path.GetFullPath(actual).TrimEnd('\\','/'),System.StringComparison.OrdinalIgnoreCase);
+                result["loadedFromRequestedFolder"]=matches;
+                if(!matches)throw new System.InvalidOperationException("Diagnostic runtime differs from the explicitly requested directory");
+            }
+            result["status"]="runtime_verified";
+        } catch(System.Exception error) { result["errorType"]=error.GetType().Name;throw; }
+        finally {
+            // A bounded small result, atomically replaced if a view is recreated.
+            string temporary=destination+"."+System.Guid.NewGuid().ToString("N")+".tmp";
+            System.IO.File.WriteAllText(temporary,serializer.Serialize(result),new System.Text.UTF8Encoding(false));
+            if(System.IO.File.Exists(destination))System.IO.File.Replace(temporary,destination,null);
+            else System.IO.File.Move(temporary,destination);
+        }
     }
     private ClickTraceSession(System.Windows.Forms.Form host, Microsoft.Web.WebView2.WinForms.WebView2 view, string directory, string mode,string scriptId)
     {
