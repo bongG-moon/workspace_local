@@ -20,7 +20,9 @@
 .progress-request-view .progress-detail{border:0;border-radius:0;background:transparent;overflow:visible}
 .progress-request-view .progress-summary{width:fit-content;max-width:100%;min-height:32px;padding:5px 2px;gap:6px 16px;flex-wrap:wrap;border-radius:5px;font-size:12px;line-height:1.65}
 .progress-request-view .progress-summary .progress-request-toggle{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;color:var(--theme-text-secondary,#5b6679)}
-.progress-request-view .progress-summary .disclosure-action{min-width:12px;width:12px;margin:0;padding:0;background:transparent;color:var(--accent-ink);font-size:12px;font-weight:400;line-height:1}
+.progress-request-view .progress-summary .disclosure-action{min-width:16px;width:16px;height:16px;margin:0;padding:0;background:transparent;color:var(--accent-ink);line-height:1}
+.progress-disclosure-icon{display:block;width:16px;height:16px;flex:none;transform-origin:center}
+.progress-request-view .progress-detail[open]>.progress-summary .progress-disclosure-icon{transform:rotate(90deg)}
 .progress-request-view .progress-summary .progress-title{font-size:12px;font-weight:400}
 .progress-request-view .progress-summary .progress-count[hidden]{display:none}
 .progress-request-view .progress-summary:hover .progress-request-toggle{color:var(--accent-ink);text-decoration:underline;text-underline-offset:3px}

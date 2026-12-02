@@ -17,6 +17,11 @@ globalThis.WorkspaceProgressView = (() => {
     const svg=document.createElementNS?.("http://www.w3.org/2000/svg","svg")||node("svg"),use=document.createElementNS?.("http://www.w3.org/2000/svg","use")||node("use");
     svg.classList.add("icon");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");use.setAttribute("href","#i-activity");svg.append(use);return svg;
   }
+  function disclosureIcon(){
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),path=document.createElementNS("http://www.w3.org/2000/svg","path");
+    svg.classList.add("progress-disclosure-icon");svg.setAttribute("viewBox","0 0 16 16");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");
+    path.setAttribute("d","M5.5 3.5 10 8 5.5 12.5");path.setAttribute("fill","none");path.setAttribute("stroke","currentColor");path.setAttribute("stroke-width","2");path.setAttribute("stroke-linecap","round");path.setAttribute("stroke-linejoin","round");svg.append(path);return svg;
+  }
   let hooks=null,host=initialHost,detail=null,summary=null,count=null,disclosure=null,body=null,view=null;
   let sessionId=null,currentRun=null,filter=requestRun,metadata={count:0,lastSeq:0,revision:0,truncated:false,available:false};
   let expanded=false,generation=0,controller=null,pending=null,timer=null,dirty=false,rows=[],companions=[],cards=new Map(),timelineCache=null;
@@ -37,7 +42,7 @@ globalThis.WorkspaceProgressView = (() => {
     const action=detail?.open?"접기":"펼치기";
     const title=summary?.querySelector(".progress-title"),label=filter?"이번 요청 기록":"전체 기록";
     if(title&&title.textContent!==label)title.textContent=label;
-    if(disclosure)disclosure.textContent=filter?(detail?.open?"▾":"▸"):action;
+    if(disclosure&&!filter)disclosure.textContent=action;
     summary?.setAttribute("aria-label",`${filter?"이번 요청 기록":"업무 전체 기록"} ${action}`);
   }
   function cancel(){generation++;controller?.abort();controller=null;pending=null;clearTimeout(timer);timer=null;dirty=false;}
@@ -411,10 +416,10 @@ globalThis.WorkspaceProgressView = (() => {
   function attach(value){
     hooks=value;if(!host)return;
     detail=node("details",undefined,"progress-detail");summary=node("summary",undefined,"progress-summary");count=node("span",undefined,"progress-count");body=node("div",undefined,"progress-body");
-    disclosure=node("span","펼치기","disclosure-action");
+    disclosure=node("span",filter?undefined:"펼치기","disclosure-action");
     if(filter){
       const metadataSlot=node("span",undefined,"request-metadata"),toggle=node("span",undefined,"progress-request-toggle");metadataSlot.id=`request-metadata-${++metadataSequence}`;metadataSlot.hidden=true;summary.setAttribute("aria-describedby",metadataSlot.id);
-      disclosure.setAttribute("aria-hidden","true");toggle.append(disclosure,node("span","이번 요청 기록","progress-title"));summary.append(metadataSlot,toggle,count);
+      disclosure.setAttribute("aria-hidden","true");disclosure.append(disclosureIcon());toggle.append(disclosure,node("span","이번 요청 기록","progress-title"));summary.append(metadataSlot,toggle,count);
     }else{
       const symbol=node("span",undefined,"progress-symbol");symbol.setAttribute("aria-hidden","true");symbol.append(activityIcon());summary.append(symbol,node("span","전체 기록","progress-title"),count,disclosure);
     }

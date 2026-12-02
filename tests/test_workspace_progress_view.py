@@ -94,10 +94,10 @@ class ProgressViewTests(unittest.TestCase):
           detail.open=false;detail.ontoggle();assert.equal(label.textContent,'펼치기');assert.equal(find('.progress-body').children.length,0);
           openScope('run-a');await flushProgress();
           const requestSummary=find('.progress-summary'),requestLabel=find('.disclosure-action');
-          assert.equal(requestLabel.textContent,'▾');assert.equal(requestSummary.getAttribute('aria-label'),'이번 요청 기록 접기');
+          const requestIcon=requestLabel.querySelector('svg');assert.ok(requestIcon);assert.equal(requestLabel.getAttribute('aria-hidden'),'true');assert.equal(requestSummary.getAttribute('aria-label'),'이번 요청 기록 접기');
           assert.equal(label.textContent,'펼치기');
-          progress.metadata(meta(20));assert.equal(requestLabel.textContent,'▾');
-          progress.close();assert.equal(requestLabel.textContent,'▸');assert.equal(progressTimers.size,0);
+          progress.metadata(meta(20));assert.equal(requestLabel.querySelector('svg'),requestIcon);assert.equal(detail.open,true);
+          progress.close();assert.equal(requestLabel.querySelector('svg'),requestIcon);assert.equal(detail.open,false);assert.equal(requestSummary.getAttribute('aria-label'),'이번 요청 기록 펼치기');assert.equal(progressTimers.size,0);
           openScope('run-b');await flushProgress();const previousDetail=detail;progress.reset('B',meta(0),'run-b');
           assert.equal(previousDetail.open,false);assert.equal(host.children.length,0);selectScope();
           assert.equal(find('.progress-title').textContent,'전체 기록');assert.equal(find('.progress-body').children.length,0);
@@ -367,7 +367,7 @@ class ProgressViewTests(unittest.TestCase):
             assert.equal(response.nextSibling,panel);assert.equal(panel.querySelector('.progress-title').textContent,'이번 요청 기록');
             assert.equal(panel.querySelector('.progress-count').hidden,true);assert.equal(panel.querySelector('.progress-count').textContent,'');
             assert.ok(panel.querySelector('.request-metadata').contains(panel.querySelector('.request-timing')));
-            assert.equal(panel.querySelector('.disclosure-action').textContent,'▸');assert.notEqual(panel.querySelector('details').open,true);
+            assert.ok(panel.querySelector('.disclosure-action').querySelector('svg'));assert.notEqual(panel.querySelector('details').open,true);
           }
           const secondQuestion=nodes.find(n=>n.classList.contains('user')&&n.dataset.runId==='run-b');
           assert.equal(reader('run-a').nextSibling,secondQuestion);assert.equal(nodes.filter(n=>n.classList.contains('request-timing')).length,0);

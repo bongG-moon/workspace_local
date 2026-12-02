@@ -167,8 +167,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "6019e2d15ff6336c27998d519f714c5e0759d25a3641bff12583d5b7685e6b2b",
-      "size": 119601
+      "sha256": "948565056f02d93e279a912774b675b1d60e107093cac1791d7ac86317bf05f8",
+      "size": 120330
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -367,8 +367,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.50.md",
-      "sha256": "81254d07264b526a640d66aa00dfc7bf82f7ced936d2bc5b08d4b59a05ed8a06",
-      "size": 10288
+      "sha256": "c12d8d2a60bc0527134985cdabddadb306b433e711fddb29741e751ef78098d8",
+      "size": 11007
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1857,13 +1857,13 @@
     },
     {
       "path": "local_app/web/progress-view.css",
-      "sha256": "d2903c04d30f3a64c5749db0301cdf0e7252438f6bffb46c0d9121e0f85f1acb",
-      "size": 8791
+      "sha256": "3096bd3ecbadb5c80119ebd3572fc4c430f4e8b9495a743639d317ebcd96703e",
+      "size": 8987
     },
     {
       "path": "local_app/web/progress-view.js",
-      "sha256": "1aaf4baa556f32426e7308ee29cd2d43bb306cfbd12e518511cd9439dca5b1d5",
-      "size": 42403
+      "sha256": "96cedb7d68af6a608c886c4315bd21bc8f987fc458d6c7928abdbe09e9489733",
+      "size": 43064
     },
     {
       "path": "local_app/web/registration.css",
@@ -3932,8 +3932,8 @@
     },
     {
       "path": "tests/test_workspace_progress_view.py",
-      "sha256": "3189d7ccaa456d7a34bca8f0f352f205c8bac175ff5d8af5570a6ba9417b3570",
-      "size": 85428
+      "sha256": "2b51cb19b67f9ae9378cd1e7714fc9136c5fcf8b87e71433692733a10e763d34",
+      "size": 85702
     },
     {
       "path": "tests/test_workspace_project_preview.py",
