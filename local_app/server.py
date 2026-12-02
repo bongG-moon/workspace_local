@@ -1146,7 +1146,7 @@ class LocalApp:
                             and not item.get('_connecting') and not item.get('_modelUpdating')
                             and (item.get('runActivity') or {}).get('runId') == item.get('lastRunId') else None),
             "requests": list(item.get("requests", {}).values())}
-        if item.get('handoff') or any('_syncContentHash' in row for row in item['messages']):
+        if item.get('handoff') or any('_syncContentHash' in row or '_handoffPromptDigest' in row for row in item['messages']):
             # This digest is private reconciliation metadata, not UI content.
             result['messages'] = [{key:value for key,value in row.items() if key not in ('_syncContentHash', '_handoffPromptDigest')}
                                   for row in item['messages']]
@@ -2076,12 +2076,18 @@ class LocalApp:
         if self._session_command(item) != self.command:
             raise ValueError('원래 업무와 현재 Claude 실행 환경이 다릅니다. 같은 환경을 선택해 주세요.')
         bridge = item.get('bridge')
-        if (item.get('state') not in ('done', 'idle') or item.get('pendingRunId') or item.get('choice')
+        self._check_stopping(item)
+        if (item.get('state') not in ('done', 'idle', 'error', 'stopped') or item.get('pendingRunId') or item.get('choice')
                 or item.get('requests') or any(item.get(key) for key in ('_connecting', '_restarting',
                     '_modelUpdating', '_permissionUpdating', '_dispatchClaim', '_observationPending',
                     '_choiceAnswerClaim', '_idleReleasing', '_stopAdmission'))
-                or bridge and any(getattr(bridge, key, False) for key in ('busy', 'stopping', 'pending', 'tasks', '_control_active'))):
+                or bridge and any(getattr(bridge, key, False) for key in ('busy', 'pending', 'tasks', '_control_active'))):
             raise ValueError('현재 작업과 승인 요청이 끝난 뒤 새 업무로 이어갈 수 있어요.')
+        if bridge and (getattr(bridge, 'descendant_cleanup_uncertain', False)
+                or (getattr(bridge, 'closed', False) or item['state'] in ('error', 'stopped'))
+                   and (getattr(bridge, 'cleanup_complete', False) is not True
+                        or getattr(bridge, 'process', None) is not None and bridge.process.poll() is None)):
+            raise ValueError('원래 업무의 Claude 연결 종료를 확인한 뒤 다시 이어가 주세요. 대화 기록은 유지됩니다.')
         if not item.get('sessionId') or not any(m['role'] == 'user' for m in item.get('messages', [])):
             raise ValueError('먼저 Claude와 업무를 진행한 뒤 이어가 주세요.')
         if self.dispatch.queue.snapshot(sid)['queue']:
@@ -2097,9 +2103,7 @@ class LocalApp:
             native, last_run = parent['sessionId'], parent.get('lastRunId')
             command, info = list(self.command), self.info
             config_root = runtime_context(command)['configRoot']
-            bridge = parent.get('bridge')
-            model = (parent.get('modelOverride') or getattr(bridge, 'turn_model', None)
-                     or getattr(bridge, 'model', None) or (parent.get('connection') or {}).get('model'))
+            model = task_handoff.summary_model(parent)
         stamp = task_handoff.source_stamp(config_root, native, folder_path)
         child_id = task_handoff.continuation_id(sid, native, last_run, stamp)
         def still_current():
@@ -2377,8 +2381,7 @@ class LocalApp:
             with self.lock:
                 # A last result can arrive while EOF is being processed. The
                 # retired bridge owns that identity even though callbacks are ignored.
-                if old is not None and getattr(old, 'session_id', None):
-                    item['sessionId'] = old.session_id
+                self._capture_native_identity(item, old)
             if busy:
                 # The stopped request is never replayed. Observe its files
                 # outside the app lock before preparing a replacement child.
@@ -2990,6 +2993,32 @@ class LocalApp:
                 and (origin is None or item is origin[0] and item.get('lastRunId') == origin[1])
                 and (bridge is None or item.get('bridge') is bridge and not item.get('_idleReleasing')))
 
+    @staticmethod
+    def _retire_conversation_context(item):
+        """Keep UI records/profile while retiring cleared native context."""
+        item.pop('contextUsage', None)
+        handoff = item.get('handoff')
+        if (isinstance(handoff, dict) and handoff.get('configRoot')
+                and not item.get('importedConfigRoot')):
+            item['importedConfigRoot'] = handoff['configRoot']
+        for key in ('branch', 'handoff', '_handoffSeedRun'):
+            item.pop(key, None)
+        item['sessionId'] = None
+        if isinstance(item.get('connection'), dict):
+            item['connection']['sessionId'] = None
+
+    @classmethod
+    def _capture_native_identity(cls, item, bridge):
+        if bridge is None:
+            return
+        # Restart detaches callbacks before waiting for child exit. A /clear
+        # observed in that interval still retires its old identity and seeds.
+        if getattr(bridge, '_conversation_resets', None):
+            cls._retire_conversation_context(item)
+        if (getattr(bridge, '_conversation_reset_pending', None) is None
+                and getattr(bridge, 'session_id', None)):
+            item['sessionId'] = bridge.session_id
+
     def emit(self, sid, kind, data, *, _bridge=None, _origin=None):
         if kind == 'progress_record':
             return self._emit_progress(sid, data, bridge=_bridge)
@@ -3002,6 +3031,35 @@ class LocalApp:
             if not self._event_current(sid, _bridge, _origin):
                 return
             item = self.get(sid, _internal=True)
+            if kind in {'commands_changed', 'conversation_reset'}:
+                if (not isinstance(data, dict) or not item.get('sessionId')
+                        or data.get('sessionId') != item['sessionId']):
+                    return
+                if kind == 'commands_changed':
+                    if not isinstance(data.get('slashCommands'), list):
+                        return
+                    connection = item.setdefault('connection', {})
+                    connection['slashCommands'] = data['slashCommands']
+                    flags = connection.get('reported')
+                    connection['reported'] = {**(flags if isinstance(flags, dict) else {}), 'commands': True}
+                else:
+                    reset_id = data.get('conversationId')
+                    if (data.get('trigger') != 'clear' or not isinstance(reset_id, str)
+                            or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', reset_id)
+                            or not item.get('lastRunId') or item.get('state') not in {'starting', 'running', 'stopping'}
+                            or item.get('_lastConversationReset') == (reset_id, item['lastRunId'])):
+                        return
+                    item['_lastConversationReset'] = (reset_id, item['lastRunId'])
+                    # /clear retires the previous conversation immediately, even
+                    # if the CLI exits before its next init. Never restore a fork
+                    # or inject a previously delivered handoff into fresh context.
+                    self._retire_conversation_context(item)
+                    data = dict(data, runId=item['lastRunId'])
+                    # Retain the visible history, including a durable acknowledgement.
+                    # The next native init owns the new resume ID, not conversationId.
+                    self._emit_event(sid, 'assistant', {
+                        'text': 'Claude 대화 문맥을 초기화했습니다. 이전 기록은 앱에 남습니다.'
+                    }, _bridge=_bridge, _origin=_origin)
             if (_bridge is not None and kind == 'status' and data.get('state') == 'stopped'
                     and data.get('runId') and data['runId'] != item.get('lastRunId')):
                 return
@@ -3112,8 +3170,7 @@ class LocalApp:
                     bridge = item.get('bridge')
                     # A cooperative interrupt keeps this exact CLI and its
                     # acknowledged model, effort and permission choices alive.
-                    if bridge is not None and getattr(bridge, 'session_id', None):
-                        item['sessionId'] = bridge.session_id
+                    self._capture_native_identity(item, bridge)
                     if bridge is None or bridge.closed:
                         item['modelOverride'] = None
                         item['permissionModeOverride'] = None
@@ -3220,7 +3277,7 @@ class LocalApp:
                 data['artifacts'] = list(item.get('artifacts', []))
                 data['observedChanges'] = list(item.get('observedChanges', []))
                 data['lastRunId'] = item.get('lastRunId')
-            metadata_updated = kind in {'assistant', 'connected', 'result', 'error', 'model_changed', 'choice', 'permission_mode_changed'} or terminal
+            metadata_updated = kind in {'assistant', 'connected', 'commands_changed', 'conversation_reset', 'result', 'error', 'model_changed', 'choice', 'permission_mode_changed'} or terminal
             activity = (kind in {'assistant', 'queued_user', 'request', 'request_closed', 'choice', 'choice_closed'}
                         or terminal and timing is not None)
             activity = activity and not any(item.get(key) for key in ('_connecting', '_modelUpdating', '_permissionUpdating'))
@@ -3239,7 +3296,7 @@ class LocalApp:
             trim_events(item)
             if kind in {'execution', 'tool_activity'}:
                 self._save_progress_history(sid)
-            elif kind in {"assistant", "connected", "result", "error", "model_changed", 'choice', 'permission_mode_changed'} or terminal:
+            elif kind in {"assistant", "connected", "commands_changed", "conversation_reset", "result", "error", "model_changed", 'choice', 'permission_mode_changed'} or terminal:
                 self.save(sid)
             if kind in {'request', 'request_closed', 'choice', 'choice_closed', 'status', 'result', 'error'}:
                 pending = attention_snapshot(self.visible_sessions())

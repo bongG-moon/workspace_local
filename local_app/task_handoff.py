@@ -10,9 +10,10 @@ import time
 import uuid
 from pathlib import Path
 
+from .history import safe
 from .owned_process import run_owned
 from .progress_log import clean_text
-from .session_import import SessionImporter, session_uuid
+from .session_import import MAX_FILE_BYTES, MAX_LINE_BYTES, SessionImporter, session_uuid
 from .work_titles import REQUIRED_FLAGS, _single_result, valid_model
 
 SECTIONS = (('progress', '진행한 일'), ('decisions', '결정 사항'), ('remaining', '남은 일'))
@@ -25,44 +26,64 @@ SYSTEM = (
     'progress, decisions, remaining 세 키를 가진 JSON 객체만 출력한다. 각 값은 한 줄 문장 0~6개의 배열이다. '
     '항목별 최대 240자. 확인된 내용이 없으면 빈 배열을 사용한다.'
 )
-REQUEST = '현재 이어받은 대화의 마지막 완료 시점까지를 인계문으로 정리해 주세요.'
+REQUEST = ('현재 이어받은 대화를 인계문으로 정리해 주세요. 마지막 요청이 오류나 중지로 끝났다면 '
+           '실제로 확인된 결과까지만 진행한 일로 적고 미완료 작업과 확인할 사항은 남은 일로 구분하세요.')
 MAX_NOTE = 5000
 TIMEOUT = 90
 
 
 def source_stamp(config_root, native_id, workspace):
     """Find only the selected native ID. Claude itself reads the full retained context."""
+    native_id = session_uuid(native_id)
     reader = SessionImporter(config_root)
-    paths, partial = reader._paths(time.monotonic() + reader.seconds, session_uuid(native_id))
+    paths, partial = reader._paths(time.monotonic() + reader.seconds, native_id)
     if partial or len(paths) != 1:
         raise ValueError('원래 Claude 대화 기록을 찾지 못했어요. 이 업무의 Claude 연결을 확인해 주세요.')
     path, stat = paths[0]
-    # Verify the source workspace from a real native frame. Read small fixed head/tail
-    # samples only; document/image content and long transcripts stay out of the UI process.
+    # A valid native frame may cross both old 256 KiB head/tail samples. Scan
+    # complete rows until the workspace is verified, retaining at most one
+    # bounded row. Oversized tool/image rows are skipped, never stitched or
+    # treated as an independent JSON fragment. Claude still reads the context.
     matches = False
-    with path.open('rb') as stream:
-        if not os.path.samestat(stat, os.fstat(stream.fileno())):
+    identity = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
+    deadline = time.monotonic() + reader.seconds
+    with safe(path).open('rb') as stream:
+        if identity(stat) != identity(os.fstat(stream.fileno())):
             raise ValueError('원래 Claude 대화 기록이 변경되었어요.')
-        offsets = (0, stat.st_size - 262144) if stat.st_size > 262144 else (0,)
-        for offset in offsets:
-            stream.seek(offset)
-            sample = stream.read(262144)
-            lines = sample.splitlines()
-            for line in lines[1 if offset else 0:]:
-                try:
-                    record = json.loads(line)
-                    if (isinstance(record, dict) and record.get('sessionId') == native_id
-                            and record.get('type') in ('user', 'assistant') and not record.get('isSidechain')
-                            and isinstance(record.get('cwd'), str) and Path(record['cwd']) == workspace):
-                        matches = True
-                        break
-                except (ValueError, UnicodeError, RecursionError):
-                    continue
+        total, skipped_row = 0, False
+        while line := stream.readline(MAX_LINE_BYTES + 1):
+            total += len(line)
+            if total > MAX_FILE_BYTES or time.monotonic() > deadline:
+                raise ValueError('대화 기록의 폴더 확인 범위를 넘었어요. 원래 Claude Code에서 이어가 주세요.')
+            oversized = len(line) > MAX_LINE_BYTES
+            continuation = skipped_row
+            skipped_row = (skipped_row or oversized) and not line.endswith(b'\n')
+            if continuation or oversized:
+                continue
+            try:
+                record = json.loads(line)
+                matches = (isinstance(record, dict) and record.get('sessionId') == native_id
+                           and record.get('type') in ('user', 'assistant') and not record.get('isSidechain')
+                           and isinstance(record.get('cwd'), str) and Path(record['cwd']) == workspace)
+            except (ValueError, UnicodeError, RecursionError):
+                continue
             if matches:
                 break
+        if (identity(stat) != identity(os.fstat(stream.fileno()))
+                or identity(stat) != identity(safe(path).stat())):
+            raise ValueError('원래 Claude 대화 기록이 변경되었어요.')
     if not matches:
         raise ValueError('대화 기록의 원래 업무 폴더를 확인하지 못했어요. 원래 업무에서 연결을 확인해 주세요.')
     return str(path), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def summary_model(item):
+    """Reuse a selected CLI model; assistant response IDs are not CLI aliases."""
+    bridge = item.get('bridge')
+    remembered = {**item.get('_idleRestoreControls', {}), **item.get('_sessionControls', {})}
+    candidates = (item.get('modelOverride'), remembered.get('model'),
+                  getattr(bridge, 'model', None), (item.get('connection') or {}).get('model'))
+    return next((value for value in candidates if valid_model(value)), None)
 
 
 def continuation_id(sid, native_id, last_run, stamp):

@@ -6,6 +6,8 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import uuid
@@ -207,6 +209,148 @@ class TaskHandoffTests(unittest.TestCase):
         self.assertEqual(controls,item['_sessionControls'])
         self.assertEqual(self.app.workspace_preferences.mode(self.app.get(child['id'])),{'permissionMode':'plan'})
         self.assertNotIn('_allowBypass',self.app.get(child['id']))
+
+    def test_large_native_frame_outside_head_tail_sample_can_continue(self):
+        sid = self.source()
+        native = self.app.get(sid)['sessionId']
+        path = self.config/'projects'/'sample-work'/(native+'.jsonl')
+        row = json.loads(path.read_bytes().splitlines()[0])
+        # A real frame larger than either previous sample is still a valid
+        # native conversation. It must not be mistaken for the wrong folder.
+        row['message']['content'] = 'synthetic transcript ' + 'Z' * 600_000
+        path.write_text(json.dumps(row) + '\n', encoding='utf-8')
+        before = path.read_bytes()
+        child = self.app.continue_work(sid)['session']
+        self.assertEqual(child['handoff']['sourceTaskId'], sid)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_source_workspace_frame_between_large_metadata_rows(self):
+        sid = self.source()
+        native = self.app.get(sid)['sessionId']
+        path = self.config/'projects'/'sample-work'/(native+'.jsonl')
+        original = path.read_bytes()
+        metadata = json.dumps({'type': 'file-history-snapshot', 'padding': 'Z' * 700_000}).encode() + b'\n'
+        path.write_bytes(metadata + original + metadata)
+        stamp = task_handoff.source_stamp(self.config, native, self.work)
+        self.assertEqual(stamp[3], path.stat().st_size)
+
+    def test_source_scan_skips_oversized_rows_without_accepting_fragments(self):
+        sid = self.source()
+        native = self.app.get(sid)['sessionId']
+        path = self.config/'projects'/'sample-work'/(native+'.jsonl')
+        original = path.read_bytes()
+        # A valid-looking suffix inside an oversized invalid row is not a frame.
+        path.write_bytes(b'Z' * (task_handoff.MAX_LINE_BYTES + 1) + original)
+        with self.assertRaisesRegex(ValueError, '폴더'):
+            task_handoff.source_stamp(self.config, native, self.work)
+        with path.open('ab') as stream:
+            stream.write(original)
+        self.assertEqual(task_handoff.source_stamp(self.config, native, self.work)[3], path.stat().st_size)
+
+    def test_source_scan_limit_and_mid_parse_mutation_reject_source(self):
+        sid = self.source()
+        native = self.app.get(sid)['sessionId']
+        path = self.config/'projects'/'sample-work'/(native+'.jsonl')
+        original = path.read_bytes()
+        path.write_bytes(b'{"type":"metadata","padding":"' + b'Z' * 2048 + b'"}\n' + original)
+        with patch.object(task_handoff, 'MAX_FILE_BYTES', 1024):
+            with self.assertRaisesRegex(ValueError, '확인 범위'):
+                task_handoff.source_stamp(self.config, native, self.work)
+        path.write_bytes(original)
+        loads = json.loads
+        def change_during_parse(line):
+            value = loads(line)
+            with path.open('ab') as stream:
+                stream.write(b'{}\n')
+            return value
+        with patch.object(task_handoff.json, 'loads', side_effect=change_during_parse):
+            with self.assertRaisesRegex(ValueError, '변경'):
+                task_handoff.source_stamp(self.config, native, self.work)
+
+    def test_source_scan_memory_does_not_grow_with_transcript_size(self):
+        sid = self.source()
+        native = self.app.get(sid)['sessionId']
+        path = self.config/'projects'/'sample-work'/(native+'.jsonl')
+        original = path.read_bytes()
+        metadata = b'{"type":"metadata","padding":"' + b'Z' * 1_000_000 + b'"}\n'
+        with path.open('wb') as stream:
+            for _ in range(16):
+                stream.write(metadata)
+            stream.write(original)
+        tracemalloc.start()
+        try:
+            self.assertEqual(task_handoff.source_stamp(self.config, native, self.work)[3], path.stat().st_size)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        # Whole-transcript reads/retention exceed this; a bounded row parser does not.
+        self.assertLess(peak, 8 * 1024 * 1024)
+
+    def test_summary_uses_selected_model_not_response_model_identifier(self):
+        sid = self.source()
+        bridge = self.app.get(sid)['bridge']
+        bridge.model = 'company-allowed-alias'
+        bridge.turn_model = 'provider-internal-response-name'
+        self.app.continue_work(sid)
+        args = json.loads((self.work/'summary-call.json').read_bytes())['argv']
+        self.assertEqual(args[args.index('--model') + 1], 'company-allowed-alias')
+
+    def test_failed_or_stopped_record_can_handoff_after_owned_connection_closes(self):
+        for state in ('error', 'stopped'):
+            with self.subTest(state=state):
+                sid = self.source()
+                item = self.app.get(sid)
+                item['state'] = state
+                self.assertTrue(item['bridge'].close())
+                before = list(item['messages'])
+                child = self.app.continue_work(sid)['session']
+                self.assertEqual(child['handoff']['sourceTaskId'], sid)
+                self.assertEqual(item['state'], state)
+                self.assertEqual(item['messages'], before)
+                with self.assertRaises(ValueError):
+                    self.app.fork_session(sid)
+
+    def test_failed_or_stopped_live_or_unverified_process_never_summarizes(self):
+        sid = self.source()
+        item = self.app.get(sid)
+        bridge = item['bridge']
+        with patch.object(task_handoff, 'summarize', side_effect=AssertionError('unsafe summary')):
+            for state in ('error', 'stopped'):
+                item['state'] = state
+                with self.subTest(state=state), self.assertRaises(ValueError):
+                    self.app.continue_work(sid)
+            self.assertTrue(bridge.close())
+            item['bridge'] = stub = SimpleNamespace(closed=True, cleanup_complete=False,
+                descendant_cleanup_uncertain=False, process=None)
+            try:
+                with self.assertRaises(ValueError):
+                    self.app.continue_work(sid)
+                stub.cleanup_complete = True
+                stub.descendant_cleanup_uncertain = True
+                with self.assertRaises(ValueError):
+                    self.app.continue_work(sid)
+                stub.descendant_cleanup_uncertain = False
+                stub.process = SimpleNamespace(poll=lambda: None)
+                with self.assertRaises(ValueError):
+                    self.app.continue_work(sid)
+            finally:
+                item['bridge'] = bridge
+
+    def test_summary_preserves_imported_profile_and_remembered_model(self):
+        sid = self.source()
+        item = self.app.get(sid)
+        self.assertTrue(item['bridge'].close())
+        item['bridge'] = None
+        item['importedConfigRoot'] = str(self.config.resolve())
+        item['_idleRestoreControls'] = {'model': 'remembered-company-model'}
+        child = self.app.continue_work(sid)['session']
+        args = json.loads((self.work/'summary-call.json').read_bytes())['argv']
+        self.assertEqual(args[args.index('--model') + 1], 'remembered-company-model')
+        self.assertEqual(self.app.get(child['id'])['handoff']['configRoot'], str(self.config.resolve()))
+        item['importedConfigRoot'] = str(self.root/'other-config')
+        with patch.object(task_handoff, 'summarize', side_effect=AssertionError('wrong profile')):
+            with self.assertRaisesRegex(ValueError, '설정 위치'):
+                self.app.continue_work(sid)
 
     def test_summary_requires_evidence_and_redacts_credentials(self):
         with self.assertRaises(ValueError):

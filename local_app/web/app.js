@@ -1274,10 +1274,11 @@ async function poll(id,after,signal){
   }
 }
 function handleEvent(event){
+  if(["commands_changed","conversation_reset"].includes(event.type)&&event.data?.sessionId!==active?.sessionId)return;
   const recordReading=requestReadingAnchor();
   const d=event.data,area=$("work-area"),nearBottom=!globalThis.WorkspaceStream&&area.scrollHeight-area.scrollTop-area.clientHeight<120,sid=active?.id;let newRequest=null;
   if(event.type==="result") active.contextUsage=d.contextUsage||null;
-  else if(event.type==="connected" || event.type==="model_changed" || event.type==="error" ||
+  else if(event.type==="connected" || event.type==="conversation_reset" || event.type==="model_changed" || event.type==="error" ||
           (event.type==="status" && ["starting","stopped","error"].includes(d.state))) {
     active.contextUsage=null;
     if(event.type==="connected" || event.type==="model_changed") globalThis.WorkspaceProductivityActions?.update();
@@ -1316,6 +1317,16 @@ function handleEvent(event){
     // A CLI initialized event is live even on older runtimes that omitted this
     // field. An explicit false still wins during connection cleanup.
     active.connection={connected:true,...d};active.modelOverride=d.modelOverride||null;active.sessionId=d.sessionId;renderConnection(active.connection);globalThis.WorkspaceComposer?.connectionChanged();
+  }
+  if(event.type==="commands_changed"&&active.connection&&d.sessionId===active.sessionId&&Array.isArray(d.slashCommands)){
+    active.connection.slashCommands=d.slashCommands;
+    active.connection.reported={...active.connection.reported,commands:true};
+    globalThis.WorkspaceComposer?.connectionChanged();globalThis.WorkspaceCapabilities?.contextChanged(true);
+  }
+  if(event.type==="conversation_reset"){
+    active.sessionId=null;if(active.connection)active.connection.sessionId=null;
+    delete active.branch;delete active.handoff;
+    globalThis.WorkspaceProductivityActions?.contextChanged();
   }
   if(["model_changed","permission_mode_changed","effort_changed","control_restore_changed"].includes(event.type)){applyConnectionState(d);renderConnection(active.connection);}
   if(event.type==="verification"){active.verification=d;renderVerification();}
@@ -1828,7 +1839,7 @@ async function submit(){
   if(sending||choiceSubmission||modelChanging||permissionChanging||active?.connection?.permissionModeChangePending===true||effortChanging||connectionPreparing||globalThis.WorkspaceConnectionRestart?.isCurrent()||globalThis.WorkspaceAttachments?.isUploading()||globalThis.WorkspaceWorkflow?.isSubmitting()||appClosed)return;
   if(globalThis.WorkspaceStop?.blocked()){saveDraft();toast(stopState()==="failed"?"중지 상태를 정리한 뒤 다시 보내 주세요. 작성한 요청은 유지됩니다.":"현재 작업의 중지가 끝난 뒤 다시 보내 주세요. 작성한 요청은 유지됩니다.");return;}
   if(!composerText().trim())return $("prompt").focus();
-  if(!isGeneralChat()&&/^\/(?:skills|plugin)(?:\s|$)/u.test($("prompt").value.trim())){
+  if(!isGeneralChat()&&/^\/(?:skills?|plugin|mcp)(?:\s|$)/u.test($("prompt").value.trim())){
     if(globalThis.WorkspaceCustomizations)await WorkspaceCustomizations.handleCommand($("prompt").value);
     else toast("설정 화면을 불러오지 못했어요. 작성한 명령은 유지됩니다.");
     return;

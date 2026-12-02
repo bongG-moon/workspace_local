@@ -418,6 +418,30 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           WorkspaceProductivityActions.update();assert.equal($('handoff-origin').hidden,true);
         })()""")
 
+    def test_terminal_failed_records_allow_only_summary_after_connection_cleanup(self):
+        self.run_case(r"""(async()=>{
+          for(const state of ['error','stopped']){
+            active={id:'A',title:'남은 업무',workspace:'C:/fixture/A',state,sessionId:'native-A',
+              trusted:true,connectionStopped:true,stopState:'stopped',lastRunId:'run-A',
+              messages:[{role:'user',text:'unfinished request'}]};
+            sessions=[{...active}];WorkspaceProductivityActions.contextChanged();
+            WorkspaceProductivityActions.update();
+            assert.equal(WorkspaceProductivityActions.canBranch(),false);
+            assert.equal($('branch-open').disabled,false);
+            $('branch-open').onclick();assert.equal($('branch-dialog').open,true);
+            assert.equal($('branch-create').disabled,true);assert.equal($('handoff-create').disabled,false);
+            const calls=[];api=async(path)=>{calls.push(path);throw Error('fixture retry');};
+            await $('branch-create').onclick();assert.equal(calls.length,0);
+            await $('handoff-create').onclick();assert.deepEqual(calls,['/api/session/continue']);
+            $('branch-dialog').close();
+            for(const pending of [{connectionStopped:false},{stopState:'failed'},{stopState:'stopping'}]){
+              const original={...active};Object.assign(active,pending);WorkspaceProductivityActions.update();
+              assert.equal($('branch-open').disabled,true);$('branch-open').onclick();
+              assert.equal($('branch-dialog').open,false);active=original;
+            }
+          }
+        })()""")
+
     def test_palette_focuses_direct_branch_button_and_failure_can_be_retried(self):
         self.run_case(r"""(async()=>{
           const calls=[];const error='복사할 대화 기록을 찾을 수 없어요.';

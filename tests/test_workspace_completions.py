@@ -7,7 +7,7 @@ import unittest
 import unicodedata
 from unittest.mock import Mock, patch
 
-from local_app.completions import CompletionDiscovery, REFERENCE_FILE_TYPES, complete
+from local_app.completions import CompletionDiscovery, REFERENCE_FILE_TYPES, complete, workspace_commands
 
 
 class CompletionTests(unittest.TestCase):
@@ -338,6 +338,24 @@ class CompletionTests(unittest.TestCase):
         self.assertTrue(all(row['supported'] and 'reason' not in row for row in result['items']))
         # A supported name is still not invented when this connection omits it.
         self.assertEqual([], self.commands(['compact'], query='clear')['items'])
+
+    def test_mcp_and_skill_management_are_local_without_starting_a_connection(self):
+        for name in ('mcp', 'skill', 'skills', 'plugin'):
+            with self.subTest(name=name), patch('subprocess.Popen', side_effect=AssertionError('no process')):
+                result = workspace_commands(complete(self.item, {'kind': 'slash', 'query': name}), name)
+                row = next(row for row in result['items'] if row['invocation'] == '/' + name)
+                self.assertTrue(row['supported'])
+                self.assertEqual(('workspace', 'local'), (row['source'], row['availability']))
+                self.assertFalse(result['connectRequired'])
+
+    def test_local_mcp_action_replaces_exact_runtime_name_but_keeps_plugin_namespace(self):
+        result = workspace_commands(self.commands(['mcp', 'skill', 'company:mcp', 'company:skill']), '')
+        for name in ('mcp', 'skill'):
+            rows = [row for row in result['items'] if row['invocation'] == '/' + name]
+            self.assertEqual(1, len(rows))
+            self.assertEqual('workspace', rows[0]['source'])
+            namespaced = next(row for row in result['items'] if row['invocation'] == '/company:' + name)
+            self.assertEqual('runtime', namespaced['source'])
 
     def test_malformed_runtime_names_and_invocation_injection_do_not_get_suggested(self):
         raw = [None, {}, True, {'name': 'skill', 'invocation': '/login; bad'},

@@ -346,8 +346,10 @@ def workspace_commands(result, query):
     """Add UI actions at the HTTP boundary, separately from CLI discovery."""
     query = _fold(str(query).strip().removeprefix('/'))
     commands = {'model': '현재 업무의 모델 선택 · /model 모델명',
+                'skill': '스킬 사용 상태 관리',
                 'skills': '스킬 사용 상태 관리 · Claude 표준 설정',
                 'plugin': '설치된 플러그인 사용 여부 관리',
+                'mcp': '연결된 MCP 서버와 도구 상태 확인',
                 'permissions': '현재 업무의 승인 모드 선택'}
     if query and any(name.startswith(query) for name in commands):
         result = {**result, 'connectRequired': False}

@@ -15,7 +15,10 @@ globalThis.WorkspaceProductivityActions = (() => {
       !globalThis.WorkspaceExtensions?.isOpen?.();
   }
   function canContinue() {
-    return workView() && canBranch() && active.trusted !== false &&
+    const retained = !!active?.sessionId && active?.branch?.status !== "pending" &&
+      ["error", "stopped"].includes(active.state) && active.connectionStopped === true &&
+      !["stopping", "failed"].includes(active.stopState) && !boot.demo && !sending;
+    return workView() && (canBranch() || retained) && active.trusted !== false &&
       !active.choice && !$("requests").children.length && !!(active.lastRunId || active.messages?.length >= 2);
   }
   function hideNotice() {
@@ -86,7 +89,7 @@ globalThis.WorkspaceProductivityActions = (() => {
     }
     $("branch-open").hidden = !active || (!!globalThis.WorkspaceCapabilities?.isOpen()||!!globalThis.WorkspaceExtensions?.isOpen?.());
     const busy = pendingContinuations.has(active?.id);
-    $("branch-open").disabled = !canBranch() || busy;
+    $("branch-open").disabled = !(canBranch() || canContinue()) || busy;
     if (branch.open) {
       $("handoff-create").disabled = !canContinue() || busy;
       $("branch-create").disabled = !canBranch() || busy;
@@ -329,7 +332,7 @@ globalThis.WorkspaceProductivityActions = (() => {
   }
   function openContinuationMenu() {
     if(globalThis.WorkspaceModes?.isChat())return;
-    if(!canBranch() || appClosed || pendingContinuations.has(active.id)) return;
+    if(!(canBranch() || canContinue()) || appClosed || pendingContinuations.has(active.id)) return;
     close(); priorFocus = document.activeElement; context = active.id; const ticket = ++generation;
     $("branch-source-title").textContent = active.title;
     $("branch-source-path").textContent = active.workspace;
@@ -338,12 +341,12 @@ globalThis.WorkspaceProductivityActions = (() => {
     $("branch-title").textContent = "새 업무에 무엇을 가져갈까요?";
     $("branch-choice").hidden = false;
     $("branch-status").textContent = "";
-    $("branch-create").disabled = false;
+    $("branch-create").disabled = !canBranch();
     showDialog("branch-dialog");
     return ticket;
   }
   function openBranch() {
-    if (openContinuationMenu() !== undefined) $("branch-create").focus();
+    if (openContinuationMenu() !== undefined) $(canBranch() ? "branch-create" : "handoff-create").focus();
   }
   async function createHandoff(fromNotice = false) {
     if (!canContinue() || pendingContinuations.has(active.id) ||

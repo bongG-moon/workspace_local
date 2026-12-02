@@ -577,6 +577,9 @@ class ClaudeSession:
         self.initialize_id = "initialize-" + uuid.uuid4().hex
         self.last_result = None
         self.seen_text = OrderedDict()
+        self._result_echoes = OrderedDict()
+        self._conversation_resets = OrderedDict()
+        self._conversation_reset_pending = None
         self.model = ""
         self.turn_model = None
         self._context_sample = None
@@ -1215,7 +1218,8 @@ class ClaudeSession:
     def connection_state(self):
         """Only metadata the live child has reported, including pre-turn commands."""
         with self.lock:
-            return {**self._connection_info, "sessionId": self.session_id,
+            return {**self._connection_info,
+                    "sessionId": None if self._conversation_reset_pending is not None else self.session_id,
                     "runtimeProfile": self.runtime_profile,
                     **({'forkConfirmed': self._fork_confirmed} if self._fork_source else {}),
                     **self.model_state(), "slashCommands": list(self.slash_commands),
@@ -1291,6 +1295,8 @@ class ClaudeSession:
             self.busy = True
             self.last_result = None
             self.seen_text.clear()
+            self._result_echoes.clear()
+            self._conversation_reset_pending = None
             self._stream_blocks.clear()
             self._finalized_blocks.clear()
             self._stream_message_id = self._stream_index = None
@@ -1491,6 +1497,10 @@ class ClaudeSession:
         if message_id is not None:
             _remember_evidence(frames, identity)
         _remember_evidence(self.seen_text, digest)
+        # The CLI may append whitespace when echoing a local command's final
+        # text in result (observed for /context). Only normalize this echo
+        # comparison; assistant blocks and displayed text remain byte-exact.
+        _remember_evidence(self._result_echoes, _text_fingerprint(text.rstrip()))
         self.emit("assistant", {"messageId": key[0], "index": key[1], "text": text})
 
     @staticmethod
@@ -1641,6 +1651,40 @@ class ClaudeSession:
         if self._guard_chat_frame(data):
             return
         kind = data.get("type")
+        subtype = data.get('subtype')
+        command_metadata = (kind == 'conversation_reset' or kind == 'system' and
+            (subtype in {'commands_changed', 'compact_boundary'} or
+             subtype == 'status' and data.get('status') == 'compacting'))
+        if command_metadata:
+            if (data.get('parent_tool_use_id') or data.get('isReplay')
+                    or data.get('session_id') not in (None, self.session_id)):
+                return
+            if kind == 'conversation_reset' and (not self.busy or self._turn_submitted is not True
+                    or not self.session_id or data.get('session_id') != self.session_id):
+                return
+            if subtype == 'commands_changed' and (not self.session_id or data.get('session_id') != self.session_id):
+                return
+        pending_reset = self._conversation_reset_pending
+        if pending_reset is not None and kind == 'system' and subtype == 'init' and not data.get('parent_tool_use_id') and not data.get('isReplay'):
+            # /clear changes the native identity even in a resumed/forked
+            # conversation. Authorize that transition only after its live
+            # reset event. The reset's new_conversation_id is not the CLI's
+            # later init/session_id in every supported version.
+            try:
+                next_session = str(uuid.UUID(data.get('session_id')))
+            except (ValueError, TypeError, AttributeError):
+                next_session = None
+            if not next_session or next_session == pending_reset[1]:
+                self._fail_conversation_reset()
+                return
+            if (next_session != self._fork_source
+                    and self.busy and self._turn_submitted is True
+                    and pending_reset == (self._turn_epoch, self.session_id)):
+                if self._expected_resume:
+                    self._expected_resume = next_session
+                if self._fork_source:
+                    self._fork_target = next_session
+                self._conversation_reset_pending = None
         if self._expected_resume and not data.get('parent_tool_use_id'):
             native_id = data.get('session_id')
             if native_id is not None or kind == 'system' and data.get('subtype') == 'init':
@@ -1673,7 +1717,8 @@ class ClaudeSession:
                                         'nextAction': '원본 업무에서 대화 분기 다시 만들기'})
                     return
                 self._fork_confirmed = True
-                self.resume_id = self._fork_target
+                if self._conversation_reset_pending is None:
+                    self.resume_id = self._fork_target
         if not data.get('parent_tool_use_id'):
             event = data.get('event')
             request = data.get('request')
@@ -1787,6 +1832,30 @@ class ClaudeSession:
                 self.pending.pop(data.get("request_id"), None)
                 self._permission_choices.pop(data.get("request_id"), None)
             self.emit("request_closed", {"id": data.get("request_id")})
+        elif kind == 'conversation_reset':
+            if data.get('trigger') not in (None, 'clear'):
+                return
+            try:
+                conversation_id = str(uuid.UUID(data.get('new_conversation_id')))
+                reset_id = str(uuid.UUID(data.get('uuid')))
+            except (ValueError, TypeError, AttributeError):
+                return
+            if reset_id in self._conversation_resets:
+                return
+            with self.lock:
+                _remember_evidence(self._conversation_resets, reset_id)
+                previous_session = self.session_id
+                self._conversation_reset_pending = (self._turn_epoch, previous_session)
+                # A native reset remains authoritative when it races Stop.
+                # No later stopped status may preserve the retired identity.
+                self.resume_id = None
+                self._context_sample = None
+                if self.stopping and self._stop_attempt is not None:
+                    self._stop_attempt['failed'] = True
+                    self._stop_attempt['changed'].set()
+            self.emit('conversation_reset', {'sessionId': previous_session,
+                'conversationId': conversation_id, 'trigger': 'clear',
+                'message': 'Claude 대화 문맥을 초기화했습니다. 이전 기록은 앱에 남습니다.'})
         elif kind == "system":
             subtype = data.get("subtype")
             if (not data.get('parent_tool_use_id') and not data.get('isReplay')
@@ -1836,6 +1905,17 @@ class ClaudeSession:
                                     (("skills", "skills"), ("plugins", "plugins"),
                                      ("mcp", "mcp_servers"), ("tools", "tools"))}}}
                 self.emit("connected", self._connection_info)
+            elif subtype == 'commands_changed' and isinstance(data.get('commands'), list):
+                # This is a complete replacement, including an empty list.
+                # Reusing connected would incorrectly reset the app's usage
+                # and connection lifecycle while skills/MCP prompts reload.
+                self.slash_commands = list(data['commands'])
+                self._commands_reported = self._system_commands_reported = True
+                self._connection_info = {**self._connection_info,
+                    'slashCommands': self.slash_commands,
+                    'reported': {**self._connection_info.get('reported', {}), 'commands': True}}
+                self.emit('commands_changed', {'sessionId': self.session_id,
+                    'slashCommands': list(self.slash_commands), 'reported': {'commands': True}})
             elif subtype == "task_started" and data.get("task_type") in {"local_agent", "local_workflow"}:
                 self.tasks.add(data.get("task_id"))
                 self.emit("status", {"state": "running", "label": "담당 작업자가 처리하고 있어요"})
@@ -2002,6 +2082,9 @@ class ClaudeSession:
         elif kind == "result":
             if data.get('parent_tool_use_id'):
                 return
+            if self._conversation_reset_pending is not None:
+                self._fail_conversation_reset()
+                return
             stop_attempt = self._stop_attempt if self.stopping else None
             if stop_attempt is not None and data.get('session_id') != stop_attempt['session']:
                 stop_attempt['failed'] = stop_attempt['terminal_error'] = True
@@ -2034,7 +2117,8 @@ class ClaudeSession:
                     stop_attempt['terminal_error'] = True
                 self._authentication_failed()
                 return
-            if text and _text_fingerprint(text) not in self.seen_text and not data.get('is_error'):
+            if (isinstance(text, str) and text and not data.get('is_error')
+                    and _text_fingerprint(text.rstrip()) not in self._result_echoes):
                 self._assistant_text(text)
             if data.get("is_error"):
                 self.busy = False
@@ -2124,10 +2208,22 @@ class ClaudeSession:
             self._permission_choices.pop(rid, None)
         self.emit("request_closed", {"id": rid})
 
+    def _fail_conversation_reset(self):
+        self.session_id = self.resume_id = None
+        self.busy = False
+        self.close()
+        self.emit('error', {'code': 'cli_reset_incomplete', 'resumeSessionId': None,
+            'message': '대화 문맥은 초기화했지만 새 연결을 확인하지 못했습니다. 다음 요청은 새 문맥으로 시작합니다.',
+            'nextAction': '새 문맥으로 다음 요청 보내기'})
+
     def close(self):
         self._interrupt_executions(closed=True)
         current = threading.current_thread()
         with self.lock:
+            if self._conversation_reset_pending is not None:
+                # Keep the marker after close for the owner's stop/restart
+                # reconciliation, but never expose its old identity as current.
+                self.session_id = self.resume_id = None
             if self.closed:
                 # A completed wait/handle failure is retryable. Do not confuse
                 # it with an unverified descendant tree: the original parent
@@ -2345,7 +2441,8 @@ class ClaudeSession:
 
     def _emit_stopped(self, attempt, *, preserved):
         self.emit('status', {'state': 'error' if attempt.get('terminal_error') else 'stopped',
-            'stopState': 'stopped', 'sessionId': self.session_id,
+            'stopState': 'stopped',
+            'sessionId': None if self._conversation_reset_pending is not None else self.session_id,
             'connectionPreserved': preserved,
             **({'runId': attempt['runId']} if attempt.get('runId') else {}),
             'label': '요청 처리 중 오류가 발생했어요' if attempt.get('terminal_error') else
@@ -2359,7 +2456,8 @@ class ClaudeSession:
                 with self.lock:
                     if self._stop_attempt is not attempt or attempt['phase'] != 'waiting':
                         return
-                    if not self.closed and attempt['ack'] and attempt['terminal'] and not attempt['failed']:
+                    if (not self.closed and self._conversation_reset_pending is None
+                            and attempt['ack'] and attempt['terminal'] and not attempt['failed']):
                         pending = list(self.pending)
                         self.pending.clear()
                         self._permission_choices.clear()
@@ -2371,7 +2469,7 @@ class ClaudeSession:
                         preserved = True
                         break
                     remaining = deadline - time.monotonic()
-                    if self.closed or attempt['failed'] or remaining <= 0:
+                    if self.closed or self._conversation_reset_pending is not None or attempt['failed'] or remaining <= 0:
                         # Claim fallback while admission is still blocked. A
                         # stale worker can never close a later user turn.
                         attempt['phase'] = 'fallback'
