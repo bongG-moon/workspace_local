@@ -172,8 +172,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "3ad3d0cd4832195fb287e6805f8db3f7e9647b3506e709600e58ecb47b315be5",
-      "size": 117523
+      "sha256": "364b82378ac887e410a788118532fd9cf64a105f12832b3f1a7c8ad14beda21a",
+      "size": 118666
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -382,8 +382,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.51.md",
-      "sha256": "551871cba8513c0bedef1626ae701b783c33270338d64675bb8a656f63d7057d",
-      "size": 4013
+      "sha256": "259e6c523dfc3f6368c28606e888ca45bd7a34a651cf0009310e9bc1ae8e5bc2",
+      "size": 5195
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1677,8 +1677,8 @@
     },
     {
       "path": "local_app/web/appearance.css",
-      "sha256": "eda5c780ce0900d976f6cdf1d4c143801d491b13fb5662f2cd8a55d9e262210a",
-      "size": 77698
+      "sha256": "b6a6ae0e8e448547626493e00dd1a0d86e33d8877fcde48d6a942523b9f663c6",
+      "size": 78123
     },
     {
       "path": "local_app/web/appearance.js",
@@ -1962,8 +1962,8 @@
     },
     {
       "path": "local_app/web/result-receipts.js",
-      "sha256": "7efa8dec35716a537ea15466aece409cf920e228efef4d3f30924824a6ebc811",
-      "size": 8339
+      "sha256": "d0090ccb6ddd795a809be02874ff24b38827a56563bfe5ca418ce4fdbbe3d96e",
+      "size": 8821
     },
     {
       "path": "local_app/web/review.css",
@@ -2964,6 +2964,16 @@
       "path": "scripts/test-lab/verify-workspace-response-ui.cjs",
       "sha256": "4d8dca9b7d9eb355727a915b615ebad9291069c979075d781371543f2ad52d7a",
       "size": 40809
+    },
+    {
+      "path": "scripts/test-lab/verify-workspace-session-actions-ui.cjs",
+      "sha256": "75fcacccc1aea14cc856686f73562404c529b3396718df8264ccc5296f701cad",
+      "size": 7749
+    },
+    {
+      "path": "scripts/test-lab/verify-workspace-session-feedback-ui.cjs",
+      "sha256": "cd96f3cf26ecb38258c8b41459e94bb69f195b04a7a3fd3ee6c2d02a89e8ef6e",
+      "size": 6964
     },
     {
       "path": "scripts/test-lab/verify-workspace-sidebar-layout.cjs",
@@ -4272,8 +4282,8 @@
     },
     {
       "path": "tests/test_workspace_result_receipts_frontend.py",
-      "sha256": "23ff6d887b83687eb40cad4e4413fc6d6e6266857646874f92914b0707da2595",
-      "size": 14509
+      "sha256": "4d8bd352c96de46a1fc5232513c9805a2820801a7dc517a3c3d3c094e599beda",
+      "size": 17447
     },
     {
       "path": "tests/test_workspace_result_reviews_frontend.py",

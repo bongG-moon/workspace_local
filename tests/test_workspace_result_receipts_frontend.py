@@ -18,6 +18,7 @@ class Element {
  getBoundingClientRect(){return {...this.rect};}
  contains(node){return node===this||this.children.some(child=>child.contains(node));}
  append(node){node.parent=this;this.children.push(node);}
+ querySelector(selector){for(const child of this.children){if(selector.startsWith('.')&&child.classList.contains(selector.slice(1)))return child;const nested=child.querySelector(selector);if(nested)return nested;}return null;}
 }
 const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element(id));return nodes.get(id);};
 const area=get('work-area');area.rect={top:0,bottom:400,left:0,right:400,width:400,height:400};
@@ -39,6 +40,7 @@ context.settle=()=>new Promise(resolve=>setImmediate(resolve));
 context.fireWindow=name=>windows.get(name)?.();context.fireDocument=name=>documents.get(name)?.();
 context.message=(runId,{streaming=false,role='assistant',top=20}={})=>{const node=new Element();node.dataset.runId=runId;node.classList.add('message',role);if(streaming)node.classList.add('streaming');node.rect={top,bottom:top+80,left:0,right:400,width:400,height:80};get('conversation').append(node);context.hit=node;return node;};
 context.footer=runId=>{const node=new Element();node.dataset.runId=runId;node.dataset.state='done';node.classList.add('request-timing');get('conversation').append(node);context.hit=node;return node;};
+context.recordFooter=(runId,state='done')=>{const slot=new Element(),summary=new Element(),metadata=new Element(),node=new Element();slot.dataset.runId=runId;slot.classList.add('request-record-slot');metadata.classList.add('request-metadata');node.dataset.runId=runId;node.dataset.state=state;node.classList.add('request-timing');metadata.append(node);summary.append(metadata);slot.append(summary);get('conversation').append(slot);context.hit=node;return node;};
 vm.createContext(context);vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context,{filename:'result-receipts.js'});
 Promise.resolve(vm.runInContext('(async()=>{'+process.argv[3]+'})()',context,{filename:'scenario.js'})).catch(error=>{console.error(error.stack||error);process.exitCode=1;});
 '''
@@ -151,6 +153,41 @@ class WorkspaceResultReceiptsFrontendTests(unittest.TestCase):
         self.run_case(r'''
           message('run-1',{role:'user'});receipts.viewReady();advance(300);assert.equal(requests.length,0);
           footer('run-1');receipts.changed({content:true});advance(300);await settle();assert.equal(requests.length,1);
+        ''')
+
+    def test_outputless_command_acks_visible_nested_request_completion(self):
+        self.run_case(r'''
+          message('run-1',{role:'user'});recordFooter('run-1');receipts.viewReady();
+          advance(299);assert.equal(requests.length,0);advance(1);await settle();
+          assert.equal(requests.length,1);assert.deepEqual(requests[0].body,{id:'A',revision:1});
+          assert.equal(receipts.unread(active),false);assert.equal(active.state,'done');
+        ''')
+
+    def test_outputless_command_live_completion_requires_terminal_event(self):
+        self.run_case(r'''
+          active.resultReceipt=null;active.state='running';message('run-1',{role:'user'});
+          const timing=recordFooter('run-1','running');receipts.viewReady();
+          receipts.apply('A',receipt());advance(300);assert.equal(requests.length,0);
+          timing.dataset.state='done';active.state='done';receipts.changed({content:true});
+          advance(300);assert.equal(requests.length,0,'ahead metadata cannot acknowledge an unconsumed completion');
+          receipts.completed(receipt());advance(300);await settle();
+          assert.equal(requests.length,1);assert.equal(receipts.unread(active),false);
+        ''')
+
+    def test_outputless_command_unseen_other_or_running_footer_does_not_ack(self):
+        self.run_case(r'''
+          message('run-1',{role:'user'});recordFooter('other-run');
+          const timing=recordFooter('run-1','running');receipts.viewReady();advance(300);assert.equal(requests.length,0);
+          timing.dataset.state='done';timing.rect.top=500;timing.rect.bottom=580;
+          receipts.changed({content:true});advance(300);assert.equal(requests.length,0);
+          timing.rect.top=20;timing.rect.bottom=100;view.modal=true;receipts.changed();advance(300);assert.equal(requests.length,0);
+          view.modal=false;receipts.changed();advance(300);await settle();assert.equal(requests.length,1);
+        ''')
+
+    def test_visible_nested_completion_does_not_replace_offscreen_assistant_result(self):
+        self.run_case(r'''
+          message('run-1',{top:500});recordFooter('run-1');receipts.viewReady();
+          advance(300);assert.equal(requests.length,0);assert.equal(receipts.unread(active),true);
         ''')
 
     def test_invalid_receipts_and_wrong_task_ack_do_not_mark_read(self):

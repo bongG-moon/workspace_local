@@ -120,15 +120,17 @@
 .sidebar .task-group-header{margin:4px 0 1px;min-height:34px}
 .sidebar .task-group-header:first-child{margin-top:0}
 .sidebar .task-group-tail{height:6px;margin-bottom:2px}
-/* Hidden row actions must not consume the title's reading width. Focus reveals
-   the same actions as hover; touch screens keep them visible. */
+/* Hidden row actions must not consume the title's reading width. Keyboard focus
+   reveals the same actions as hover; mouse/restored focus alone must not leave
+   the previous row's actions open. Touch screens keep them visible. */
 .sidebar .session-list .session-row>:is(.session-rename,.session-pin,.session-remove){position:absolute;z-index:1;top:50%;transform:translateY(-50%);width:24px;height:28px;min-height:0;padding:4px;border-radius:6px;opacity:0;pointer-events:none}
 .sidebar .session-list .session-rename{right:54px}
 .sidebar .session-list .session-pin{right:28px}
 .sidebar .session-list .session-remove{right:2px}
-.sidebar .session-list .session-row:is(:hover,:focus-within)>:is(.session-rename,.session-pin,.session-remove),.sidebar .session-list .session-pin[aria-pressed=true]{opacity:1;pointer-events:auto}
+.sidebar .session-list .session-row:hover>:is(.session-rename,.session-pin,.session-remove),:root:not([data-focus-navigation="pointer"]) .sidebar .session-list .session-row:focus-within>:is(.session-rename,.session-pin,.session-remove),.sidebar .session-list .session-pin[aria-pressed=true]{opacity:1;pointer-events:auto}
 .sidebar .session-list .session-row:has(>:where(.session-pin[aria-pressed=true]))>.session{padding-right:56px}
-.sidebar .session-list .session-row:is(:hover,:focus-within)>.session{padding-right:82px}
+.sidebar .session-list .session-row:hover>.session,:root:not([data-focus-navigation="pointer"]) .sidebar .session-list .session-row:focus-within>.session{padding-right:82px}
+:root[data-focus-navigation="pointer"] .sidebar .session-list .session-row:not(:hover):not(.dragging)>.session-drag{opacity:0}
 @media(hover:none){.sidebar .session-list .session-row>.session{padding-right:82px}.sidebar .session-list .session-row>:is(.session-rename,.session-pin,.session-remove){opacity:1;pointer-events:auto}}
 .session-row{grid-template-columns:20px minmax(0,1fr) 26px 26px 26px}
 .session-rename{display:grid;place-items:center;height:28px;width:23px;min-width:0;min-height:0;padding:3px;border:0;border-radius:6px;background:transparent;color:var(--muted);opacity:0;cursor:pointer}

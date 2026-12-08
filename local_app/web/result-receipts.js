@@ -91,6 +91,13 @@ globalThis.WorkspaceResultReceipts = (() => {
       if(node.dataset?.runId!==rendered.runId)continue;
       if(node.classList.contains("message")&&node.classList.contains("assistant")&&!node.classList.contains("streaming"))target=node;
       if(node.classList.contains("request-timing")&&node.dataset.state==="done")footer=node;
+      // Current request readers keep completion timing in their summary.
+      // Outputless commands such as /compact have no assistant bubble, so
+      // inspect that run's metadata as well as legacy standalone footers.
+      if(node.classList.contains("request-record-slot")){
+        const timing=node.querySelector(".request-metadata")?.querySelector(".request-timing");
+        if(timing?.dataset.runId===rendered.runId&&timing.dataset.state==="done")footer=timing;
+      }
     }
     // Some valid requests complete with tool output only. Their completed
     // duration footer is visible evidence, never a still-running user bubble.
