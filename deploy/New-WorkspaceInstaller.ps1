@@ -14,6 +14,7 @@ function Get-InstallerDigest([string]$Path) {
 }
 $repoRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Workspace.Version.ps1')
+. (Join-Path $PSScriptRoot 'Workspace.BuildPaths.ps1')
 $version = Sync-WorkspaceVersion -RepoRoot $repoRoot -Check
 if (-not $StandaloneExe) { $StandaloneExe = Join-Path $repoRoot ('dist\AX-Workspace-' + $version + '.exe') }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repoRoot ('dist\workspace-installer-' + $version) }
@@ -46,7 +47,7 @@ $outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
 $installer = Join-Path $outputRoot ('AX-Workspace-' + $version + '-Setup.exe')
 if ($TestIdentity) { $installer = Join-Path $outputRoot ('AX-Workspace-' + $version + '-Test-' + $TestIdentity + '.exe') }
 if ((Test-Path -LiteralPath $installer) -or (Test-Path -LiteralPath ($installer + '.sha256'))) { throw ('Output already exists: ' + $installer) }
-$stage = Join-Path $repoRoot ('build\installer-' + [Guid]::NewGuid().ToString('N'))
+$stage = New-WorkspaceBuildStage -RepoRoot $repoRoot -Kind 'installer'
 New-Item -ItemType Directory -Path $stage, $outputRoot -Force | Out-Null
 $support = Join-Path $stage 'InstallerSupport.exe'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

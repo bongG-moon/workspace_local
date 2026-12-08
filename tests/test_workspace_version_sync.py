@@ -18,6 +18,7 @@ SOURCES = (
     'deploy/CompanyWorkspace.Startup.ps1', 'deploy/CompanyWorkspace.NormalToken.cs',
     'deploy/CompanyAgent.UserContext.ps1', 'Check-Workspace.ps1',
     'deploy/workspace-release-notes.json', 'deploy/Workspace.Version.ps1',
+    'deploy/Workspace.BuildPaths.ps1',
     'scripts/Sync-WorkspaceVersion.ps1',
 )
 BUILDERS = tuple(path.relative_to(ROOT).as_posix() for path in (ROOT / 'deploy').glob('New-Workspace*.ps1'))

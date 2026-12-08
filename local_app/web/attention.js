@@ -66,6 +66,7 @@ globalThis.WorkspaceAttention = (() => {
         if(typeof next.lastActivityAt==="number"&&Number.isFinite(next.lastActivityAt)&&next.lastActivityAt>0&&
           (!Number.isFinite(row.lastActivityAt)||next.lastActivityAt>row.lastActivityAt)){row.lastActivityAt=next.lastActivityAt;changed=true;}
         if(applySessionTitle(next,row))changed=true;
+        if(globalThis.WorkspaceBackgroundTasks?.applySession(next,{render:false}))changed=true;
         if(globalThis.WorkspaceResultReceipts?.apply(row.id,next.resultReceipt,{render:false,row}))changed=true;
       }
       if(changed)renderSessions();

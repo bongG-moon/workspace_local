@@ -1,0 +1,10 @@
+:root{--session-tooltip-surface:#fff;--session-tooltip-text:#283143;--session-tooltip-muted:#6b7484;--session-tooltip-border:#dce1e9;--session-tooltip-shadow:0 5px 18px #1e293b17,0 1px 3px #1e293b0a}
+:root[data-theme=dark]{--session-tooltip-surface:#2b303c;--session-tooltip-text:#edf0f6;--session-tooltip-muted:#abb4c5;--session-tooltip-border:#485161;--session-tooltip-shadow:0 8px 24px #0004,0 2px 5px #0002}
+.workspace-session-tooltip{position:fixed;z-index:1000;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 24px));padding:12px 14px;border:1px solid var(--session-tooltip-border);border-radius:10px;background:var(--session-tooltip-surface);box-shadow:var(--session-tooltip-shadow);color:var(--session-tooltip-text);font:13px/1.6 "Noto Sans KR","Segoe UI",sans-serif;overflow-wrap:anywhere;pointer-events:none;animation:none;transition:none}
+.workspace-session-tooltip[hidden]{display:none!important}
+.session-tooltip-heading{font-weight:550;line-height:1.65;white-space:pre-wrap}
+.session-tooltip-sub{margin-top:5px;color:var(--session-tooltip-muted);font-size:11px;line-height:1.65;font-weight:400;white-space:pre-wrap}
+.session-tooltip-status{margin-top:8px;color:var(--background-task-ink,var(--session-tooltip-muted));font-size:11px}
+.workspace-session-tooltip[data-kind=background]{padding:10px 12px;max-width:min(280px,calc(100vw - 24px))}
+.workspace-session-tooltip[data-kind=background] .session-tooltip-heading{font-size:12px;font-weight:500}
+@media(forced-colors:active){.workspace-session-tooltip{background:Canvas;color:CanvasText;border-color:CanvasText}.session-tooltip-sub,.session-tooltip-status{color:CanvasText}}

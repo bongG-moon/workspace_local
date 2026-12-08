@@ -87,7 +87,7 @@ def idle_candidate(app, target):
                     '_stopAdmission', '_removingFromList', '_deleting', '_chatPreparing', '_capacityReservation', '_idleReleasing', '_observationPending',
                     '_controlRestore', '_needsControlRestore', '_idleReleaseFailed'))
                 or item['id'] in app.dispatch.steering
-                or any(getattr(bridge, key, False) for key in ('busy', 'stopping', 'pending', 'tasks',
+                or any(getattr(bridge, key, False) for key in ('busy', 'stopping', 'pending', 'tasks', 'has_background_tasks',
                     '_control_active', '_control_waiters', '_permission_pending', 'descendant_cleanup_uncertain'))):
             continue
         if not unused_catalog:

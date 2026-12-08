@@ -14,6 +14,7 @@ import threading
 from .context_usage import normalize_snapshot
 from .executions import normalize_executions, safe_run_id
 from .tool_activity import normalize_activities
+from .background_tasks import normalize_snapshot as normalize_background_tasks
 
 KEYS = ('id','title','workspace','created','updated','pinned','sessionId','kind','runtimeProfile')
 MAX_SESSIONS = 500
@@ -154,6 +155,8 @@ def row(item):
         if not isinstance(message, dict) or message.get('role') not in {'user','assistant'} or not isinstance(message.get('text'),str):
             raise ValueError('대화 메시지를 확인하지 못했습니다.')
         clean = {'role':message['role'], 'text':message['text'][:100000]}
+        if message['role'] == 'assistant' and message.get('backgroundReply') is True:
+            clean['backgroundReply'] = True
         created_at = message.get('createdAt')
         if type(created_at) in (int, float) and math.isfinite(created_at) and 0 < created_at < 1e12:
             clean['createdAt'] = created_at
@@ -221,6 +224,9 @@ def row(item):
         result['artifactObservation'] = observation
     result['executions'] = normalize_executions(item.get('executions'))
     result['toolActivity'] = normalize_activities(item.get('toolActivity'))
+    background = normalize_background_tasks(item.get('backgroundTaskState'))
+    if background['tasks'] or background['limited']:
+        result['backgroundTaskState'] = background
     last_run = item.get('lastRunId')
     result['lastRunId'] = last_run if isinstance(last_run, str) and len(last_run) <= 64 else None
     # Persist only a display marker, never an instruction to retry a request.
@@ -312,6 +318,8 @@ class HistoryStore:
             item['artifacts'] = value['artifacts']
             item['executions'] = normalize_executions(value['executions'], interrupted=True)
             item['toolActivity'] = normalize_activities(value['toolActivity'], interrupted=True)
+            # A restored transcript is evidence of past activity, not a live child.
+            item['backgroundTaskState'] = normalize_background_tasks(value.get('backgroundTaskState'), disconnected=True)
             item.pop('_historyUnloaded', None)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             self.warning = '대화 기록을 다시 읽지 못해 원본을 보존했습니다. 앱을 다시 열어 기록 위치를 확인해 주세요.'

@@ -35,6 +35,7 @@ from .session_visibility import SessionVisibility
 from .artifacts import Snapshot, available_artifacts, changes, linked, snapshot, list_materials, workspace_write_name
 from .file_preview import MAX_TABLE_BYTES, build_preview, source_preview_allowed
 from .file_diff import FileDiffStore
+from .result_file_access import ResultFileAccessStore
 from .work_titles import WorkTitles
 from .capabilities import catalog
 from .completions import CompletionDiscovery, REFERENCE_FILE_TYPES, workspace_commands
@@ -45,6 +46,7 @@ from .windows_process import powershell_path
 from .owned_process import run_owned, CancelledError
 from .extensions import ExtensionHost, ExtensionError, UI_CSP
 from .attention import AttentionNotifier, snapshot as attention_snapshot
+from .background_tasks import normalize_snapshot as normalize_background_tasks
 from .attachments import AttachmentStore, UploadReader, MAX_UPLOAD, attachment_policy
 from .drafts import DraftStore, StaleTableReference, MAX_REQUEST as MAX_DRAFT_REQUEST
 from .app_dispatch import DispatchController
@@ -56,7 +58,7 @@ from .chat_attachments import prepare_chat_content, chat_attachment_policy, vali
 ASSETS = Path(__file__).parent / "web"
 SAFE_FILES = REFERENCE_FILE_TYPES
 MAX_BODY = 256 * 1024
-WORKSPACE_VERSION = "0.23.50"
+WORKSPACE_VERSION = "0.23.51"
 from .execution_mode import EXECUTION_MODE_PROTOCOL
 MANUAL_FILENAME = "WORKSPACE_USER_GUIDE.html"
 STORY_FILENAME = "AX_WORKSPACE_STORY.html"
@@ -134,8 +136,67 @@ def workspace_folder(item):
 SHUTDOWN_DRAIN_TIMEOUT = 5.0
 
 
+class ExternalResultAccessRequired(ValueError):
+    code = 'external_result_confirmation_required'
+
+    def __init__(self, result_file):
+        super().__init__('작업 폴더 밖의 결과 파일입니다. 이 업무에서 열 파일을 확인해 주세요.')
+        self.result_file = result_file
+
+
+def reply_file_run(item, root, path):
+    """Find a displayed assistant file link, never infer that the model wrote it.
+
+    This only makes an exact file eligible for a user confirmation. Code,
+    user messages and arbitrary paths cannot silently expand file access.
+    """
+    budget = 500_000
+    inline = re.compile(r'(`+)([^\n]*?)\1|(!?)\[([^\[\]\n]{0,4096})\]\((<[^>\n]{1,4096}>|[^)\n]{1,4096})\)')
+    for message in reversed(item.get('messages', [])[-150:]):
+        if not isinstance(message, dict) or message.get('role') != 'assistant':
+            continue
+        source = message.get('text')
+        if not isinstance(source, str) or budget <= 0:
+            continue
+        source = source[:min(100_000, budget)]
+        budget -= len(source)
+        fence = None
+        for line in source.splitlines():
+            marker = re.match(r'^\s*(`{3,}|~{3,})(.*)$', line)
+            if fence:
+                if re.fullmatch(r'\s*' + re.escape(fence[0]) + '{' + str(len(fence)) + r',}\s*', line):
+                    fence = None
+                continue
+            if marker:
+                fence = marker.group(1)
+                continue
+            if len(line) > 12_000:
+                continue
+            for match in inline.finditer(line):
+                raw = match.group(5)
+                if raw is None:
+                    continue
+                raw = raw.strip()
+                if raw.startswith('<') and raw.endswith('>'):
+                    raw = raw[1:-1].strip()
+                if (not raw or len(raw) > 4096 or raw.replace('\\', '/').startswith('//')
+                        or re.match(r'^[a-zA-Z][a-zA-Z0-9+.-]*:', raw) and not re.match(r'^[a-zA-Z]:[\\/]', raw)):
+                    continue
+                candidate = Path(raw)
+                if '..' in candidate.parts:
+                    continue
+                if not candidate.is_absolute():
+                    candidate = root / candidate
+                if candidate == path:
+                    run_id = message.get('runId')
+                    return (run_id if isinstance(run_id, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}', run_id)
+                            else 'reply-' + hashlib.sha256(source.encode('utf-8')).hexdigest()[:32])
+    return None
+
+
 class LocalApp:
     def __init__(self, state: Path, command=None, info=None, demo=False, *, managed_workspace_root=None, execution_mode='normal'):
+        state = state.absolute()
         self.state = state
         self.state.mkdir(parents=True, exist_ok=True)
         from .appearance import Appearance
@@ -188,6 +249,7 @@ class LocalApp:
         self.drafts = DraftStore(state)
         self.work_titles = WorkTitles(self.pending_work_title, self.apply_work_title)
         self.file_diffs = FileDiffStore(state / 'file-changes')
+        self.result_file_access = ResultFileAccessStore(state / 'result-file-access')
         self.progress_logs = ProgressStore(state / 'progress')
         self.error = None
         self.launch_diagnostic = None
@@ -648,6 +710,7 @@ class LocalApp:
                 approvals[item['workspace']] = self.workspace_preferences.approved(item['workspace'])
             item.update(bridge=None, requests={}, events=[], seq=0,
                         trusted=item.get('kind') == 'chat' or approvals[item['workspace']], state='idle')
+            item['backgroundTaskState'] = normalize_background_tasks(item.get('backgroundTaskState'), disconnected=True)
             reset_display(item)
             if item.get('kind') != 'chat':
                 remembered = self.workspace_preferences.mode(item)
@@ -1116,6 +1179,15 @@ class LocalApp:
         item = self.get(item['id'])
         return self._public_snapshot(item)
 
+    @staticmethod
+    def _background_public(item):
+        bridge = item.get('bridge')
+        state = normalize_background_tasks(item.get('backgroundTaskState'),
+            disconnected=bridge is None or getattr(bridge, 'closed', False) is True)
+        return {'backgroundTasks': state['tasks'], 'backgroundTasksRevision': state['revision'],
+                'backgroundTasksGeneration': state['connectionGeneration'],
+                'backgroundTasksLimited': state['limited']}
+
     def _public_snapshot(self, item, *, progress=None):
         # Project an already-hydrated item. Unlike public(), this does not touch
         # the conversation LRU. Leased reads supply cached progress metadata so
@@ -1141,6 +1213,7 @@ class LocalApp:
             "observedChanges": list(item.get("observedChanges", [])),
             "executions": list(item.get("executions", [])),
             "toolActivity": list(item.get("toolActivity", [])),
+            **self._background_public(item),
             "progress": self.progress_logs.metadata(item['id']) if progress is None else progress,
             "runActivity": (item.get('runActivity') if item.get('state') in {'starting', 'running', 'approval', 'question'}
                             and not item.get('_connecting') and not item.get('_modelUpdating')
@@ -1208,6 +1281,7 @@ class LocalApp:
                     "visibilityWarning": self.session_visibility.warning,
                     "runtime": runtime_context(self.command) if self.command and not self.demo else None,
                     "sessions": [{key: item.get(key) for key in ("id", "title", "workspace", "created", "updated", "pinned", "state")} |
+                                 self._background_public(item) |
                                  {'lastActivityAt': last_activity_at(item)} |
                                  self._work_title_metadata(item) |
                                  {'kind': item.get('kind', 'work'), 'resultReceipt': normalize_result_receipt(item.get('resultReceipt'))} |
@@ -1335,7 +1409,9 @@ class LocalApp:
 
     def update_tray(self):
         if self.tray is not None:
-            self.tray.update(running=sum(item['state'] in {'starting', 'running'} for item in self.visible_sessions()),
+            self.tray.update(running=sum(item['state'] in {'starting', 'running'} or
+                             any(task['state'] == 'running' for task in self._background_public(item)['backgroundTasks'])
+                             for item in self.visible_sessions()),
                              waiting=attention_snapshot(self.visible_sessions())['total'])
 
     def attention(self):
@@ -1349,6 +1425,7 @@ class LocalApp:
                     'sessions': [{'id': row['id'], 'kind': row.get('kind', 'work'), 'state': row['state'], 'seq': row.get('seq', 0),
                                   'lastActivityAt': last_activity_at(row),
                                   'resultReceipt': normalize_result_receipt(row.get('resultReceipt')),
+                                  **self._background_public(row),
                                   **self._work_title_metadata(row)} for row in visible],
                     'pendingHistoryCount': sum(bool(item.get('_historyMetadataPending')) for item in visible),
                     'native': self.notifier.native_state, 'windowTitle': self.notifier.window_title,
@@ -1382,6 +1459,7 @@ class LocalApp:
                     or any(item.get(key) for key in ('_connecting', '_modelUpdating', '_permissionUpdating', '_restarting',
                                                      '_stopAdmission', '_dispatchClaim', '_choiceAnswerClaim', '_observationPending'))
                     or getattr(bridge, 'busy', False) is True
+                    or getattr(bridge, 'has_background_tasks', False) is True
                     or getattr(bridge, 'stopping', False) is True and self.stop_state(item) == 'stopping'
                     or isinstance(pending, dict) and bool(pending)
                     or item['id'] in self.dispatch.steering):
@@ -1748,6 +1826,7 @@ class LocalApp:
                 raise ValueError('실행 예약을 먼저 취소해 주세요. 일시 정지한 예약도 유지되고 있습니다.')
             bridge = item.get('bridge')
             if bridge and (getattr(bridge, 'busy', False) or getattr(bridge, 'pending', None)
+                           or getattr(bridge, 'has_background_tasks', False) is True
                            or getattr(bridge, 'stopping', False)
                            and getattr(bridge, 'cleanup_complete', False) is not True):
                 raise ValueError('현재 연결의 작업 또는 종료가 끝난 뒤 목록에서 삭제해 주세요.')
@@ -1755,6 +1834,10 @@ class LocalApp:
         try:
             # Release only the idle CLI owned by this app, outside the session
             # lock so its final reader callbacks can finish normally.
+            # Native task evidence may arrive after the removal reservation.
+            # Recheck before close(), which would also stop background work.
+            if getattr(bridge, 'has_background_tasks', False) is True:
+                raise ValueError('백그라운드 작업이 끝난 뒤 목록에서 삭제해 주세요. 자동으로 중지하지 않습니다.')
             if bridge and getattr(bridge, 'cleanup_complete', False) is not True:
                 if bridge.close() is not True or getattr(bridge, 'cleanup_complete', False) is not True:
                     raise ValueError('기존 연결의 종료를 확인하지 못해 목록을 유지했습니다. 잠시 뒤 다시 시도해 주세요.')
@@ -2348,7 +2431,8 @@ class LocalApp:
             old = item.get('bridge')
             busy = (item['state'] in {'starting', 'running', 'question', 'approval'}
                     or bool(item.get('requests') or item.get('choice'))
-                    or getattr(old, 'busy', False) is True or bool(getattr(old, 'pending', {})))
+                    or getattr(old, 'busy', False) is True or bool(getattr(old, 'pending', {}))
+                    or getattr(old, 'has_background_tasks', False) is True)
             if busy and not stop_running:
                 raise BridgeError('restart_requires_stop', '진행 중인 업무와 확인 요청을 중지하고 Claude 연결을 재시작할까요?', '중지 후 재시작 확인')
             self._require_cli_ready()
@@ -2568,6 +2652,7 @@ class LocalApp:
                     bridge = ClaudeSession(self.command, self.info, root,
                         lambda kind, data: self._emit_bridge(sid, bridge, kind, data), resume_options.pop('resume'), **resume_options,
                         allow_bypass_permissions=True)
+                    bridge._background_spool_dir = self.state / 'background-replies'
                     item['bridge'] = bridge
                     item['_needsControlRestore'] = bool(item.get('_sessionControls'))
                     item['_pendingControlRestore'] = set(item.get('_sessionControls', {}))
@@ -2646,6 +2731,7 @@ class LocalApp:
                     lambda kind, data: self._emit_bridge(sid, bridge, kind, data), resume_options.pop('resume'), **resume_options,
                     **runtime_options,
                     **({'allow_bypass_permissions': True} if item.get('_allowBypass') else {}))
+                bridge._background_spool_dir = self.state / 'background-replies'
                 bridge._workspace_catalog_only = bool(_catalog and not item.get('sessionId')
                     and not item.get('messages') and not item.get('lastRunId'))
                 item['bridge'] = bridge
@@ -2889,8 +2975,16 @@ class LocalApp:
                                 and other['workspace'] == item['workspace']):
                             if len(other_before.foreign_writes) < 200:
                                 other_before.foreign_writes.add(key)
+                elif item.get('kind', 'work') == 'work' and isinstance(data.get('path'), str):
+                    # Native successful-write receipts identify one file. Keep
+                    # access separate from workspace result-list attribution.
+                    path = Path(data['path'])
+                    root = workspace_folder(item)
+                    if path.is_absolute() and not path.is_relative_to(root):
+                        self.result_file_access.record(sid, root, path, data['runId'])
                 return  # This evidence is internal. It is never a UI activity.
-            origin = (item, item.get('lastRunId'))
+            origin = (None if kind in {'background_tasks', 'background_assistant', 'background_result'}
+                      else (item, item.get('lastRunId')))
         # Terminal observation must not inherit this validation lock. emit()
         # repeats the owned-child check before and after its filesystem work.
         self.emit(sid, kind, data, _bridge=bridge, _origin=origin)
@@ -3011,6 +3105,11 @@ class LocalApp:
     def _capture_native_identity(cls, item, bridge):
         if bridge is None:
             return
+        if getattr(bridge, 'closed', False) is True:
+            state = normalize_background_tasks(item.get('backgroundTaskState'), disconnected=True)
+            if state != item.get('backgroundTaskState'):
+                state['revision'] += 1
+                item['backgroundTaskState'] = state
         # Restart detaches callbacks before waiting for child exit. A /clear
         # observed in that interval still retires its old identity and seeds.
         if getattr(bridge, '_conversation_resets', None):
@@ -3031,6 +3130,36 @@ class LocalApp:
             if not self._event_current(sid, _bridge, _origin):
                 return
             item = self.get(sid, _internal=True)
+            if kind == 'background_result':
+                # Automatic task follow-ups do not complete the current request,
+                # claim queued work, or publish a foreground completion notice.
+                return
+            if kind == 'background_tasks':
+                if not isinstance(data, dict):
+                    return
+                clean = normalize_background_tasks(data)
+                previous = normalize_background_tasks(item.get('backgroundTaskState'))
+                generation = clean['connectionGeneration']
+                source = item.get('_backgroundSourceRevision')
+                if not generation or source and source[0] == generation and clean['revision'] <= source[1]:
+                    return
+                item['_backgroundSourceRevision'] = (generation, clean['revision'])
+                # Keep old request cards after reconnect, but never present an
+                # old process's last-known activity as currently running.
+                archived = [row for row in normalize_background_tasks(previous, disconnected=True)['tasks']
+                            if row.get('connectionGeneration') != generation]
+                clean['tasks'] = (clean['tasks'] + archived)[:80]
+                clean['revision'] = previous['revision'] + 1
+                item['backgroundTaskState'] = clean
+                data = {'id': sid, **self._background_public(item)}
+            if kind == 'background_assistant':
+                from .executions import safe_run_id
+                if not isinstance(data, dict) or not isinstance(data.get('text'), str):
+                    return
+                # Retain only the originating request supplied by native
+                # correlation. Missing identity must not inherit lastRunId.
+                data = dict(data, runId=safe_run_id(data.get('runId')), backgroundReply=True,
+                            createdAt=time.time())
             if kind in {'commands_changed', 'conversation_reset'}:
                 if (not isinstance(data, dict) or not item.get('sessionId')
                         or data.get('sessionId') != item['sessionId']):
@@ -3126,8 +3255,10 @@ class LocalApp:
                 data = next((row for row in item['executions'] if row['id'] == clean['id'] and row.get('runId') == clean.get('runId')), None)
                 if data is None:
                     return
-            if kind == "assistant":
-                item["messages"].append({"role": "assistant", "text": str(data["text"])[:100000], 'runId':item.get('lastRunId'), 'createdAt':data['createdAt']})
+            if kind in {"assistant", "background_assistant"}:
+                item["messages"].append({"role": "assistant", "text": str(data["text"])[:100000],
+                    'runId': data.get('runId') if kind == 'background_assistant' else item.get('lastRunId'),
+                    'createdAt': data['createdAt'], **({'backgroundReply': True} if kind == 'background_assistant' else {})})
                 removed = item["messages"][:-150]
                 item["messages"] = item["messages"][-150:]
                 # Keep the UI mirror bounded; the CLI owns the full transcript.
@@ -3294,10 +3425,12 @@ class LocalApp:
             item["seq"] += 1
             item["events"].append({"seq": item["seq"], "type": kind, "data": data})
             trim_events(item)
-            if kind in {'execution', 'tool_activity'}:
+            if kind in {'execution', 'tool_activity', 'background_tasks'}:
                 self._save_progress_history(sid)
-            elif kind in {"assistant", "connected", "commands_changed", "conversation_reset", "result", "error", "model_changed", 'choice', 'permission_mode_changed'} or terminal:
+            elif kind in {"assistant", "background_assistant", "connected", "commands_changed", "conversation_reset", "result", "error", "model_changed", 'choice', 'permission_mode_changed'} or terminal:
                 self.save(sid)
+            if kind == 'background_tasks':
+                self.update_tray()
             if kind in {'request', 'request_closed', 'choice', 'choice_closed', 'status', 'result', 'error'}:
                 pending = attention_snapshot(self.visible_sessions())
                 self.notifier.update(pending)
@@ -3496,6 +3629,7 @@ class LocalApp:
                                                lambda kind, data: self._emit_bridge(sid, bridge, kind, data), resume_options.pop('resume'), **resume_options,
                                                **runtime_options,
                                                **({'allow_bypass_permissions': True} if item.get('_allowBypass') else {}))
+                        bridge._background_spool_dir = self.state / 'background-replies'
                         item["bridge"] = bridge
                         item['modelOverride'] = None
                         item.pop('connection', None)  # no stale init evidence during reconnect
@@ -3655,9 +3789,25 @@ class LocalApp:
         root = workspace_folder(item)
         if not (allow_directory and path.is_dir()) and (not path.is_file() or path.suffix.lower() not in SAFE_FILES):
             raise ValueError("미리보기를 지원하지 않는 파일입니다.")
-        if not path.is_relative_to(root) and str(path) not in item.get("attachments", []):
+        attached = any(isinstance(value, str) and Path(value) == path for value in item.get('attachments', []))
+        if not path.is_relative_to(root) and not attached:
+            if item.get('kind', 'work') == 'work' and path.is_file():
+                if self.result_file_access.allows(sid, root, path):
+                    return path
+                run_id = reply_file_run(item, root, path)
+                if run_id:
+                    proposal = self.result_file_access.propose(sid, root, path, run_id)
+                    raise ExternalResultAccessRequired(proposal)
             raise ValueError("이 대화의 작업 폴더 또는 직접 선택한 파일만 열 수 있습니다.")
         return path
+
+    def authorize_result_file(self, sid, token):
+        with self.lock:
+            item = self.require_work(sid)
+            if self._shutdown_state != 'running' or item.get('_deleting'):
+                raise ValueError('파일을 열 업무를 다시 확인해 주세요.')
+            path = self.result_file_access.confirm(sid, workspace_folder(item), token)
+        return {'ok': True, 'path': str(path)}
 
     def reveal_file(self, sid, value):
         from .external_apps import REVEAL_TYPES, open_document, open_folder
@@ -4322,6 +4472,10 @@ class Handler(BaseHTTPRequestHandler):
                       "/app-updates.css": ("app-updates.css", "text/css; charset=utf-8"),
                       "/rendering.js": ("rendering.js", "text/javascript; charset=utf-8"),
                       "/conversation-nav.js": ("conversation-nav.js", "text/javascript; charset=utf-8"),
+                      "/background-tasks.js": ("background-tasks.js", "text/javascript; charset=utf-8"),
+                      "/background-tasks.css": ("background-tasks.css", "text/css; charset=utf-8"),
+                      "/session-tooltip.js": ("session-tooltip.js", "text/javascript; charset=utf-8"),
+                      "/session-tooltip.css": ("session-tooltip.css", "text/css; charset=utf-8"),
                       "/conversation-nav.css": ("conversation-nav.css", "text/css; charset=utf-8"),
                       "/attachments.js": ("attachments.js", "text/javascript; charset=utf-8"),
                       "/drafts.js": ("drafts.js", "text/javascript; charset=utf-8"),
@@ -4355,6 +4509,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(payload, content_type=mime)
             return self.reply({"error": "없는 화면입니다."}, 404)
         except (ValueError, OSError, KeyError) as exc:
+            if isinstance(exc, ExternalResultAccessRequired):
+                return self.reply({'error': str(exc), 'code': exc.code, 'resultFile': exc.result_file}, 403)
             if isinstance(exc, ExtensionError):
                 return self.reply({'error': str(exc), 'code': exc.code}, exc.status)
             return self.reply({"error": str(exc)}, 400)
@@ -4483,6 +4639,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.dispatch_post(route, data)
         except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             payload = {"error": str(exc)}
+            if isinstance(exc, ExternalResultAccessRequired):
+                payload.update(code=exc.code, resultFile=exc.result_file)
+                return self.reply(payload, 403)
             if isinstance(exc, StaleTableReference):
                 payload.update(code=exc.code, referenceId=exc.reference_id, canReview=exc.can_review)
                 return self.reply(payload, 409)
@@ -4862,6 +5021,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('실사용 모드에서 열 업무 폴더를 선택해 주세요.')
             from .external_apps import open_folder
             return self.reply(open_folder(workspace_folder(app.require_work(sid))))
+        elif route == '/api/result-file-access':
+            if set(data) != {'id', 'token'}:
+                raise ValueError('열 파일의 확인 요청을 다시 진행해 주세요.')
+            return self.reply(app.authorize_result_file(sid, data.get('token')))
         elif route == "/api/open":
             action = data.get('action', 'open')
             if action == 'reveal':

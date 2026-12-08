@@ -169,7 +169,7 @@ class FlowRoutesTests(unittest.TestCase):
         self.assertEqual([], self.request('/api/completions', {'id': self.a, 'kind': 'slash', 'query': 'company'})['items'])
         # App-local controls remain discoverable without a live CLI connection.
         local = self.request('/api/completions', {'id': self.a, 'kind': 'slash', 'query': ''})['items']
-        self.assertEqual({'/model', '/skills', '/plugin', '/permissions'}, {row['invocation'] for row in local})
+        self.assertEqual({'/model', '/skill', '/skills', '/plugin', '/mcp', '/permissions'}, {row['invocation'] for row in local})
         self.assertTrue(all(row['source'] == 'workspace' and row['availability'] == 'local' for row in local))
 
     def test_home_slash_discovery_never_creates_task_trust_or_cli(self):
@@ -183,8 +183,8 @@ class FlowRoutesTests(unittest.TestCase):
         with patch('local_app.bridge.subprocess.Popen', side_effect=AssertionError('no CLI')):
             common = self.request('/api/completions', {'id': None, 'kind': 'slash', 'query': 'sk'})
             folder = self.request('/api/completions', {'id': self.a, 'kind': 'slash', 'query': 'sk'})
-        self.assertEqual({'/skill-creator', '/skills'}, {row['invocation'] for row in common['items']})
-        self.assertEqual({'/skill-creator', '/skill-project', '/skills'}, {row['invocation'] for row in folder['items']})
+        self.assertEqual({'/skill-creator', '/skill', '/skills'}, {row['invocation'] for row in common['items']})
+        self.assertEqual({'/skill-creator', '/skill-project', '/skill', '/skills'}, {row['invocation'] for row in folder['items']})
         self.assertTrue(common['discovery'])
         installed = next(row for row in common['items'] if row['invocation'] == '/skill-creator')
         self.assertEqual('discovered', installed['availability'])

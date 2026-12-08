@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Workspace.Version.ps1')
+. (Join-Path $PSScriptRoot 'Workspace.BuildPaths.ps1')
 $version = Sync-WorkspaceVersion -RepoRoot $repoRoot -Check
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repoRoot ('dist\workspace-online-installer-' + $version) }
 $outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
@@ -14,7 +15,7 @@ $installer = Join-Path $outputRoot 'AX-Workspace-Install.exe'
 if ((Test-Path -LiteralPath $installer) -or (Test-Path -LiteralPath ($installer + '.sha256'))) {
     throw ('Output already exists: ' + $installer)
 }
-$stage = Join-Path $repoRoot ('build\online-installer-' + [Guid]::NewGuid().ToString('N'))
+$stage = New-WorkspaceBuildStage -RepoRoot $repoRoot -Kind 'online-installer'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $configPayload = Join-Path $stage 'WorkspaceUpdateSource.json'
 & $ConfigPython -X utf8 (Join-Path $repoRoot 'scripts\prepare-workspace-update-source.py') --input $UpdateConfig --output $configPayload

@@ -1,0 +1,20 @@
+:root{--background-task-ink:#526889;--background-task-border:#a4b0c6}
+:root[data-theme=dark]{--background-task-ink:#b6c3dc;--background-task-border:#7688aa}
+.background-task-card{margin:4px 0 20px;font-size:12px;line-height:1.65}
+.background-task-card details{border:1px solid var(--line);border-radius:12px;background:var(--surface-raised);overflow:hidden}
+.background-task-card summary{display:flex;align-items:center;gap:10px;padding:10px 12px;list-style:none;cursor:pointer}
+.background-task-card summary::-webkit-details-marker{display:none}
+.background-task-icon{width:17px;height:17px;fill:none;stroke:var(--background-task-ink);stroke-width:1.8;stroke-linecap:round;flex:none}
+.background-task-label{font-size:11px;font-weight:550;color:var(--background-task-ink);flex:none}
+.background-task-separator{width:1px;height:13px;background:var(--line);flex:none}
+.background-task-name{color:var(--ink);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.background-task-time{color:var(--muted);font-size:11px;flex:none}
+.background-task-chevron{width:15px;height:15px;fill:none;stroke:var(--muted);stroke-width:1.7;flex:none}
+.background-task-card details[open] .background-task-chevron{transform:rotate(90deg)}
+.background-task-details{border-top:1px solid var(--line);padding:12px 14px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.background-task-details p{margin:0 0 5px;white-space:pre-wrap}
+.background-task-note{font-size:11px;color:var(--muted);margin:6px 2px 0}
+.session-background-badge{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;margin-left:auto;color:var(--background-task-ink);font-size:10px;font-weight:600;line-height:1;height:22px;min-width:35px;padding:0 6px;border:1px solid var(--background-task-border);border-radius:6px;background:transparent}
+.session-background-badge svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round}
+@media(max-width:560px){.background-task-card summary{flex-wrap:wrap;gap:7px}.background-task-name{flex-basis:40%}.background-task-time{margin-left:auto}}
+@media(forced-colors:active){.session-background-badge{color:CanvasText;border-color:CanvasText}.background-task-icon,.background-task-label{color:CanvasText;stroke:CanvasText}}

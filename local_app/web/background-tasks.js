@@ -1,0 +1,126 @@
+"use strict";
+
+// CLI task receipts are the only source of background state. A reply promising
+// later work, a long tool call, or a foreground result never creates a task.
+globalThis.WorkspaceBackgroundTasks = (() => {
+  const LIMIT=256, views=new Map();
+  const labels={running:"백그라운드 실행 중",completed:"백그라운드 완료",error:"백그라운드 실패",cancelled:"백그라운드 취소",unknown:"백그라운드 상태 미확인"};
+  let sessionId=null, frame=null, clock=null;
+  const text=(value,length)=>typeof value==="string"?value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,"").slice(0,length):"";
+  const stamp=value=>typeof value==="number"&&Number.isFinite(value)&&value>0&&value<1e12?value:null;
+  const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+  const recordKey=record=>JSON.stringify([record.connectionGeneration,record.runId,record.id]);
+  const current=()=>sessionId&&active?.id===sessionId&&!appClosed;
+  function records(item){
+    const unique=new Map();
+    for(const value of (Array.isArray(item?.backgroundTasks)?item.backgroundTasks:[]).slice(-LIMIT)){
+      if(!value||typeof value!=="object")continue;
+      const id=text(value.id||value.taskId,200),runId=text(value.runId,100);
+      if(!id)continue;
+      const record={id,runId,connectionGeneration:text(value.connectionGeneration||item.backgroundTasksGeneration,200),toolUseId:text(value.toolUseId,200),state:Object.hasOwn(labels,value.state)?value.state:"unknown",description:text(value.description,1000)||"백그라운드 작업",startedAt:stamp(value.startedAt),updatedAt:stamp(value.updatedAt),finishedAt:stamp(value.finishedAt)};
+      unique.set(recordKey(record),record);
+    }
+    return [...unique.values()];
+  }
+  const running=item=>records(item).filter(record=>record.state==="running");
+  const count=item=>running(item).length;
+  function reconcile(item){
+    if(!item?.id)return item;
+    const candidates=[sessions.find(row=>row.id===item.id),active?.id===item.id?active:null].filter(Boolean);
+    for(const known of candidates)if(Number.isSafeInteger(known.backgroundTasksRevision)&&
+      (!Number.isSafeInteger(item.backgroundTasksRevision)||known.backgroundTasksRevision>item.backgroundTasksRevision)){
+      item.backgroundTasks=records(known);item.backgroundTasksRevision=known.backgroundTasksRevision;
+    }
+    return item;
+  }
+  function icon(chevron=false){
+    const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),path=document.createElementNS(ns,"path");
+    svg.setAttribute("viewBox","0 0 20 20");svg.setAttribute("aria-hidden","true");svg.setAttribute("focusable","false");
+    path.setAttribute("d",chevron?"m7 4 6 6-6 6":"M16.1 12.2A6.5 6.5 0 1 1 14.4 5.2 M14.6 2.6v3.7h-3.7");svg.append(path);return svg;
+  }
+  function badge(item){
+    const amount=count(item);if(!amount)return null;
+    const node=el("span",null,"session-background-badge");node.setAttribute("aria-hidden","true");
+    node.append(icon(),el("span",String(amount),"session-background-count"));return node;
+  }
+  function duration(seconds){
+    seconds=Math.max(0,Math.floor(seconds));
+    return seconds>=3600?`${Math.floor(seconds/3600)}시간 ${Math.floor(seconds%3600/60)}분`:seconds>=60?`${Math.floor(seconds/60)}분 ${seconds%60}초`:`${seconds}초`;
+  }
+  function timing(record){
+    const end=record.state==="running"?Date.now()/1000:record.finishedAt;
+    return record.startedAt&&end&&end>=record.startedAt?duration(end-record.startedAt)+(record.state==="running"?" 경과":""):"";
+  }
+  function updateClock(){
+    if(!current())return;
+    for(const view of views.values()){
+      const record=view.record;setText(view.time,timing(record));view.time.hidden=!view.time.textContent;
+      const since=record.updatedAt?Math.max(0,Date.now()/1000-record.updatedAt):null;
+      const checked=record.state==="running"?`${duration(since)} 전`:new Date(record.updatedAt*1000).toLocaleString("ko-KR");
+      setText(view.updated,since===null?"":`마지막 상태 확인 ${checked}`);view.updated.hidden=since===null;
+    }
+  }
+  function syncClock(){
+    const needed=current()&&!document.hidden&&[...views.values()].some(view=>view.record.state==="running");
+    if(needed&&clock===null)clock=setInterval(updateClock,1000);
+    else if(!needed&&clock!==null){clearInterval(clock);clock=null;}
+  }
+  function reset(id=null){
+    if(frame!==null){cancelAnimationFrame(frame);frame=null;}
+    if(clock!==null){clearInterval(clock);clock=null;}
+    for(const view of views.values())view.card.remove();views.clear();sessionId=id;
+    globalThis.WorkspaceSessionTooltip?.hide();
+  }
+  function create(record){
+    const card=el("section",null,"background-task-card"),detail=el("details"),summary=el("summary"),marker=icon();marker.classList.add("background-task-icon");
+    const label=el("span",null,"background-task-label"),separator=el("span",null,"background-task-separator"),name=el("span",null,"background-task-name"),time=el("span",null,"background-task-time"),chevron=icon(true);chevron.classList.add("background-task-chevron");
+    summary.append(marker,label,separator,name,time,chevron);
+    const content=el("div",null,"background-task-details"),description=el("p"),updated=el("p"),explanation=el("p"),scope=el("p");content.append(description,updated,explanation,scope);detail.append(summary,content);
+    const note=el("p",null,"background-task-note");card.append(detail,note);
+    return {card,detail,label,name,time,description,updated,explanation,scope,note,record};
+  }
+  function paint(){
+    frame=null;if(!current())return;
+    const conversation=$("conversation"),children=[...conversation.children],eligible=records(active);
+    const retained=new Set();
+    for(const record of eligible){
+      // Keep the card with its original request, including a late completion
+      // while a newer request is being answered. Do not revive clipped runs.
+      const anchors=children.filter(node=>node.dataset.runId===record.runId&&!node.classList.contains("background-task-card")&&!node.classList.contains("request-record-slot")&&!node.classList.contains("request-timing"));
+      const anchor=record.runId?anchors.at(-1):children.filter(node=>!node.classList.contains("background-task-card")).at(-1);
+      if(record.runId&&!anchor)continue;
+      const key=recordKey(record);retained.add(key);
+      let view=views.get(key);if(!view){view=create(record);views.set(key,view);}view.record=record;
+      view.card.dataset.backgroundTaskId=record.id;view.card.dataset.runId=record.runId;view.card.dataset.state=record.state;view.card.dataset.connectionGeneration=record.connectionGeneration;
+      setText(view.label,labels[record.state]);setText(view.name,record.description);setText(view.description,record.description);
+      setText(view.scope,record.runId?"":"원래 요청을 확인하지 못한 백그라운드 작업입니다.");view.scope.hidden=!!record.runId;
+      setText(view.explanation,record.state==="unknown"?"현재 실행 상태를 확인하지 못했어요.":record.state==="completed"?"백그라운드 작업의 완료를 확인했어요.":record.state==="error"?"백그라운드 작업이 오류로 끝났어요.":record.state==="cancelled"?"백그라운드 작업이 취소됐어요.":"작업 상태가 도착하면 이 기록에 반영됩니다.");
+      const canContinue=record.state==="running"&&["idle","done"].includes(active.state)&&!$("send").disabled;
+      setText(view.note,canContinue?"작업이 진행되는 동안에도 이 대화에서 다른 요청을 보낼 수 있어요.":"");view.note.hidden=!canContinue;
+      // Multiple tasks in one run stay in receipt order.
+      const preceding=[...views.entries()].filter(([other,item])=>other!==key&&retained.has(other)&&item.record.runId===record.runId).at(-1)?.[1].card||anchor;
+      if(!preceding)conversation.append(view.card);
+      else if(preceding.nextSibling!==view.card)conversation.insertBefore(view.card,preceding.nextSibling);
+    }
+    for(const [key,view]of views)if(!retained.has(key)){view.card.remove();views.delete(key);}
+    if(views.size)conversation.querySelector(".conversation-empty")?.remove();
+    updateClock();syncClock();
+  }
+  function sync(){if(current()&&frame===null)frame=requestAnimationFrame(paint);}
+  function restore(){sessionId=active?.id||null;sync();}
+  function applySession(value,{render=true}={}){
+    if(!value||typeof value.id!=="string"||!Array.isArray(value.backgroundTasks))return false;
+    const targets=[];const row=sessions.find(item=>item.id===value.id);if(row)targets.push(row);if(active?.id===value.id&&active!==row)targets.push(active);
+    const next=records(value),revision=Number.isSafeInteger(value.backgroundTasksRevision)?value.backgroundTasksRevision:null;let changed=false;
+    for(const target of targets){
+      if(revision!==null&&Number.isSafeInteger(target.backgroundTasksRevision)&&revision<target.backgroundTasksRevision)continue;
+      if(JSON.stringify(records(target))!==JSON.stringify(next)){target.backgroundTasks=next;changed=true;}
+      if(revision!==null)target.backgroundTasksRevision=revision;
+    }
+    if(changed){if(active?.id===value.id)sync();if(render)renderSessions();}
+    return changed;
+  }
+  document.addEventListener("visibilitychange",()=>{updateClock();syncClock();});
+  globalThis.addEventListener("pagehide",()=>reset());
+  return {records,running,count,badge,reconcile,reset,restore,sync,applySession};
+})();

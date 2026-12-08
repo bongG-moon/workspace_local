@@ -1,0 +1,324 @@
+"""Bounded native background-task evidence, independent of foreground turns.
+
+The registry persists no command text, output file or result body. The bounded
+temporary reply spool is deleted after correlation or connection close.
+Task IDs belong to a CLI connection; native run IDs distinguish resumed tasks.
+"""
+from collections import OrderedDict
+import json
+import math
+from pathlib import Path
+import re
+import threading
+import time
+import tempfile
+import uuid
+
+from .executions import safe_run_id
+from .tool_activity import _text
+
+MAX_TASKS = 80
+MAX_TOOLS = 512
+STATES = {'running', 'completed', 'error', 'cancelled', 'unknown'}
+_ID = re.compile(r'[A-Za-z0-9_.:-]{1,160}\Z')
+_TERMINAL = {'completed': 'completed', 'failed': 'error', 'error': 'error',
+             'stopped': 'cancelled', 'killed': 'cancelled', 'cancelled': 'cancelled', 'canceled': 'cancelled'}
+
+
+class PendingNativeReply:
+    """Temporary, bounded final text until a native result identifies its turn."""
+    def __init__(self, run_id, directory=None):
+        self.run_id, self.characters, self.rows, self.truncated = run_id, 0, 0, False
+        self.tool_ids = set()
+        self.temporary = tempfile.TemporaryDirectory(prefix='ax-background-reply-') if directory is None else None
+        folder = Path(self.temporary.name if self.temporary else directory)
+        folder.mkdir(parents=True, exist_ok=True)
+        self.file = tempfile.SpooledTemporaryFile(max_size=256*1024, mode='w+b', dir=folder, prefix='reply-')
+
+    def append(self, text, message_id=None, index=0):
+        if not isinstance(text, str) or not text:
+            return
+        available = max(0, 500000-self.characters) if self.rows < 256 else 0
+        self.truncated |= len(text) > available
+        text = text[:available]
+        if not text:
+            return
+        message_id = message_id if isinstance(message_id, str) and 0 < len(message_id) <= 200 else None
+        index = index if type(index) is int and 0 <= index <= 65536 else 0
+        self.file.write((json.dumps({'text':text,'messageId':message_id,'index':index},
+            ensure_ascii=False)+'\n').encode('utf-8', errors='replace'))
+        self.characters += len(text)
+        self.rows += 1
+
+    def read(self):
+        self.file.seek(0)
+        for line in self.file:
+            yield json.loads(line)
+        if self.truncated:
+            yield {'text':'답변이 길어 일부 내용을 생략했습니다. 원래 Claude 세션 기록에서 전체 답변을 확인할 수 있습니다.',
+                   'messageId':None,'index':0}
+
+    def close(self):
+        self.file.close()
+        if self.temporary:
+            self.temporary.cleanup()
+
+
+def _id(value):
+    return value if isinstance(value, str) and _ID.fullmatch(value) else None
+
+
+def _stamp(value):
+    return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1e12
+
+
+def normalize_snapshot(value, *, disconnected=False):
+    if not isinstance(value, dict):
+        return {'revision': 0, 'connectionGeneration': '', 'tasks': [], 'limited': False}
+    generation = _id(value.get('connectionGeneration')) or ''
+    revision = value.get('revision')
+    revision = revision if type(revision) is int and 0 <= revision < 2 ** 53 else 0
+    rows, seen = [], set()
+    source = value.get('tasks')
+    for row in source[:MAX_TASKS] if isinstance(source, list) else ():
+        row_generation = _id(row.get('connectionGeneration')) or generation if isinstance(row, dict) else generation
+        key = (row_generation, row.get('taskId')) if isinstance(row, dict) else None
+        if (not isinstance(row, dict) or not _id(row.get('taskId')) or key in seen
+                or row.get('state') not in STATES or not _stamp(row.get('startedAt'))
+                or not _stamp(row.get('updatedAt'))):
+            continue
+        seen.add(key)
+        state = 'unknown' if disconnected and row['state'] == 'running' else row['state']
+        clean = {'id': row['taskId'], 'taskId': row['taskId'], 'runId': safe_run_id(row.get('runId')),
+                 'toolUseId': _id(row.get('toolUseId')), 'nativeRunId': _id(row.get('nativeRunId')),
+                 'type': _id(row.get('type')) or 'unknown', 'description': _text(row.get('description')),
+                 'state': state, 'startedAt': row['startedAt'], 'updatedAt': row['updatedAt'],
+                 'source': row.get('source') if row.get('source') in {'native-task', 'tool-result', 'native-snapshot'} else 'native-task',
+                 'connectionGeneration': row_generation}
+        if state != 'running' and _stamp(row.get('finishedAt')):
+            clean['finishedAt'] = max(clean['startedAt'], row['finishedAt'])
+        rows.append(clean)
+    return {'revision': revision, 'connectionGeneration': generation, 'tasks': rows,
+            'limited': value.get('limited') is True or isinstance(source, list) and len(source) > MAX_TASKS}
+
+
+class BackgroundTaskRegistry:
+    def __init__(self, emit, *, clock=time.time, generation=None):
+        self.emit, self.clock = emit, clock
+        self.generation = _id(generation) or uuid.uuid4().hex
+        self.lock = threading.RLock()
+        self.rows, self.tools, self.foreground = OrderedDict(), OrderedDict(), OrderedDict()
+        self.revision, self.limited, self.closed = 0, False, False
+        self.overflow_active = False
+        self._active_cache = False
+        self._snapshot_cache = normalize_snapshot({'connectionGeneration': self.generation})
+
+    def snapshot(self):
+        # The server may call this while holding app.lock. Never acquire a
+        # registry lock here: the native reader publishes into that same app.
+        value = self._snapshot_cache
+        return {**value, 'tasks': [dict(row) for row in value['tasks']]}
+
+    @property
+    def active(self):
+        return not self.closed and self._active_cache
+
+    def _publish(self):
+        self.revision += 1
+        self._snapshot_cache = normalize_snapshot({'revision': self.revision, 'connectionGeneration': self.generation,
+            'tasks': list(self.rows.values()), 'limited': self.limited})
+        try:
+            self.emit(self.snapshot())
+        except Exception:
+            pass  # Display evidence must never stop the native reader.
+
+    def _remember(self, mapping, key, value):
+        mapping[key] = value
+        while len(mapping) > MAX_TOOLS:
+            mapping.popitem(last=False)
+
+    def request(self, block, run_id, *, parent=None):
+        if (self.closed or not isinstance(block, dict) or not _id(block.get('id'))
+                or not isinstance(block.get('input'), dict) or run_id is not None and not safe_run_id(run_id)):
+            return
+        with self.lock:
+            identifier = block['id']
+            if identifier in self.tools or parent is not None and parent not in self.tools:
+                return
+            self._remember(self.tools, identifier, {'runId': run_id, 'tool': block.get('name'),
+                'description': _text(block['input'].get('description')), 'parent': parent,
+                'background': block['input'].get('run_in_background') is True, 'finished': False})
+
+    def attribute_tools(self, identifiers, run_id):
+        if not safe_run_id(run_id):
+            return
+        with self.lock:
+            changed = False
+            for identifier in identifiers:
+                tool = self.tools.get(identifier)
+                if tool and tool.get('runId') is None:
+                    tool['runId'] = run_id
+                for row in self.rows.values():
+                    if row.get('toolUseId') == identifier and row.get('runId') is None:
+                        row['runId'] = run_id
+                        changed = True
+            if changed:
+                self._publish()
+
+    def _upsert(self, task_id, *, run_id=None, tool_id=None, native_run=None, task_type=None,
+                description=None, state='running', source='native-task', new_run=False):
+        if not _id(task_id) or self.closed:
+            return False
+        old = self.rows.get(task_id)
+        native_run = _id(native_run)
+        if old:
+            if native_run and old.get('nativeRunId') and native_run != old['nativeRunId']:
+                if not new_run or native_run < old['nativeRunId']:
+                    return False
+                old = None
+            elif old['state'] in {'completed', 'error', 'cancelled'}:
+                # Late progress or duplicate starts cannot resurrect a finished run.
+                return False
+        if old is None and len(self.rows) >= MAX_TASKS:
+            removable = next((key for key, row in self.rows.items() if row['state'] != 'running'), None)
+            if removable is None:
+                was_limited = self.limited
+                self.limited = self.overflow_active = self._active_cache = True
+                if not was_limited:
+                    self._publish()
+                return False
+            self.rows.pop(removable)
+        tool = self.tools.get(_id(tool_id), {})
+        now = self.clock()
+        row = dict(old or {'id': task_id, 'taskId': task_id,
+            'runId': tool.get('runId') or safe_run_id(run_id), 'toolUseId': _id(tool_id),
+            'nativeRunId': native_run, 'type': _id(task_type) or 'unknown',
+            'description': _text(description) or tool.get('description', ''), 'state': state,
+            'startedAt': now, 'updatedAt': now, 'source': source,
+            'connectionGeneration': self.generation})
+        # Enrich an early snapshot from its correlated native tool receipt.
+        if not row.get('toolUseId') and _id(tool_id):
+            row['toolUseId'] = tool_id
+            if tool.get('runId'):
+                row['runId'] = tool['runId']
+        if not row.get('nativeRunId') and native_run:
+            row['nativeRunId'] = native_run
+        if _id(task_type) and row['type'] == 'unknown':
+            row['type'] = task_type
+        if _text(description):
+            row['description'] = _text(description)
+        row['state'] = state
+        if state != 'running':
+            row['finishedAt'] = now
+        else:
+            row.pop('finishedAt', None)
+        # Repeated progress doesn't grow the transcript or emit a heartbeat.
+        changed = old is None or any(row.get(key) != old.get(key) for key in row if key != 'updatedAt')
+        if changed:
+            row['updatedAt'] = now
+            self.rows[task_id] = row
+            self._active_cache = self.overflow_active or any(item['state'] == 'running' for item in self.rows.values())
+        return changed
+
+    def result(self, block, native, *, parent=None, metadata=None):
+        if self.closed or not isinstance(block, dict) or not isinstance(native, dict):
+            return
+        with self.lock:
+            tool = self.tools.get(_id(block.get('tool_use_id')))
+            if not tool or tool['parent'] != parent or tool['finished']:
+                return
+            tool['finished'] = True
+            if (block.get('is_error') is not None and block.get('is_error') is not False
+                    or metadata is not None and (not isinstance(metadata, dict) or 'non_execution_kind' in metadata
+                    or isinstance(metadata.get('remedy'), dict) and metadata['remedy'].get('kind') == 'staged_for_review')
+                    or any(native.get(key) for key in ('error', 'is_error', 'failed', 'staged', 'cancelled', 'canceled', 'interrupted'))):
+                return
+            identifier, kind = None, None
+            if tool['tool'] in {'Bash', 'PowerShell'}:
+                identifier = native.get('backgroundTaskId') or native.get('background_task_id')
+                kind = 'local_bash'
+            elif tool['tool'] == 'Monitor':
+                identifier, kind = native.get('taskId'), 'local_bash'
+            elif tool['tool'] in {'Agent', 'Task'} and native.get('status') == 'async_launched':
+                identifier, kind = native.get('agentId'), 'local_agent'
+            elif tool['tool'] == 'Workflow' and native.get('status') == 'async_launched':
+                identifier, kind = native.get('taskId'), 'local_workflow'
+            if self._upsert(identifier, run_id=tool['runId'], tool_id=block['tool_use_id'],
+                            task_type=kind, description=tool['description'], source='tool-result'):
+                self.foreground.pop(identifier, None)
+                self._publish()
+
+    def handle(self, data, *, run_id=None):
+        if self.closed or not isinstance(data, dict) or data.get('isReplay') or data.get('type') != 'system':
+            return
+        subtype, task_id = data.get('subtype'), _id(data.get('task_id'))
+        with self.lock:
+            if subtype == 'background_tasks_changed':
+                values = data.get('tasks')
+                if not isinstance(values, list) or len(values) > MAX_TOOLS:
+                    return
+                # An invalid/incomplete snapshot cannot clear live protections.
+                if any(not isinstance(row, dict) or not _id(row.get('task_id')) for row in values):
+                    return
+                present, changed = set(), False
+                self.overflow_active = False
+                for item in values:
+                    if item.get('ambient') is True:
+                        continue
+                    identifier = item['task_id']; present.add(identifier)
+                    changed |= self._upsert(identifier, native_run=item.get('run_id'),
+                        task_type=item.get('task_type'), description=item.get('description'),
+                        source='native-snapshot', new_run=True)
+                for identifier, row in list(self.rows.items()):
+                    if row['state'] == 'running' and identifier not in present:
+                        changed |= self._upsert(identifier, state='unknown')
+                # A complete snapshot also resolves overflow protection even
+                # when all retained rows were already terminal (no row edit).
+                self._active_cache = self.overflow_active or any(row['state'] == 'running' for row in self.rows.values())
+                if changed:
+                    self._publish()
+                return
+            if not task_id or subtype not in {'task_started', 'task_updated', 'task_progress', 'task_notification'}:
+                return
+            old = self.rows.get(task_id)
+            if data.get('ambient') is True:
+                return
+            patch = data.get('patch') if isinstance(data.get('patch'), dict) else {}
+            if subtype == 'task_started' and (data.get('is_backgrounded') is False
+                    or data.get('task_type') in {'local_agent', 'local_workflow'} and data.get('is_backgrounded') is not True):
+                self._remember(self.foreground, task_id, {**data, '_runId': safe_run_id(run_id)})
+                return
+            if subtype == 'task_updated' and patch.get('is_backgrounded') is True and task_id in self.foreground:
+                data = {**self.foreground.pop(task_id), **data}
+                run_id = data.get('_runId') or run_id
+                old = self.rows.get(task_id)
+            elif subtype != 'task_started' and old is None:
+                return  # Never assign a late, orphan completion to a new request.
+            state = _TERMINAL.get(data.get('status') if subtype == 'task_notification' else patch.get('status'))
+            if subtype == 'task_notification' and state is None:
+                return
+            if subtype == 'task_updated' and state is None and patch.get('is_backgrounded') is not True and old is None:
+                return
+            if self._upsert(task_id, run_id=run_id, tool_id=data.get('tool_use_id'),
+                    native_run=data.get('run_id'), task_type=data.get('task_type'),
+                    description=patch.get('description') or data.get('description'),
+                    state=state or 'running', new_run=subtype == 'task_started'):
+                self._publish()
+
+    def origin_run(self, native_run):
+        if not _id(native_run):
+            return None
+        with self.lock:
+            return next((row['runId'] for row in self.rows.values() if row.get('nativeRunId') == native_run), None)
+
+    def disconnect(self):
+        with self.lock:
+            changed = False
+            for task_id, row in list(self.rows.items()):
+                if row['state'] == 'running':
+                    changed |= self._upsert(task_id, state='unknown')
+            self.closed = True
+            self.tools.clear(); self.foreground.clear(); self.overflow_active = False
+            self._active_cache = False
+            if changed:
+                self._publish()

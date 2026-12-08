@@ -3,12 +3,13 @@ param([string]$OutputDirectory, [string]$UpdateConfig, [string]$ConfigPython = '
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Workspace.Version.ps1')
+. (Join-Path $PSScriptRoot 'Workspace.BuildPaths.ps1')
 $version = Sync-WorkspaceVersion -RepoRoot $repoRoot -Check
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repoRoot 'dist' }
 $outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$stage = Join-Path $repoRoot ('build\workspace-bundle-' + [Guid]::NewGuid().ToString('N'))
+$stage = New-WorkspaceBuildStage -RepoRoot $repoRoot -Kind 'bundle'
 $payload = Join-Path $stage 'Company-Workspace'
 New-Item -ItemType Directory -Path (Join-Path $payload 'local_app\web') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $payload 'deploy') -Force | Out-Null
@@ -67,9 +68,11 @@ $files = @(
     'local_app\web\input-keys.js', 'local_app\web\chat-shortcuts.js', 'local_app\web\chat-shortcuts.css',
     'local_app\web\startup-health.js', 'local_app\web\startup-health.css',
     'local_app\web\conversation-nav.js', 'local_app\web\conversation-nav.css',
+    'local_app\background_tasks.py', 'local_app\web\background-tasks.js', 'local_app\web\background-tasks.css',
+    'local_app\web\session-tooltip.js', 'local_app\web\session-tooltip.css',
     'local_app\web\desktop.js', 'local_app\web\session-import.js', 'local_app\web\rendering.js', 'local_app\web\attachments.js', 'local_app\web\workflow.js', 'local_app\web\productivity.js', 'local_app\web\palette.js', 'local_app\web\layout.js', 'local_app\web\productivity.css', 'local_app\web\review.css',
     'docs\WORKSPACE_0.21.0_RICH_CHAT.md',
-    'local_app\file_preview.py', 'local_app\project_preview.py', 'local_app\executions.py', 'local_app\tool_activity.py', 'local_app\progress_log.py',
+    'local_app\file_preview.py', 'local_app\result_file_access.py', 'local_app\project_preview.py', 'local_app\executions.py', 'local_app\tool_activity.py', 'local_app\progress_log.py',
     'local_app\web\progress-view.js', 'local_app\web\progress-view.css', 'local_app\web\tool-activity.js', 'local_app\web\tool-activity.css',
     'local_app\upgrade_handoff.py', 'local_app\upgrade_launcher.py', 'local_app\update_progress.py',
     'local_app\native_fonts\AXWorkspaceUpdate-Regular.ttf', 'local_app\native_fonts\AXWorkspaceUpdate-SemiBold.ttf',

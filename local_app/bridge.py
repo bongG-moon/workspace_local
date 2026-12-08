@@ -24,6 +24,7 @@ from .context_usage import capture_sample
 from .permission_contract import help_permission_modes, help_bypass_opt_in, BYPASS_MODE, mode_options, mode_label, mode_cycle, mode_wire_value, observed_mode, session_choices, request_context
 from .windows_job import CREATE_SUSPENDED, WindowsJob
 from .owned_process import CancelledError, run_owned
+from .background_tasks import BackgroundTaskRegistry, PendingNativeReply
 
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MAX_FRAME = 8 * 1024 * 1024
@@ -521,6 +522,11 @@ def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, 
         args.append('--allow-dangerously-skip-permissions')
     if "--include-partial-messages" in info.get("help", ""):
         args.append("--include-partial-messages")
+    if re.search(r'(?<!\S)--replay-user-messages(?=[\s=,]|$)', info.get('help', '')):
+        # Native automatic turns carry their structured origin on the user
+        # acknowledgement. Ask for that boundary before assistant deltas;
+        # replayed prompt content itself is never added to the app transcript.
+        args.append('--replay-user-messages')
     if resume:
         args.append("--resume=" + str(uuid.UUID(resume)))
     if fork_session:
@@ -558,6 +564,17 @@ class ClaudeSession:
         self.ready = threading.Event()
         self.pending = {}
         self.tasks = set()
+        self._background_tasks = BackgroundTaskRegistry(lambda value: self.emit('background_tasks', value))
+        self._message_runs = OrderedDict()
+        self._turn_message_uuid = None
+        self._native_reply_background = False
+        self._native_reply_linked = False
+        self._native_reply_run = None
+        self._pending_native_reply = None
+        self._pending_native_reply_lock = threading.RLock()
+        self._background_texts = OrderedDict()
+        self._background_origins = OrderedDict()
+        self._consumed_background_runs = OrderedDict()
         self.closed = False
         self._close_done = threading.Event()
         self._close_owner = None
@@ -1292,6 +1309,10 @@ class ClaudeSession:
             self._turn_submitted = False
             self._turn_activity_seen = False
             self._begin_tool_activity_turn()
+            self._turn_message_uuid = str(uuid.uuid4())
+            self._message_runs[self._turn_message_uuid] = getattr(self, '_tool_activity_run_id', None)
+            while len(self._message_runs) > 512:
+                self._message_runs.popitem(last=False)
             self.busy = True
             self.last_result = None
             self.seen_text.clear()
@@ -1334,6 +1355,7 @@ class ClaudeSession:
                     return
                 self._turn_submitted = True
                 self._write({"type": "user", "message": {"role": "user", "content": prompt},
+                             "uuid": self._turn_message_uuid,
                              "session_id": self.session_id or "", "parent_tool_use_id": None,
                              **({'client_composed': True} if self.runtime_profile == CHAT_RUNTIME_PROFILE else {})})
         except Exception as exc:
@@ -1645,6 +1667,205 @@ class ClaudeSession:
             return True
         return False
 
+    def background_tasks_snapshot(self):
+        return self._background_tasks.snapshot()
+
+    @property
+    def has_background_tasks(self):
+        # The process may have finished while its native automatic follow-up
+        # is still writing a reply. Retain that connection until its result.
+        return self._background_tasks.active or (not self.closed and
+            (self._native_reply_background or self._pending_native_reply is not None))
+
+    def _hold_native_reply(self, data):
+        with self._pending_native_reply_lock:
+            pending = self._pending_native_reply
+            if pending is None:
+                pending = self._pending_native_reply = PendingNativeReply(
+                    getattr(self, '_tool_activity_run_id', None), getattr(self, '_background_spool_dir', None))
+            if data.get('type') == 'assistant':
+                message = data.get('message')
+                blocks = message.get('content') if isinstance(message, dict) else None
+                for index, block in enumerate(blocks if isinstance(blocks, list) else ()):
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get('type') == 'text' and not data.get('error'):
+                        pending.append(block.get('text'), message.get('id'), index)
+                    elif block.get('type') == 'tool_use' and len(pending.tool_ids) < 512:
+                        identifier = block.get('id')
+                        if isinstance(identifier, str) and 0 < len(identifier) <= 160:
+                            pending.tool_ids.add(identifier)
+                            self._background_tasks.request(block, None)
+            elif data.get('type') == 'user':
+                self._background_tool_results(data)
+
+    def _has_unresolved_background_reply(self):
+        return any(row['state'] == 'running' or
+            (row.get('nativeRunId') or 'task:' + row['taskId']) not in self._consumed_background_runs
+            for row in self._background_tasks.snapshot()['tasks'])
+
+    def _flush_native_reply(self, *, background, run_id):
+        with self._pending_native_reply_lock:
+            pending, self._pending_native_reply = self._pending_native_reply, None
+        if pending is None:
+            return False
+        try:
+            self._background_tasks.attribute_tools(pending.tool_ids, run_id)
+            for row in pending.read():
+                if background:
+                    self._background_assistant(row['text'], run_id, row['messageId'], row['index'])
+                else:
+                    self._assistant_text(row['text'], row['messageId'], row['index'])
+            return pending.truncated
+        finally:
+            pending.close()
+
+    def _background_assistant(self, text, run_id, message_id=None, index=0, *, result=False):
+        if not isinstance(text, str) or not text:
+            return
+        digest = _text_fingerprint(text.rstrip())
+        echo_key = ('echo', run_id, digest)
+        key = ('message', run_id, message_id, index, digest)
+        if key in self._background_texts or result and echo_key in self._background_texts:
+            return
+        self._background_texts[key] = self._background_texts[echo_key] = True
+        while len(self._background_texts) > 512:
+            self._background_texts.popitem(last=False)
+        self.emit('background_assistant', {'runId': run_id, 'text': text,
+            'messageId': message_id, 'index': index,
+            'connectionGeneration': self._background_tasks.generation})
+
+    def _background_tool_results(self, data):
+        message = data.get('message')
+        blocks = message.get('content') if isinstance(message, dict) else None
+        native, entries = data.get('tool_use_result'), data.get('tool_result_meta', [])
+        if (not isinstance(blocks, list) or not isinstance(native, dict) or not isinstance(entries, list)
+                or sum(isinstance(block, dict) and block.get('type') == 'tool_result' for block in blocks) != 1):
+            return
+        metadata = {}
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or entry['id'] in metadata:
+                return
+            metadata[entry['id']] = entry
+        for block in blocks:
+            if isinstance(block, dict) and block.get('type') == 'tool_result':
+                self._background_tasks.result(block, native, parent=data.get('parent_tool_use_id'),
+                    metadata=metadata.get(block.get('tool_use_id')))
+
+    def _handle_background_reply(self, data):
+        """Route only explicit native origins/echo IDs; never guess from text or silence.
+
+        Older CLI frames without either field retain the legacy foreground path.
+        Native task notification follow-ups are generated by Claude Code itself;
+        this adapter never injects a second user prompt to trigger them.
+        """
+        kind = data.get('type')
+        if data.get('parent_tool_use_id') or kind not in {'assistant', 'stream_event', 'result', 'user'}:
+            return False
+        ids = data.get('user_message_uuids')
+        ids = [value for value in ids[:512] if isinstance(value, str)] if isinstance(ids, list) else []
+        identifier = data.get('user_message_uuid')
+        if isinstance(identifier, str):
+            ids.append(identifier)
+        origin = data.get('origin')
+        origin = origin if isinstance(origin, dict) else {}
+        if self._turn_message_uuid is not None and self._turn_message_uuid in ids:
+            # An automatic turn can also consume a queued human message.
+            self._native_reply_background, self._native_reply_run = False, None
+            self._native_reply_linked = True
+        elif ids:
+            self._native_reply_background = True
+            self._native_reply_run = next((self._message_runs[value] for value in ids
+                if value in self._message_runs), None)
+        elif origin.get('kind') == 'task-notification':
+            self._native_reply_background = True
+            self._native_reply_run = self._background_tasks.origin_run(origin.get('runId'))
+        if kind == 'result':
+            # Some native versions only expose the automatic origin here, even
+            # with replay-user-messages. Never publish earlier unbound text into
+            # whichever app request happened to be most recently sent.
+            pending = self._pending_native_reply
+            pending_background = self._native_reply_background
+            pending_run = self._native_reply_run
+            if origin.get('kind') == 'task-notification':
+                pending_background = True
+                pending_run = self._background_tasks.origin_run(origin.get('runId'))
+            elif not self._native_reply_linked and pending is not None:
+                # Legacy human results may lack UUIDs. Preserve that path only
+                # when no later send has replaced the original request.
+                pending_background = pending.run_id != getattr(self, '_tool_activity_run_id', None) or not self.busy
+                pending_run = None if pending_background else pending.run_id
+            truncated = self._flush_native_reply(background=pending_background, run_id=pending_run)
+            if pending is not None and pending_background and not self._native_reply_linked:
+                self._native_reply_background, self._native_reply_run = True, pending_run
+            if truncated and isinstance(data.get('result'), str):
+                digest = _text_fingerprint(data['result'].rstrip())
+                if pending_background:
+                    self._background_texts[('echo', pending_run, digest)] = True
+                else:
+                    self._result_echoes[digest] = True
+            if (pending is not None and pending_background and self._native_reply_linked
+                    and isinstance(data.get('result'), str)):
+                digest = _text_fingerprint(data['result'].rstrip())
+                if ('echo', pending_run, digest) in self._background_texts:
+                    self._result_echoes[digest] = True
+            native_run = origin.get('runId')
+            if (origin.get('kind') == 'task-notification' and isinstance(native_run, str)
+                    and 0 < len(native_run) <= 160 and data.get('num_turns') != 0):
+                self._consumed_background_runs[native_run] = True
+                while len(self._consumed_background_runs) > 512:
+                    self._consumed_background_runs.popitem(last=False)
+            self._native_reply_linked = False
+        elif (not self._native_reply_background and not self._native_reply_linked
+                and (kind in {'assistant','stream_event'} or kind == 'user' and self._pending_native_reply is not None)
+                and (self._pending_native_reply is not None or self._has_unresolved_background_reply())):
+            self._hold_native_reply(data)
+            return True
+        if not self._native_reply_background:
+            return False
+        run_id = self._native_reply_run
+        if kind == 'assistant':
+            message = data.get('message')
+            blocks = message.get('content') if isinstance(message, dict) else None
+            for index, block in enumerate(blocks if isinstance(blocks, list) else ()):
+                if not isinstance(block, dict):
+                    continue
+                if block.get('type') == 'text' and not data.get('error'):
+                    self._background_assistant(block.get('text'), run_id, message.get('id'), index)
+                elif block.get('type') == 'tool_use':
+                    self._background_tasks.request(block, run_id)
+        elif kind == 'user':
+            self._background_tool_results(data)
+        elif kind == 'result':
+            if not data.get('is_error'):
+                self._background_assistant(data.get('result'), run_id, result=True)
+            self.emit('background_result', {'runId': run_id, 'isError': data.get('is_error') is True,
+                'connectionGeneration': self._background_tasks.generation})
+            self._native_reply_background, self._native_reply_run = False, None
+        # Stream deltas are intentionally projected only from the final native
+        # assistant message, so they cannot enter the current request's buffer.
+        return True
+
+    def _live_background_origin_replay(self, data):
+        # SDKUserMessageReplay also carries newly injected task notifications.
+        # Accept only an explicit origin for a native run observed on this
+        # connection, never replayed tools or a notification inferred from text.
+        origin = data.get('origin')
+        identifier = data.get('uuid')
+        if (data.get('type') != 'user' or not data.get('isReplay') or data.get('parent_tool_use_id')
+                or not isinstance(origin, dict) or origin.get('kind') != 'task-notification'
+                or not isinstance(identifier, str) or not 0 < len(identifier) <= 160
+                or identifier in self._background_origins):
+            return False
+        native_run = origin.get('runId')
+        if not isinstance(native_run, str) or not any(row.get('nativeRunId') == native_run
+                for row in self._background_tasks.snapshot()['tasks']):
+            return False
+        self._background_origins[identifier] = True
+        while len(self._background_origins) > 512:
+            self._background_origins.popitem(last=False)
+        return True
+
     def handle(self, data: dict):
         if self.closed:
             return
@@ -1719,6 +1940,16 @@ class ClaudeSession:
                 self._fork_confirmed = True
                 if self._conversation_reset_pending is None:
                     self.resume_id = self._fork_target
+        if (data.get('session_id') in (None, self.session_id)
+                and (not data.get('isReplay') or self._live_background_origin_replay(data))):
+            owner_run = (None if self._pending_native_reply is not None and not self._native_reply_linked else
+                self._native_reply_run if self._native_reply_background else
+                getattr(self, '_tool_activity_run_id', None) if self.busy and self._turn_submitted is True else None)
+            self._background_tasks.handle(data, run_id=owner_run)
+            if self._handle_background_reply(data):
+                return
+        background_scope = self._native_reply_background or (
+            self._pending_native_reply is not None and not self._native_reply_linked)
         if not data.get('parent_tool_use_id'):
             event = data.get('event')
             request = data.get('request')
@@ -1732,7 +1963,7 @@ class ClaudeSession:
         # Detail projection is tied to a submitted root request. Preparing a
         # connection or changing its settings must not create activity history.
         progress = getattr(self, '_progress_capture_state', None)
-        if progress is not None and self.busy and not self.stopping:
+        if progress is not None and self.busy and not self.stopping and not background_scope:
             try:
                 if not data.get('parent_tool_use_id') and ((kind == 'assistant' and data.get('error'))
                         or (kind == 'result' and data.get('is_error') is True)):
@@ -1742,7 +1973,7 @@ class ClaudeSession:
             except Exception:
                 pass  # Recording detail must never interrupt the CLI reader.
         live = getattr(self, '_run_activity_state', None)
-        if live is not None and self.busy and not self.stopping:
+        if live is not None and self.busy and not self.stopping and not background_scope:
             try:
                 live.handle(data)
             except Exception:
@@ -1916,14 +2147,19 @@ class ClaudeSession:
                     'reported': {**self._connection_info.get('reported', {}), 'commands': True}}
                 self.emit('commands_changed', {'sessionId': self.session_id,
                     'slashCommands': list(self.slash_commands), 'reported': {'commands': True}})
-            elif subtype == "task_started" and data.get("task_type") in {"local_agent", "local_workflow"}:
+            elif (subtype == "task_started" and data.get("task_type") in {"local_agent", "local_workflow"}
+                    and data.get('is_backgrounded') is not True and data.get('ambient') is not True
+                    and not background_scope):
                 self.tasks.add(data.get("task_id"))
                 self.emit("status", {"state": "running", "label": "담당 작업자가 처리하고 있어요"})
             elif subtype == "task_notification" or (subtype == "task_updated" and
-                    data.get("patch", {}).get("status") in {"completed", "failed", "stopped"}):
+                    (data.get("patch", {}).get("status") in {"completed", "failed", "stopped", "killed"}
+                     or data.get('patch', {}).get('is_backgrounded') is True)):
                 self.tasks.discard(data.get("task_id"))
                 # Do not announce completion yet; the coordinator still needs its next result.
             elif subtype in {'hook_started', 'hook_response'}:
+                if background_scope:
+                    return
                 from .hook_status import project as hook_status
                 status = hook_status(data)
                 if status:
@@ -1951,7 +2187,7 @@ class ClaudeSession:
                             self.permission_mode = reported_mode
                             self._permission_source = 'cli-status'
                             state = self.model_state()
-                    active = self.busy and not self.pending
+                    active = self.busy and not self.pending and not background_scope
                 if state is not None:
                     self.emit('permission_mode_changed', state)
                 if active and data.get('status') == 'compacting':
@@ -2011,6 +2247,8 @@ class ClaudeSession:
                 if block.get("type") == "text" and not parent:
                     self._assistant_text(block.get("text", ""), message.get("id"), index)
                 elif block.get("type") == "tool_use":
+                    if self.busy and self._turn_submitted is True and not self.stopping and not data.get('isReplay'):
+                        self._background_tasks.request(block, getattr(self, '_tool_activity_run_id', None), parent=parent)
                     self._tool_activity_capture().request(block, parent=parent,
                         capture_write=self.busy and self._turn_submitted is True and not self.stopping
                                       and not data.get('isReplay'),
@@ -2061,6 +2299,11 @@ class ClaudeSession:
                         continue
                     tool_id = block.get('tool_use_id')
                     meta = metadata.get(tool_id) if isinstance(tool_id, str) else None
+                    if valid_meta and not ambiguous and not data.get('isReplay'):
+                        self._background_tasks.result(block, native, parent=parent, metadata=meta)
+                        for task in self._background_tasks.snapshot()['tasks']:
+                            if task['toolUseId'] == tool_id and task['state'] == 'running':
+                                self.tasks.discard(task['taskId'])
                     self._tool_activity_capture().result(block, parent=parent, native=native, metadata=meta,
                         capture_write=valid_meta and not ambiguous and not data.get('isReplay'),
                         capture_command=self.busy and self._turn_submitted is True and not self.stopping
@@ -2218,6 +2461,11 @@ class ClaudeSession:
 
     def close(self):
         self._interrupt_executions(closed=True)
+        with self._pending_native_reply_lock:
+            pending, self._pending_native_reply = self._pending_native_reply, None
+        if pending is not None:
+            pending.close()
+        self._background_tasks.disconnect()
         current = threading.current_thread()
         with self.lock:
             if self._conversation_reset_pending is not None:

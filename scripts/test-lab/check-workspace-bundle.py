@@ -23,7 +23,7 @@ expected = {"docs/WORKSPACE_0.16.0_PRODUCTIVITY.md", "docs/WORKSPACE_0.17.0_RELI
             "local_app/ClaudeLaunchDiagnostic.ps1",
             "local_app/Invoke-SelectedClaude.ps1", "local_app/claude_shell.py",
                                                                         "local_app/__init__.py", "local_app/bridge.py", "local_app/work_titles.py", "local_app/server.py", "local_app/demo.py",
-            "local_app/claude_inventory.py", "local_app/session_order.py", "local_app/file_diff.py", "local_app/conversation_fork.py", "local_app/history.py", "local_app/artifacts.py", "local_app/capabilities.py", "local_app/skill_inventory.py", "local_app/html_preview.py",             "local_app/Pick-Path.ps1", "local_app/WorkspacePicker.cs", "local_app/Invoke-TerminalClaude.ps1",
+            "local_app/claude_inventory.py", "local_app/session_order.py", "local_app/file_diff.py", "local_app/result_file_access.py", "local_app/conversation_fork.py", "local_app/history.py", "local_app/artifacts.py", "local_app/capabilities.py", "local_app/skill_inventory.py", "local_app/html_preview.py",             "local_app/Pick-Path.ps1", "local_app/WorkspacePicker.cs", "local_app/Invoke-TerminalClaude.ps1",
             "local_app/startup.py", "local_app/picker_protocol.py", "local_app/windows_paths.py",
             "local_app/windows_process.py", "local_app/windows_job.py", "local_app/owned_process.py", "local_app/picker_channel.py",
             "local_app/choices.py", "local_app/hook_status.py", "local_app/permission_contract.py",
@@ -44,6 +44,8 @@ expected.update({'local_app/input_compatibility.py', 'local_app/web/input-compat
                  'local_app/web/input-compatibility.css', 'docs/REV3_CLICK_COMPATIBILITY_20261202.md'})
 expected.add('local_app/web/focus-navigation.js')
 expected.update({'local_app/web/conversation-nav.js', 'local_app/web/conversation-nav.css'})
+expected.update({'local_app/background_tasks.py', 'local_app/web/background-tasks.js',
+                 'local_app/web/background-tasks.css', 'local_app/web/session-tooltip.js', 'local_app/web/session-tooltip.css'})
 expected.add('local_app/layout_preferences.py')
 expected.update({'local_app/extensions.py', 'local_app/extension_install.py', 'local_app/extension_open_client.py', 'local_app/web/extensions.js', 'local_app/web/extensions.css', 'local_app/web/extension-import.js'})
 expected.update({'local_app/build_identity.py', 'local_app/workspace_preferences.py'})

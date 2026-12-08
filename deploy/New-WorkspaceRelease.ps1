@@ -4,6 +4,7 @@ param([string]$StandaloneExe, [string]$OutputDirectory, [string]$UpdateConfig, [
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Workspace.Version.ps1')
+. (Join-Path $PSScriptRoot 'Workspace.BuildPaths.ps1')
 $version = Sync-WorkspaceVersion -RepoRoot $repoRoot -Check
 if (-not $StandaloneExe) { $StandaloneExe = Join-Path $repoRoot ('dist\AX-Workspace-' + $version + '.exe') }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repoRoot ('dist\workspace-release-' + $version) }
@@ -28,7 +29,7 @@ if ([Reflection.AssemblyName]::GetAssemblyName($StandaloneExe).Version.ToString(
 }
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$stage = Join-Path $repoRoot ('build\workspace-release-' + [Guid]::NewGuid().ToString('N'))
+$stage = New-WorkspaceBuildStage -RepoRoot $repoRoot -Kind 'release'
 New-Item -ItemType Directory -Path $stage, $outputRoot -Force | Out-Null
 $registrationArguments = @{}
 if ($RegistrationConfig) { $registrationArguments['RegistrationConfig'] = $RegistrationConfig }

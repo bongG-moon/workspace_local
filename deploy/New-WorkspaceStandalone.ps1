@@ -3,6 +3,7 @@ param([string]$OutputDirectory, [string]$VerificationDirectory, [string]$UpdateC
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'Workspace.Version.ps1')
+. (Join-Path $PSScriptRoot 'Workspace.BuildPaths.ps1')
 $version = Sync-WorkspaceVersion -RepoRoot $repoRoot -Check
 $utf8 = New-Object Text.UTF8Encoding($false)
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repoRoot 'dist' }
@@ -10,7 +11,7 @@ $outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
 $exe = Join-Path $outputRoot ('AX-Workspace-' + $version + '.exe')
 if (Test-Path -LiteralPath $exe) { throw 'Output EXE exists; choose another output directory instead of overwriting a running release.' }
-$stage = Join-Path $repoRoot ('build\standalone-build-' + [Guid]::NewGuid().ToString('N'))
+$stage = New-WorkspaceBuildStage -RepoRoot $repoRoot -Kind 'standalone'
 $bundleDirectory = Join-Path $stage 'bundle'
 New-Item -ItemType Directory -Path $bundleDirectory -Force | Out-Null
 $registrationArguments = @{}
@@ -68,13 +69,18 @@ $compileArgs = @('/nologo','/target:winexe','/platform:x64','/optimize+','/codep
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $stagedExe)) { throw 'Standalone EXE compilation failed.' }
 # Exercise the exact embedded production archive, not only synthetic ZIPs.
 # This prepares files only: no launcher, Claude, user state or settings are used.
-$verifyCache = if ($VerificationDirectory) { [IO.Path]::GetFullPath($VerificationDirectory) } else { Join-Path $stage 'extraction-check' }
+$requestedVerifyCache = if ($VerificationDirectory) { [IO.Path]::GetFullPath($VerificationDirectory) } else { $null }
+$verifyCache = if ($requestedVerifyCache) { $requestedVerifyCache } else { Join-Path $stage 'v' }
+if ($verifyCache.Length -gt 90) {
+    $verifyCache = New-WorkspaceBuildStage -RepoRoot $repoRoot -Kind 'verify'
+    Write-Host 'Using a short temporary directory for embedded payload verification.'
+}
 $verified = Start-Process -FilePath $stagedExe -ArgumentList @('--verify-only','--cache-root',('"' + $verifyCache + '"')) -WindowStyle Hidden -PassThru -Wait
 if ($verified.ExitCode -ne 0) { throw ('Embedded payload verification failed: ' + $verified.ExitCode) }
 Move-Item -LiteralPath $stagedExe -Destination $exe -ErrorAction Stop
 $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText(($exe + '.sha256'), ($exeHash + '  ' + [IO.Path]::GetFileName($exe) + "`n"), $utf8)
-$report = [ordered]@{ version=$version; exe=$exe; sha256=$exeHash; bytes=(Get-Item -LiteralPath $exe).Length; payloadSha256=$payloadHash; payloadFiles=$manifestRows.Count; embeddedPayloadVerified=$true; pythonBundled=$false; pythonRequirement='Existing Python 3.11 or later'; installsDependencies=$false; downloadsDependencies=$false; stage=$stage; existingVbsBundleModified=$false }
+$report = [ordered]@{ version=$version; exe=$exe; sha256=$exeHash; bytes=(Get-Item -LiteralPath $exe).Length; payloadSha256=$payloadHash; payloadFiles=$manifestRows.Count; embeddedPayloadVerified=$true; verificationDirectory=$verifyCache; requestedVerificationDirectory=$requestedVerifyCache; pythonBundled=$false; pythonRequirement='Existing Python 3.11 or later'; installsDependencies=$false; downloadsDependencies=$false; stage=$stage; existingVbsBundleModified=$false }
 $reportPath = Join-Path $repoRoot ('build\workspace-standalone-' + $version + '-build.json')
 [IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 4), $utf8)
 $report | ConvertTo-Json -Depth 4
