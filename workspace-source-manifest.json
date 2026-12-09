@@ -22,7 +22,7 @@
     },
     {
       "path": "Check-Workspace.ps1",
-      "sha256": "1fb92079ec3b9818d5ac61978e17e92c182102f4403b1d97085090b17dea9e66",
+      "sha256": "f496544aa343802939b9c0aca88ac47f5e571221b0f852b08e9c4946f206f271",
       "size": 10783
     },
     {
@@ -77,7 +77,7 @@
     },
     {
       "path": "deploy/CompanyWorkspace.Startup.ps1",
-      "sha256": "007914cd36be12ea9890c9b3491a9daebcd49561ffef9f6413393fec870e4608",
+      "sha256": "1d1e3e681d8a88b257eb3d23631ebc8e014787bbbfde0595f74ab725ff27cb00",
       "size": 31007
     },
     {
@@ -112,7 +112,7 @@
     },
     {
       "path": "deploy/Start-CompanyWorkspace.ps1",
-      "sha256": "c7742d8509c08338afb8cd22da9ac9924e8cba21f974657de306566367874410",
+      "sha256": "365180d3b518906a1afcfc7f34defe5360435f25440634c6467a65e4eec5bfb6",
       "size": 50041
     },
     {
@@ -172,8 +172,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "edf5a5e65aba7ee23c6f6aefa60cba661f7af68cae97f13d6cb81b89553e8885",
-      "size": 123669
+      "sha256": "f5e612fe6418110e07e37aece384ac47b9b527bd799fc44e085a8798c79aee3c",
+      "size": 124237
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -384,6 +384,11 @@
       "path": "docs/RELEASE_NOTES_0.23.51.md",
       "sha256": "f59eeebd0163461676de184a16db76e35dc97c1627a8df09e1e2897729285bce",
       "size": 10151
+    },
+    {
+      "path": "docs/RELEASE_NOTES_0.23.52.md",
+      "sha256": "c1c8a195f171cb16de7dd9a01f91ea2602942ba602d9fff8cb62e2720b1be1c5",
+      "size": 2724
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1562,7 +1567,7 @@
     },
     {
       "path": "local_app/server.py",
-      "sha256": "e796c6ea1f39f47c5991b9a5814cc5f3ec5665e5b486961c35d9a15734c49c4a",
+      "sha256": "e866b07a40134f5e32fe9df0bf1a3285c9b7402177d5cd57c01fa555e72e0304",
       "size": 330817
     },
     {
@@ -4807,5 +4812,5 @@
     }
   ],
   "schema": 1,
-  "version": "0.23.51"
+  "version": "0.23.52"
 }
