@@ -26,12 +26,24 @@ def init():
     emit(data)
 
 
+def terminal_before_init():
+    terminal = config.get('terminalBeforeInit')
+    if not isinstance(terminal, dict):
+        return False
+    if config.get('privateStderr'):
+        print(config['privateStderr'], file=sys.stderr, flush=True)
+    emit({'type': 'result', 'subtype': 'error_during_execution', **terminal})
+    return True
+
+
 for raw in sys.stdin.buffer:
     data = json.loads(raw)
     with (root / 'recovery-wire.jsonl').open('a') as stream:
         stream.write(json.dumps(data) + '\n')
     if data['type'] == 'user':
         if config.get('lateInit'):
+            if terminal_before_init():
+                break
             init()
         emit({'type': 'result', 'session_id': native, 'is_error': False, 'result': 'fixture complete'})
     elif data['type'] == 'control_request':
@@ -39,6 +51,8 @@ for raw in sys.stdin.buffer:
         body = {}
         if request == 'initialize':
             if not config.get('lateInit'):
+                if terminal_before_init():
+                    break
                 init()
             body = {'models': [], 'commands': [], 'current_permission_mode': 'manual'}
         elif request == 'mcp_status':

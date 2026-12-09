@@ -172,8 +172,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "9e60bc5597ce0b3fe97f93cf0955c9b3b3a9247d8948c85e800895aa5e14aa45",
-      "size": 125305
+      "sha256": "e61302fdca2cdf8c8b0e37bc5502c61768f0b4ad3441655ad40c672c612c0025",
+      "size": 126698
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -217,8 +217,8 @@
     },
     {
       "path": "docs/LOCAL_WORKSPACE.md",
-      "sha256": "0fe1ecce9088da0e83fe8772f40ddabb679c2be56201f3a039b47ac50a579ec8",
-      "size": 66992
+      "sha256": "84be533769eeb937ea095306478d47efd0f9d7fbaddee68f94429694a7c0597d",
+      "size": 67803
     },
     {
       "path": "docs/MCP_COMMAND_HANDOFF_VALIDATION_20261202.md",
@@ -387,8 +387,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.52.md",
-      "sha256": "715db15449afa37988724e2a476a68f1f963d9ff44490beb261959cb7ce11ccf",
-      "size": 3790
+      "sha256": "cb71fa7948df360efffe4cf19834c28f03d5d3c431172133e72f9affa149be66",
+      "size": 5179
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -846,6 +846,11 @@
       "size": 4675
     },
     {
+      "path": "docs/VALIDATION_WORKSPACE_RECOVERY_2026-12-09.md",
+      "sha256": "57b9eebfaa6fccec9f9109247e9f9d69b9e4500d6aa2b7fd519291dbc334ef87",
+      "size": 4272
+    },
+    {
       "path": "docs/WORKSPACE_0.12.0_COMPATIBILITY.md",
       "sha256": "20450f4e6f692e321362ca557ef3ce2b7a8c3974507b197a125ad25ca53149ae",
       "size": 10977
@@ -1287,8 +1292,8 @@
     },
     {
       "path": "local_app/bridge.py",
-      "sha256": "339a7787fa39fc659ed16c1e3f2b560aa9ad2831217844a74e03de3e1940e2eb",
-      "size": 167381
+      "sha256": "2bae590cbef65aa400427f89571223e1146c35626398644d2c360d3d158a5bd8",
+      "size": 171559
     },
     {
       "path": "local_app/build_identity.py",
@@ -3172,8 +3177,8 @@
     },
     {
       "path": "tests/fixtures/workspace_recovery_cli.py",
-      "sha256": "460a6840e15458feb3e8b4c738f827381942fbb08b1c5d71e89d729d24b7453a",
-      "size": 1673
+      "sha256": "c14eaf9035cf3a00018db6d31a499d25c59e2152962c71916f6b9ddb3bf91174",
+      "size": 2139
     },
     {
       "path": "tests/fixtures/workspace_restart_cli.py",
@@ -4242,8 +4247,8 @@
     },
     {
       "path": "tests/test_workspace_recovery_bridge.py",
-      "sha256": "bfa16106b6953d84f4532f8a74f507fafe89d3f145c9a544553ddd5b0cf07b12",
-      "size": 5592
+      "sha256": "23a8e6445969d59bae3bd27beb5bc7d1d6e6c7c3f65ff79fecb10258cc2b9783",
+      "size": 12393
     },
     {
       "path": "tests/test_workspace_recovery_destination.py",

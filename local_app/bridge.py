@@ -1207,6 +1207,57 @@ class ClaudeSession:
                 'Claude의 작업 위치가 다시 연결한 업무 폴더와 일치하는지 확인하지 못했습니다. 폴더 위치와 Claude Code 버전을 확인해 주세요.',
                 '업무 폴더와 Claude 연결 확인') from None
 
+    def _fail_workspace_recovery(self, data):
+        """Report a root terminal failure without adopting unconfirmed CLI state."""
+        errors = data.get('errors')
+        details = [data.get('result'), *(errors[:8] if isinstance(errors, list) else [])]
+        detail = ' '.join(value[:8192] for value in details if isinstance(value, str))
+        model_error = model_error_code(*details)
+        if model_error:
+            error = self._provider_error(model_error, model_error_message(model_error), '모델 선택')
+        elif self._auth_error(detail):
+            error = self._provider_error('cli_authentication',
+                '기존 Claude Code의 인증을 확인하지 못해 대화를 복구하지 못했습니다. 터미널의 Claude 인증 상태를 확인한 뒤 다시 연결해 주세요.',
+                '기존 Claude 인증 상태 확인')
+        elif re.search(r'\bno (?:conversation|session) found\b|\b(?:conversation|session)_not_found\b|'
+                       r'\b(?:conversation|session)(?: [^\s:]{1,120})? (?:was |is )?not found\b',
+                       detail, re.IGNORECASE):
+            # Only the bounded canonical probe version can select this advice.
+            # Wrapper output and unknown versions must not imply an upgrade
+            # will recover a missing record or expose private probe details.
+            version = self.info.get('version')
+            known_version = (re.fullmatch(r'([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6}) \(Claude Code\)', version)
+                             if isinstance(version, str) and len(version) <= 40 else None)
+            old_cli = bool(known_version and tuple(map(int, known_version.groups())) < (2, 1, 223))
+            if old_cli:
+                message = ('Claude가 원래 대화의 세션 기록을 찾지 못했습니다. 현재 Claude Code 버전은 다른 폴더에서 '
+                           '원래 대화를 찾지 못할 수 있습니다. Claude Code를 2.1.223 이상으로 업데이트한 뒤 다시 연결해 주세요. '
+                           '원래 대화 기록은 그대로 유지했습니다. 계속 발생하면 원래 Claude 설정 폴더와 세션 기록을 확인해 주세요.')
+                action = 'Claude Code 업데이트 후 다시 연결'
+            else:
+                message = 'Claude가 원래 대화의 세션 기록을 찾지 못했습니다. 원래 Claude 설정 폴더와 세션 기록을 확인한 뒤 다시 연결해 주세요.'
+                action = '원래 Claude 세션 기록 확인'
+            error = BridgeError('resume_session_not_found', message, action)
+        else:
+            error = BridgeError('cli_recovery_failed',
+                'Claude가 업무 폴더 확인 전에 대화 복구를 중단했습니다. 원래 세션 기록과 Claude 연결 상태를 확인한 뒤 다시 연결해 주세요.',
+                '원래 Claude 세션과 연결 상태 확인')
+        # Failure may carry a fresh, absent or malformed session ID. None of
+        # those confirms resume or cwd. Keep only our previously known UUID;
+        # never show the raw terminal payload or private stderr in this path.
+        try:
+            resume_id = str(uuid.UUID(self.resume_id))
+        except (ValueError, TypeError, AttributeError):
+            resume_id = None
+        failure = {**error.event(), 'terminalDiagnostic': self._terminal_diagnostic(data, None),
+                   **({'resumeSessionId': resume_id} if resume_id else {})}
+        self._launch_failure = error
+        self.initialization_error = str(error)
+        self._progress_error(str(error), error)
+        self.ready.set()
+        self.close()
+        self.emit('error', failure)
+
     def start(self):
         with self.lock:
             if self.closed or self.stopping:
@@ -1907,6 +1958,13 @@ class ClaudeSession:
             # the recovered folder. Live task-notification user frames still
             # follow the existing background correlation path below.
             if data.get('isReplay') and kind in {'assistant', 'result', 'stream_event'}:
+                return
+            if (not self._workspace_confirmed and kind == 'result' and data.get('is_error') is True
+                    and not data.get('parent_tool_use_id')):
+                # A terminal CLI refusal is useful even before system/init.
+                # It grants no tool access and cannot confirm a different cwd
+                # or session; success and live content still need both checks.
+                self._fail_workspace_recovery(data)
                 return
             try:
                 if (kind == 'system' and subtype == 'init'
