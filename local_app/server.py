@@ -1056,8 +1056,8 @@ class LocalApp:
     def check_workspace_recovery(self, sid, expected_workspace, action, workspace=None):
         return workspace_recovery.check_destination(self, sid, expected_workspace, action, workspace)
 
-    def recover_workspace(self, sid, expected_workspace, action, workspace=None, confirmation_token=None):
-        return workspace_recovery.recover(self, sid, expected_workspace, action, workspace, confirmation_token)
+    def recover_workspace(self, sid, expected_workspace, action, workspace=None, confirmation_token=None, *, trusted=False):
+        return workspace_recovery.recover(self, sid, expected_workspace, action, workspace, confirmation_token, trusted=trusted)
 
     def _needs_default_permission(self, item):
         from .permission_contract import help_permission_modes
@@ -5017,9 +5017,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('업무 폴더 복구 요청의 항목을 확인해 주세요.')
             return self.reply(app.check_workspace_recovery(sid, data['expectedWorkspace'], data['action'], data.get('workspace')))
         if route == '/api/session/workspace-recover':
-            if set(data) - {'id', 'expectedWorkspace', 'action', 'workspace', 'confirmationToken'} or not {'id', 'expectedWorkspace', 'action'} <= set(data):
+            if set(data) - {'id', 'expectedWorkspace', 'action', 'workspace', 'confirmationToken', 'trusted'} or not {'id', 'expectedWorkspace', 'action'} <= set(data):
                 raise ValueError('업무 폴더 복구 요청의 항목을 확인해 주세요.')
-            return self.reply(app.recover_workspace(sid, data['expectedWorkspace'], data['action'], data.get('workspace'), data.get('confirmationToken')))
+            return self.reply(app.recover_workspace(sid, data['expectedWorkspace'], data['action'], data.get('workspace'), data.get('confirmationToken'), trusted=data.get('trusted', False)))
         if route == '/api/session/context-notice':
             if set(data) != {'id'}:
                 raise ValueError('컨텍스트 안내를 표시할 업무를 확인해 주세요.')

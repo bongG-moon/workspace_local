@@ -34,7 +34,8 @@ ui.mount({context:()=>active,isClosed:()=>closed,isBlocked:()=>blocked,
   pick:options=>picker(options),apply:item=>{applied.push(item);active={...active,...item};}});
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
 const submit=()=> $('form').onsubmit({preventDefault(){}});
-const confirm=async()=>{await submit();await submit();};
+const acceptTrust=()=>{$('trust').checked=true;$('trust').onchange();};
+const confirm=async()=>{await submit();acceptTrust();await submit();};
 `;
 context.setTimeout=setTimeout;
 Promise.resolve(vm.runInContext('(async()=>{'+setup+process.argv[3]+'})()',context)).catch(e=>{console.error(e.stack||e);process.exitCode=1;});
@@ -63,35 +64,93 @@ class WorkspaceRecoveryFrontendTests(unittest.TestCase):
           resolve({...missing});await settle();assert.equal($('notice').hidden,true);assert.equal(ui.needsRecovery(),false);
         ''')
 
-    def test_connect_keeps_draft_and_requires_separate_trust_without_sending(self):
+    def test_connect_confirms_trust_inline_and_keeps_draft_without_sending(self):
         self.run_case(r'''
           await ui.open();assert.equal($('dialog').open,true);assert.equal($('old-path').textContent,'C:/old');
           $('path').value='C:/new';$('path').oninput();
-          handler=async(path,body)=>({ok:true,session:{id:'A',kind:'work',workspace:body.workspace,trusted:false,messages:[{text:'old reply'}]}});
+          assert.equal($('trust').checked,false);assert.equal($('trust').required,false);
+          handler=async(path,body)=>({ok:true,session:{id:'A',kind:'work',workspace:body.workspace,trusted:true,messages:[{text:'old reply'}]}});
           await confirm();const write=requests.find(r=>r.path==='/api/session/workspace-recover');
-          assert.equal(write.path,'/api/session/workspace-recover');assert.deepEqual(write.body,{id:'A',expectedWorkspace:'C:/old',action:'connect',workspace:'C:/new',confirmationToken:'checked-token'});
-          assert.equal('trusted' in write.body,false);assert.equal(saved,1);assert.equal(applied.length,1);assert.equal(trust,0);
-          assert.equal($('dialog').open,false);assert.equal($('notice').hidden,false);assert.match($('open').textContent,/신뢰/);
+          assert.equal(write.path,'/api/session/workspace-recover');assert.deepEqual(write.body,{id:'A',expectedWorkspace:'C:/old',action:'connect',workspace:'C:/new',trusted:true,confirmationToken:'checked-token'});
+          assert.equal(saved,1);assert.equal(applied.length,1);assert.equal(trust,0);
+          assert.equal($('dialog').open,false);assert.equal($('notice').hidden,true);assert.equal(ui.awaitingTrust(),false);
           handler=async()=>({workspace:'C:/new',status:'available',canRecover:false,canRecreate:false});
-          await ui.open({fallback:true});assert.equal(original,1);assert.equal(ui.awaitingTrust(),true);
-          $('open').onclick();assert.equal(trust,1);assert.equal(requests.filter(r=>r.path==='/api/send').length,0);
-          active.trusted=true;ui.selected();await settle();assert.equal($('notice').hidden,true);assert.equal(ui.awaitingTrust(),false);
+          ui.selected();await settle();assert.equal($('notice').hidden,true);assert.equal(active.trusted,true);
+          assert.equal(requests.filter(r=>['/api/send','/api/trust','/api/connect'].includes(r.path)).length,0);
         ''')
 
-    def test_recreate_is_exact_old_path_and_does_not_grant_trust(self):
+    def test_recreate_trust_is_explicit_and_bound_to_exact_old_path(self):
         self.run_case(r'''
           await ui.open();$('connect').checked=false;$('recreate').checked=true;$('recreate').onchange();
           assert.equal($('new-fields').hidden,true);assert.equal($('path').required,false);
-          handler=async()=>({ok:true,session:{...active,trusted:false}});await confirm();
-          assert.deepEqual(requests.find(r=>r.path==='/api/session/workspace-recover').body,{id:'A',expectedWorkspace:'C:/old',action:'recreate',confirmationToken:'checked-token'});
+          handler=async()=>({ok:true,session:{...active,trusted:true}});await confirm();
+          assert.deepEqual(requests.find(r=>r.path==='/api/session/workspace-recover').body,{id:'A',expectedWorkspace:'C:/old',action:'recreate',trusted:true,confirmationToken:'checked-token'});
+          assert.equal(active.trusted,true);assert.equal($('notice').hidden,true);assert.equal(trust,0);
+        ''')
+
+    def test_inspection_does_not_require_consent_but_final_submit_does(self):
+        self.run_case(r'''
+          await ui.open();$('path').value='C:/new';$('path').oninput();
+          assert.equal($('trust').checked,false);assert.equal($('apply').disabled,false);
+          await submit();assert.equal($('trust').required,true);assert.equal($('apply').disabled,true);
+          await submit();assert.equal(requests.filter(r=>r.path==='/api/session/workspace-recover').length,0);
+          acceptTrust();assert.equal($('apply').disabled,false);
+          $('trust').checked=false;$('trust').onchange();assert.equal($('apply').disabled,true);
+          // Even a stale enabled button cannot substitute for consent.
+          $('apply').disabled=false;await submit();assert.equal(saved,0);
+          assert.equal(requests.filter(r=>r.path==='/api/session/workspace-recover').length,0);
+        ''')
+
+    def test_path_action_picker_refresh_and_reopening_clear_consent(self):
+        self.run_case(r'''
+          await ui.open();$('path').value='C:/one';$('path').oninput();acceptTrust();
+          $('path').value='C:/two';$('path').oninput();assert.equal($('trust').checked,false);
+          acceptTrust();$('connect').checked=false;$('recreate').checked=true;$('recreate').onchange();
+          assert.equal($('trust').checked,false);acceptTrust();
+          $('connect').checked=true;$('recreate').checked=false;$('connect').onchange();
+          assert.equal($('trust').checked,false);acceptTrust();$('browse').onclick();await settle();
+          assert.equal($('path').value,'C:/new');assert.equal($('trust').checked,false);
+          acceptTrust();$('refresh').onclick();await settle();assert.equal($('trust').checked,false);
+          acceptTrust();$('dialog').close();await ui.open();assert.equal($('trust').checked,false);
+          $('path').value='C:/new';$('path').oninput();acceptTrust();ui.reset();
+          assert.equal($('trust').checked,false);
+        ''')
+
+    def test_silent_destination_change_cannot_reuse_previous_consent(self):
+        self.run_case(r'''
+          await ui.open();$('path').value='C:/one';$('path').oninput();await submit();acceptTrust();
+          $('path').value='C:/two';ui.changed();assert.equal($('trust').checked,false);
+          assert.equal($('apply').textContent,'폴더 사용 상태 확인');await submit();
+          assert.equal($('review-path').textContent,'C:/two');assert.equal($('apply').disabled,true);
+          await submit();assert.equal(requests.filter(r=>r.path==='/api/session/workspace-recover').length,0);
+        ''')
+
+    def test_untrusted_or_wrong_destination_response_cannot_report_success(self):
+        for response in ("{id:'A',workspace:'C:/new',trusted:false}",
+                         "{id:'A',workspace:'C:/other',trusted:true}"):
+            with self.subTest(response=response):
+                self.run_case(r'''
+                  await ui.open();$('path').value='C:/new';$('path').oninput();
+                  handler=async()=>({ok:true,session:''' + response + r'''});await confirm();
+                  assert.equal(applied.length,0);assert.equal($('dialog').open,true);
+                  assert.equal($('trust').checked,false);assert.match($('message').textContent,/확인하지 못/);
+                  assert.equal(messages.length,0);assert.equal(trust,0);
+                ''')
+
+    def test_legacy_untrusted_recovery_can_still_open_existing_trust_screen(self):
+        self.run_case(r'''
+          active={...active,workspace:'C:/new',trusted:false};
+          handler=async()=>({workspace:'C:/new',status:'available',canRecover:true,canRecreate:false,pendingTrust:true});
+          ui.selected();await settle();assert.equal($('notice').hidden,false);assert.equal(ui.awaitingTrust(),true);
+          $('open').onclick();assert.equal(trust,1);assert.equal(requests.filter(r=>r.path==='/api/send').length,0);
         ''')
 
     def test_recovery_response_cannot_replace_new_selected_task(self):
         self.run_case(r'''
           await ui.open();$('path').value='C:/new';$('path').oninput();await submit();let resolve;
-          handler=()=>new Promise(r=>resolve=r);const pending=submit();
+          handler=()=>new Promise(r=>resolve=r);acceptTrust();const pending=submit();
           active={id:'B',kind:'work',workspace:'C:/B',generation:2};ui.reset();
-          resolve({ok:true,session:{id:'A',workspace:'C:/new',trusted:false}});await pending;
+          resolve({ok:true,session:{id:'A',workspace:'C:/new',trusted:true}});await pending;
           assert.equal(applied.length,0);assert.equal(active.id,'B');assert.equal($('notice').hidden,true);
         ''')
 
@@ -126,10 +185,11 @@ class WorkspaceRecoveryFrontendTests(unittest.TestCase):
     def test_duplicate_submit_and_escape_do_not_interrupt_accepted_mutation(self):
         self.run_case(r'''
           await ui.open();$('path').value='C:/new';$('path').oninput();await submit();let resolve;handler=()=>new Promise(r=>resolve=r);
-          const pending=submit();await submit();assert.equal(requests.filter(r=>r.path==='/api/session/workspace-recover').length,1);
+          acceptTrust();const pending=submit();await submit();assert.equal(requests.filter(r=>r.path==='/api/session/workspace-recover').length,1);
+          assert.equal($('trust').disabled,true);
           let prevented=0;$('dialog').oncancel({preventDefault(){prevented++;}});assert.equal(prevented,1);
           $('cancel').onclick();assert.equal($('dialog').open,true);
-          resolve({ok:true,session:{id:'A',workspace:'C:/new',trusted:false}});await pending;
+          resolve({ok:true,session:{id:'A',workspace:'C:/new',trusted:true}});await pending;
           assert.equal(applied.length,1);
         ''')
 
@@ -156,8 +216,8 @@ class WorkspaceRecoveryFrontendTests(unittest.TestCase):
             relatedSessions:[{id:'B',title:'<업무 B>',state:'done',relation:'same',busy:false,reason:''}]});
           await submit();assert.match($('review-summary').textContent,/기존 파일은 그대로/);
           assert.match($('review-owners').textContent,/<업무 B>/);assert.match($('review-owners').textContent,/같은 폴더/);
-          assert.equal($('apply').disabled,false);assert.equal(applied.length,0);
-          handler=async(path,body)=>({ok:true,session:{id:'A',workspace:body.workspace,trusted:false}});
+          assert.equal($('apply').disabled,true);assert.equal(applied.length,0);acceptTrust();assert.equal($('apply').disabled,false);
+          handler=async(path,body)=>({ok:true,session:{id:'A',workspace:body.workspace,trusted:true}});
           await submit();assert.equal(applied.length,1);assert.equal(trust,0);
           const mutation=requests.find(r=>r.path==='/api/session/workspace-recover');
           assert.equal(mutation.body.confirmationToken,'checked-token');
@@ -211,7 +271,8 @@ class WorkspaceRecoveryFrontendTests(unittest.TestCase):
           inspect=async body=>({...checked(body),confirmationToken:null});await submit();
           assert.equal($('review').hidden,true);assert.match($('message').textContent,/다시 확인/);
           inspect=async body=>checked(body);await submit();handler=async()=>{throw Error('폴더가 바뀌었습니다. 다시 확인해 주세요.');};
-          await submit();assert.equal($('review').hidden,true);assert.equal($('apply').textContent,'폴더 사용 상태 확인');
+          acceptTrust();await submit();assert.equal($('review').hidden,true);assert.equal($('apply').textContent,'폴더 사용 상태 확인');
+          assert.equal($('trust').checked,false);
           assert.equal(applied.length,0);assert.match($('message').textContent,/폴더가 바뀌/);
         ''')
 

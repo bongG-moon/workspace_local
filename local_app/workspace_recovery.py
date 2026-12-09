@@ -1,4 +1,4 @@
-"""Explicitly reconnect missing work folders without moving files or granting trust."""
+"""Reconnect missing folders and honor only explicit, reviewed folder trust."""
 from __future__ import annotations
 
 import hashlib
@@ -330,17 +330,21 @@ _CLEAR = ('connection', '_allowBypass', '_sessionControls', '_idleRestoreControl
           '_pendingWorkTitleRun')
 
 
-def recover(app, sid, expected, action, destination=None, confirmation_token=None):
+def recover(app, sid, expected, action, destination=None, confirmation_token=None, *, trusted=False):
+    if type(trusted) is not bool:
+        raise ValueError('업무 폴더 신뢰 여부를 다시 확인해 주세요.')
     if action not in ('connect', 'recreate') or not isinstance(expected, str):
         raise ValueError('업무 폴더 복구 방법을 다시 선택해 주세요.')
-    with app.lock:
+    # Keep the app-owned approval and mode snapshot stable across the recovery
+    # transaction. No Claude project configuration is written here.
+    with app.lock, app.workspace_preferences.lock:
         app._require_running()
         item = app.require_work(sid)
         target = _destination(app, item, expected, action, destination)
         review, digest = _review(app, item, expected, action, target)
         if not review['canRecover']:
             raise ValueError(review['reason'])
-        if (review['requiresConfirmation'] or confirmation_token is not None) and not _confirmed(app, confirmation_token, digest):
+        if (trusted or review['requiresConfirmation'] or confirmation_token is not None) and not _confirmed(app, confirmation_token, digest):
             raise ValueError('연결할 폴더의 사용 상태와 기존 파일을 다시 확인한 뒤 연결해 주세요.')
         app._check_import_context(item)
         if 'branch' in item:
@@ -352,6 +356,7 @@ def recover(app, sid, expected, action, destination=None, confirmation_token=Non
         created = False
         native = item.get('sessionId')
         previous = dict(item)
+        previous_preferences = app.workspace_preferences.data
         note = normalize(dict(previousWorkspace=expected, workspace=str(target), requiresTrust=True,
                               nativeSessionId=native), str(target))
         if action == 'recreate':
@@ -372,9 +377,20 @@ def recover(app, sid, expected, action, destination=None, confirmation_token=Non
             # Exact-file grants refer to the previous folder identity, even if
             # its spelling was recreated. Revocation never removes user files.
             app.result_file_access.discard(sid)
-            app.save(sid)
+            if trusted:
+                # Reuse ordinary trust semantics, including the default-mode
+                # reset and persisted requiresTrust flag. Never connect/send.
+                app._approve_workspace(item)
+            else:
+                app.save(sid)
         except (OSError, ValueError):
             item.clear(); item.update(previous)
+            if trusted and app.workspace_preferences.data != previous_preferences:
+                try:
+                    app.workspace_preferences._save(previous_preferences)
+                except (OSError, ValueError):
+                    # Do not retain new in-memory grants after failed storage.
+                    app.workspace_preferences.data = previous_preferences
             try:
                 app.save(sid)  # Restore body too if the index write failed after it committed.
             except (OSError, ValueError):
@@ -389,6 +405,7 @@ def recover(app, sid, expected, action, destination=None, confirmation_token=Non
         # Do not rewrite old attachment/artifact paths, native transcripts or file comparisons.
         message = ('원래 위치에 빈 폴더를 만들었습니다. 삭제된 파일이 복원된 것은 아닙니다. '
                    if created else '업무를 선택한 폴더에 연결했습니다. 기존 파일은 이동하지 않았습니다. ')
-        message += '대화 기록은 유지됩니다. 폴더의 설정 실행에 동의한 뒤 계속할 수 있어요.'
-        app.emit(sid, 'workspace_recovered', {'workspace': str(target), 'trusted': False})
+        message += ('대화 기록을 유지하고 폴더 신뢰를 확인했습니다. 작성한 요청을 직접 보내 주세요.'
+                    if trusted else '대화 기록은 유지됩니다. 폴더의 설정 실행에 동의한 뒤 계속할 수 있어요.')
+        app.emit(sid, 'workspace_recovered', {'workspace': str(target), 'trusted': item['trusted']})
         return {'ok': True, 'session': app.public(item), 'message': message}

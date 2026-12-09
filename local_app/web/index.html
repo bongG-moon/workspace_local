@@ -338,15 +338,16 @@
   <dialog id="workspace-recovery-dialog" class="workspace-recovery-dialog" aria-labelledby="workspace-recovery-title" aria-describedby="workspace-recovery-description">
     <form id="workspace-recovery-form">
       <div class="dialog-head"><h2 id="workspace-recovery-title">업무 폴더 다시 연결</h2><button id="workspace-recovery-close" class="icon-button" type="button" aria-label="폴더 다시 연결 닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-      <p id="workspace-recovery-description">같은 프로젝트의 폴더가 이동하거나 사라졌을 때 다시 연결해요. 다른 프로젝트는 새 업무로 시작해 주세요.</p>
+      <p id="workspace-recovery-description">이어서 작업할 같은 프로젝트 폴더를 연결하세요.</p>
       <div class="workspace-recovery-current"><span>기존 업무 폴더</span><p id="workspace-recovery-old-path"></p></div>
       <fieldset class="workspace-recovery-options"><legend>연결 방법</legend>
-        <label><input id="workspace-recovery-connect" type="radio" name="workspace-recovery-action" value="connect" checked><span><strong>같은 프로젝트 폴더 연결</strong><small>옮겨 둔 자료나 같은 프로젝트를 복구할 폴더를 선택해요.</small></span></label>
-        <label><input id="workspace-recovery-recreate" type="radio" name="workspace-recovery-action" value="recreate"><span><strong>기존 경로에 빈 폴더 만들기</strong><small>삭제된 자료를 복원하는 기능은 아니에요.</small></span></label>
+        <label><input id="workspace-recovery-connect" type="radio" name="workspace-recovery-action" value="connect" checked><span><strong>다른 폴더 연결</strong></span></label>
+        <label><input id="workspace-recovery-recreate" type="radio" name="workspace-recovery-action" value="recreate"><span><strong>기존 경로에 빈 폴더 만들기</strong><small>삭제된 파일은 복원되지 않아요.</small></span></label>
       </fieldset>
       <div id="workspace-recovery-new-fields"><label for="workspace-recovery-path">연결할 폴더</label><div class="input-row"><input id="workspace-recovery-path" type="text" autocomplete="off" spellcheck="false" placeholder="폴더 경로를 입력하거나 찾아보기"><button id="workspace-recovery-browse" class="quiet-button" type="button">찾아보기</button></div></div>
       <section id="workspace-recovery-review" class="workspace-recovery-review" aria-live="polite" hidden><strong id="workspace-recovery-review-title"></strong><p id="workspace-recovery-review-path"></p><p id="workspace-recovery-review-summary"></p><p id="workspace-recovery-review-owners" hidden></p></section>
-      <p class="workspace-recovery-explainer">대화 기록을 유지하므로 이전 대화의 지시도 이어질 수 있어요. 기존 파일과 .claude 설정은 그대로 두며, 연결 후 신뢰를 확인하면 대상 폴더의 Claude 설정이 적용될 수 있어요. 삭제된 자료는 복원되지 않고 작성 중인 요청도 자동으로 보내지 않습니다.</p>
+      <p class="workspace-recovery-explainer">대화와 초안은 유지되며, 요청은 자동으로 보내지 않아요.</p>
+      <label class="trust"><input id="workspace-recovery-trust" type="checkbox"><span>이 업무 위치를 신뢰하고, 연결된 업무 도구와 자동 처리 설정의 실행을 허용합니다.</span></label>
       <p id="workspace-recovery-reason" role="status" hidden></p><p id="workspace-recovery-message" class="workspace-recovery-message" role="alert"></p>
       <div class="dialog-actions"><button id="workspace-recovery-refresh" type="button" class="text-button">다시 확인</button><button id="workspace-recovery-cancel" type="button" class="quiet-button">취소</button><button id="workspace-recovery-apply" type="submit" class="send-button" disabled>폴더 사용 상태 확인</button></div>
     </form>
