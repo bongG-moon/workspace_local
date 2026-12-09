@@ -5,6 +5,7 @@ temporary reply spool is deleted after correlation or connection close.
 Task IDs belong to a CLI connection; native run IDs distinguish resumed tasks.
 """
 from collections import OrderedDict
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -20,7 +21,9 @@ from .tool_activity import _text
 MAX_TASKS = 80
 MAX_TOOLS = 512
 STATES = {'running', 'completed', 'error', 'cancelled', 'unknown'}
+TERMINAL_STATES = {'completed', 'error', 'cancelled'}
 _ID = re.compile(r'[A-Za-z0-9_.:-]{1,160}\Z')
+_RECEIPT_ID = re.compile(r'[0-9a-f]{64}\Z')
 _TERMINAL = {'completed': 'completed', 'failed': 'error', 'error': 'error',
              'stopped': 'cancelled', 'killed': 'cancelled', 'cancelled': 'cancelled', 'canceled': 'cancelled'}
 
@@ -72,6 +75,26 @@ def _stamp(value):
     return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1e12
 
 
+def normalize_completion_receipt(value):
+    if (not isinstance(value, dict) or not isinstance(value.get('id'), str)
+            or not _RECEIPT_ID.fullmatch(value['id']) or type(value.get('seen')) is not bool):
+        return None
+    return {'id': value['id'], 'seen': value['seen']}
+
+
+def completion_identity(row):
+    """One identity for a task instance, independent of the current user turn."""
+    return hashlib.sha256(json.dumps([row['connectionGeneration'], row['taskId'],
+        row.get('nativeRunId'), float(row['startedAt'])], ensure_ascii=True).encode('ascii')).hexdigest()
+
+
+def same_task_instance(left, right):
+    return (left['connectionGeneration'] == right['connectionGeneration']
+            and left['taskId'] == right['taskId'] and left['startedAt'] == right['startedAt']
+            and not (left.get('nativeRunId') and right.get('nativeRunId')
+                     and left['nativeRunId'] != right['nativeRunId']))
+
+
 def normalize_snapshot(value, *, disconnected=False):
     if not isinstance(value, dict):
         return {'revision': 0, 'connectionGeneration': '', 'tasks': [], 'limited': False}
@@ -97,9 +120,59 @@ def normalize_snapshot(value, *, disconnected=False):
                  'connectionGeneration': row_generation}
         if state != 'running' and _stamp(row.get('finishedAt')):
             clean['finishedAt'] = max(clean['startedAt'], row['finishedAt'])
+        receipt = normalize_completion_receipt(row.get('completionReceipt'))
+        if state in TERMINAL_STATES and receipt:
+            clean['completionReceipt'] = receipt
         rows.append(clean)
     return {'revision': revision, 'connectionGeneration': generation, 'tasks': rows,
             'limited': value.get('limited') is True or isinstance(source, list) and len(source) > MAX_TASKS}
+
+
+def normalize_unread_counts(value):
+    """Fixed-size index metadata; identities stay in the conversation body."""
+    empty = {'completed': 0, 'error': 0, 'cancelled': 0}
+    if (not isinstance(value, dict) or set(value) != set(empty)
+            or any(type(value[key]) is not int or not 0 <= value[key] <= MAX_TASKS for key in empty)
+            or sum(value.values()) > MAX_TASKS):
+        return empty
+    return {key: value[key] for key in empty}
+
+
+def completion_unread(value):
+    counts = {'completed': 0, 'error': 0, 'cancelled': 0}
+    for row in normalize_snapshot(value)['tasks']:
+        if row.get('completionReceipt', {}).get('seen') is False:
+            counts[row['state']] += 1
+    return counts
+
+
+def preserve_completion_receipts(previous, current):
+    """Native snapshots never grant or revoke the app-owned read acknowledgement."""
+    before = {(row['connectionGeneration'], row['taskId']): row for row in previous['tasks']}
+    for row in current['tasks']:
+        row.pop('completionReceipt', None)
+        old = before.get((row['connectionGeneration'], row['taskId']))
+        if (old and row['state'] in TERMINAL_STATES and same_task_instance(old, row)
+                and old.get('completionReceipt')):
+            row['completionReceipt'] = dict(old['completionReceipt'])
+
+
+def terminal_transitions(previous, current):
+    """Return only observed live task endings, never restored terminal rows.
+
+    A task ID can be reused by the CLI. The connection, start timestamp and
+    native run (when known on both sides) must still identify the same task.
+    Disappearance/disconnection is unknown, not evidence of completion.
+    """
+    generation = current['connectionGeneration']
+    before = {(row['connectionGeneration'], row['taskId']): row for row in previous['tasks']}
+    for row in current['tasks']:
+        old = before.get((generation, row['taskId']))
+        if (row['connectionGeneration'] != generation or row['state'] not in TERMINAL_STATES
+                or old is None or old['state'] not in {'running', 'unknown'}
+                or not same_task_instance(old, row)):
+            continue
+        yield row
 
 
 class BackgroundTaskRegistry:

@@ -15,13 +15,14 @@ from .context_usage import normalize_snapshot
 from .executions import normalize_executions, safe_run_id
 from .tool_activity import normalize_activities
 from .background_tasks import normalize_snapshot as normalize_background_tasks
+from .background_tasks import completion_unread, normalize_unread_counts
 
 KEYS = ('id','title','workspace','created','updated','pinned','sessionId','kind','runtimeProfile')
 MAX_SESSIONS = 500
 MAX_ARCHIVED_SESSIONS = 10000
 MAX_STORED_SESSIONS = MAX_SESSIONS + MAX_ARCHIVED_SESSIONS
 MAX_ARTIFACTS = 100
-INDEX_METADATA = ('lastRunId', 'pendingRunId', 'artifactObservation', 'branch', 'importedConfigRoot', 'choice', 'verification', 'resultReceipt', 'titleSource', 'titleRevision', 'lastActivityAt')
+INDEX_METADATA = ('lastRunId', 'pendingRunId', 'artifactObservation', 'branch', 'importedConfigRoot', 'choice', 'verification', 'resultReceipt', 'titleSource', 'titleRevision', 'lastActivityAt', 'backgroundUnread')
 
 
 def last_activity_at(item):
@@ -227,6 +228,14 @@ def row(item):
     background = normalize_background_tasks(item.get('backgroundTaskState'))
     if background['tasks'] or background['limited']:
         result['backgroundTaskState'] = background
+    # Sidebar counts remain available in the lazy index. Per-task identities,
+    # descriptions and read flags stay solely in the authoritative body.
+    if item.get('_historyUnloaded') and item.get('_historyIndexOnly'):
+        result['backgroundUnread'] = normalize_unread_counts(item.get('backgroundUnread'))
+    elif 'backgroundTaskState' in item:
+        result['backgroundUnread'] = completion_unread(background)
+    elif 'backgroundUnread' in item:
+        result['backgroundUnread'] = normalize_unread_counts(item['backgroundUnread'])
     last_run = item.get('lastRunId')
     result['lastRunId'] = last_run if isinstance(last_run, str) and len(last_run) <= 64 else None
     # Persist only a display marker, never an instruction to retry a request.

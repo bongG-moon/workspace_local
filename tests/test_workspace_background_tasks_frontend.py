@@ -13,6 +13,7 @@ context.addEventListener=()=>{};
 context.clearInterval=()=>{};
 context.cancelAnimationFrame=()=>{};
 context.requestAnimationFrame=()=>1;
+context.document.createElementNS=(_ns,name)=>new Element(name);
 vm.runInContext(fs.readFileSync(process.argv[4],'utf8'),context,{filename:'background-tasks.js'});
 const scenario=process.argv[3];
 """,
@@ -101,6 +102,93 @@ class BackgroundTasksFrontendTests(unittest.TestCase):
           handleEvent({type:'background_assistant',data:{runId:null,messageId:'m2',text:'별도 결과'}});
           assert.equal(shown[1].runId,null);
           handleEvent({type:'background_result',data:{state:'done'}});assert.equal(active.state,'running');
+        """)
+
+    def test_terminal_receipts_share_status_dot_and_only_running_keeps_badge(self):
+        self.run_case("""
+          const task=(id,state,seen)=>({id,runId:'r',state,description:id,completionReceipt:{id:id.repeat(64),seen}});
+          const item={backgroundTasks:[{id:'live',state:'running'},task('a','completed',false),task('b','error',false),
+            task('c','cancelled',false),task('d','completed',true),{...task('e','unknown',false)},
+            {...task('f','completed',false),completionReceipt:{id:'invalid',seen:false}}]};
+          assert.equal(WorkspaceBackgroundTasks.count(item),1);assert.equal(WorkspaceBackgroundTasks.unread(item).length,3);
+          assert.deepEqual(WorkspaceBackgroundTasks.records(item)[1].completionReceipt,{id:'a'.repeat(64),seen:false});
+          assert.equal(WorkspaceBackgroundTasks.records(item)[5].completionReceipt,undefined);
+          const badge=WorkspaceBackgroundTasks.badge(item);
+          assert.equal(badge.dataset.backgroundBadge,'running');assert.equal(badge.children[1].textContent,'1');
+          assert.equal(WorkspaceBackgroundTasks.status(item),'error');
+          assert.equal(WorkspaceBackgroundTasks.status({backgroundTasks:[task('a','completed',false)]}),'unread');
+          assert.equal(WorkspaceBackgroundTasks.status({backgroundTasks:[task('c','cancelled',false)]}),'error');
+          assert.equal(WorkspaceBackgroundTasks.status({backgroundTasks:[task('a','completed',true)]}),null);
+          assert.equal(WorkspaceBackgroundTasks.badge({backgroundTasks:[task('a','completed',false),task('b','error',false)]}),null);
+          assert.match(WorkspaceBackgroundTasks.summary(item),/백그라운드 완료 1개 미확인/);
+          assert.match(WorkspaceBackgroundTasks.summary(item),/백그라운드 실패\\/중단 2개 미확인/);
+          assert.match(WorkspaceBackgroundTasks.details(item),/백그라운드 완료: a/);
+          assert.match(WorkspaceBackgroundTasks.details(item),/백그라운드 실패: b/);
+        """)
+
+    def test_late_receipt_acknowledgement_preserves_newer_tasks_and_never_resurrects_unread(self):
+        self.run_case("""
+          const one={id:'one',runId:'r',state:'completed',completionReceipt:{id:'a'.repeat(64),seen:false}};
+          const two={id:'two',runId:'new',state:'error',completionReceipt:{id:'b'.repeat(64),seen:false}};
+          active={id:'s1',state:'running',lastRunId:'current',backgroundTasks:[one,two],backgroundTasksRevision:8};sessions=[{...active}];
+          renderSessions=()=>{};let observed=0;globalThis.WorkspaceBackgroundReceipts={changed:()=>observed++};
+          WorkspaceBackgroundTasks.acknowledge('s1',['a'.repeat(64)],{id:'s1',backgroundTasks:[{...one,completionReceipt:{id:'a'.repeat(64),seen:true}}],backgroundTasksRevision:7});
+          assert.equal(active.backgroundTasks.length,2);assert.equal(active.backgroundTasksRevision,8);
+          assert.equal(WorkspaceBackgroundTasks.unread(active).length,1);assert.equal(WorkspaceBackgroundTasks.unread(active)[0].id,'two');
+          assert.equal(active.state,'running');assert.equal(active.lastRunId,'current');
+          WorkspaceBackgroundTasks.applySession({id:'s1',backgroundTasks:[one,two],backgroundTasksRevision:9},{render:false});
+          assert.equal(WorkspaceBackgroundTasks.unread(active).length,1);assert.equal(WorkspaceBackgroundTasks.unread(sessions[0]).length,1);
+          const incoming={id:'s1',backgroundTasks:[one,two],backgroundTasksRevision:10};WorkspaceBackgroundTasks.reconcile(incoming);
+          assert.equal(WorkspaceBackgroundTasks.unread(incoming).length,1);assert.equal(incoming.backgroundTasksRevision,10);
+          assert.ok(observed>0);
+        """)
+
+    def test_reset_only_resets_observation_without_marking_cards_seen(self):
+        self.run_case("""
+          active={id:'s1',backgroundTasks:[{id:'task',state:'completed',completionReceipt:{id:'a'.repeat(64),seen:false}}]};sessions=[active];
+          let resets=0;globalThis.WorkspaceBackgroundReceipts={reset:()=>resets++};
+          WorkspaceBackgroundTasks.reset('s1');WorkspaceBackgroundTasks.restore();WorkspaceBackgroundTasks.reset();
+          assert.equal(resets,2);assert.equal(WorkspaceBackgroundTasks.unread(active).length,1);
+        """)
+
+    def test_restart_metadata_counts_hydrate_at_same_revision_without_losing_receipt_identity(self):
+        self.run_case("""
+          const metadata={id:'s1',backgroundTasks:[],backgroundTasksRevision:7,backgroundTasksMetadataOnly:true,
+            backgroundUnread:{completed:2,error:1,cancelled:1}};
+          active={id:'s2'};sessions=[{...metadata}];
+          assert.equal(WorkspaceBackgroundTasks.count(metadata),0);assert.equal(WorkspaceBackgroundTasks.unread(metadata).length,0);
+          assert.equal(WorkspaceBackgroundTasks.badge(metadata),null);
+          assert.equal(WorkspaceBackgroundTasks.status(metadata),'error');
+          assert.match(WorkspaceBackgroundTasks.details(metadata),/업무를 열면/);
+          const record={id:'actual',runId:'original',state:'completed',completionReceipt:{id:'a'.repeat(64),seen:false}};
+          const full={...metadata,backgroundTasks:[record],backgroundTasksMetadataOnly:false,backgroundUnread:{completed:1,error:0,cancelled:0}};
+          const resolved=sessionMetadata(full);assert.equal(resolved.backgroundTasksMetadataOnly,false);assert.equal(resolved.backgroundTasks[0].completionReceipt.id,'a'.repeat(64));
+          WorkspaceBackgroundTasks.applySession(full,{render:false});assert.equal(sessions[0].backgroundTasksMetadataOnly,false);
+          assert.equal(WorkspaceBackgroundTasks.unread(sessions[0]).length,1);
+          assert.equal(WorkspaceBackgroundTasks.status(sessions[0]),'unread');
+          assert.equal(WorkspaceBackgroundTasks.applySession(metadata,{render:false}),false);
+          const stale={...metadata};WorkspaceBackgroundTasks.reconcile(stale);assert.equal(stale.backgroundTasksMetadataOnly,false);
+          assert.equal(stale.backgroundTasks[0].completionReceipt.id,'a'.repeat(64));
+          assert.equal(stale.backgroundUnread.completed,1);
+        """)
+
+    def test_sidebar_uses_one_existing_dot_with_foreground_priority_and_terminal_accessibility(self):
+        self.run_case("""
+          const task=(id,state,seen=false)=>({id,runId:'r',state,completionReceipt:{id:id.repeat(64),seen}});
+          active={id:'other'};sessions=[];
+          const item={id:'s1',title:'작업',workspace:'C:/fixture',state:'done',created:1,backgroundTasks:[task('a','completed')]};
+          const draw=()=>listSessionRow(item,'sessions',null).children[1];
+          const dot=button=>button.querySelector('.session-state-dot');
+          let button=draw();assert.equal(dot(button).dataset.state,'unread');
+          assert.equal(button.querySelector('.session-background-badge'),null);
+          assert.equal(button.children.length,2);assert.match(button.getAttribute('aria-label'),/백그라운드 완료 1개 미확인/);
+          item.backgroundTasks.push(task('b','error'));button=draw();assert.equal(dot(button).dataset.state,'error');
+          assert.match(button.getAttribute('aria-label'),/백그라운드 실패/);
+          item.state='running';assert.equal(dot(draw()).dataset.state,'running');
+          item.state='done';globalThis.WorkspaceResultReceipts={unread:()=>true};
+          for(const task of item.backgroundTasks)task.completionReceipt.seen=true;
+          assert.equal(dot(draw()).dataset.state,'unread');
+          globalThis.WorkspaceResultReceipts.unread=()=>false;assert.equal(dot(draw()),null);
         """)
 
 

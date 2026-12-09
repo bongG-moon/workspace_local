@@ -340,21 +340,24 @@ class LocalApp:
         if self._desktop_window is not None:
             result = self._desktop_window.notify(title=payload['title'], message=payload['message'],
                 kind=payload['kind'], notification_id=payload['id'], on_click=on_click,
-                summary=payload.get('summary', ''))
+                summary=payload.get('summary', ''),
+                **({'background_state': payload['backgroundState']} if payload.get('backgroundState') else {}))
             # A busy or suppressed card must not escape through a second channel.
             # None means this host cannot offer cards (e.g. an older native host).
             if result is not None:
                 return 'busy' if result == 'busy' else result is True
         return bool(self.tray and self.tray.notify(title=payload['title'],
-            message=payload.get('summary') or payload['message'], on_click=on_click))
+            message=payload['message'] if payload.get('backgroundState') else payload.get('summary') or payload['message'],
+            on_click=on_click))
 
     def _viewing_task(self, sid):
         return (self._viewed_session == sid and time.monotonic() < self._viewed_until
                 and self.notifier.is_foreground())
 
-    def _publish_notification(self, sid, title, kind, identity, *, summary=''):
+    def _publish_notification(self, sid, title, kind, identity, *, summary='', background_state=''):
         try:
-            self.desktop.publish(sid, title, kind, identity, summary=summary)
+            self.desktop.publish(sid, title, kind, identity, summary=summary,
+                **({'background_state': background_state} if background_state else {}))
         except (ValueError, OSError):
             # A desktop delivery problem must not interrupt the CLI reader or
             # turn a completed request into a transport failure.
@@ -919,6 +922,48 @@ class LocalApp:
                 receipt = updated
             return {'id': sid, 'resultReceipt': dict(receipt)}
 
+    def read_background_results(self, sid, receipt_ids):
+        """Acknowledge only the exact background cards the client displayed."""
+        if (not isinstance(sid, str) or not isinstance(receipt_ids, list)
+                or not 1 <= len(receipt_ids) <= 80
+                or any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value)
+                       for value in receipt_ids)
+                or len(set(receipt_ids)) != len(receipt_ids)):
+            raise ValueError('확인한 백그라운드 결과 정보를 다시 확인해 주세요.')
+        with self.lock:
+            item = self.get(sid)
+            previous = normalize_background_tasks(item.get('backgroundTaskState'))
+            retained = {row['completionReceipt']['id']: row['completionReceipt']
+                        for row in previous['tasks'] if 'completionReceipt' in row}
+            requested = set(receipt_ids)
+            if not requested.issubset(retained):
+                raise ValueError('표시된 백그라운드 결과가 변경되었습니다. 업무를 다시 열어 확인해 주세요.')
+            if any(not retained[key]['seen'] for key in requested):
+                if self.history.warning:
+                    raise ValueError(self.history.warning)
+                updated = deepcopy(previous)
+                for row in updated['tasks']:
+                    receipt = row.get('completionReceipt')
+                    if receipt and receipt['id'] in requested:
+                        receipt['seen'] = True
+                updated['revision'] += 1
+                item['backgroundTaskState'] = updated
+                try:
+                    # Invalidate pending progress writes before saving the read
+                    # state, so a late native snapshot cannot restore unread.
+                    self.save(sid)
+                except (OSError, ValueError):
+                    item['backgroundTaskState'] = previous
+                    try:
+                        # The body may have committed before an index failure.
+                        # Restore that same task's persisted read state as well;
+                        # a repeated storage failure retains the retry marker.
+                        self.save(sid)
+                    except (OSError, ValueError):
+                        pass
+                    raise
+            return {'id': sid, **self._background_public(item)}
+
     def claim_context_notice(self, sid):
         """Only one visible client may present this task's context suggestion."""
         with self.lock:
@@ -1181,12 +1226,16 @@ class LocalApp:
 
     @staticmethod
     def _background_public(item):
+        from .background_tasks import completion_unread, normalize_unread_counts
         bridge = item.get('bridge')
         state = normalize_background_tasks(item.get('backgroundTaskState'),
             disconnected=bridge is None or getattr(bridge, 'closed', False) is True)
+        metadata_only = bool(item.get('_historyUnloaded') and item.get('_historyIndexOnly'))
+        counts = normalize_unread_counts(item.get('backgroundUnread')) if metadata_only else completion_unread(state)
         return {'backgroundTasks': state['tasks'], 'backgroundTasksRevision': state['revision'],
                 'backgroundTasksGeneration': state['connectionGeneration'],
-                'backgroundTasksLimited': state['limited']}
+                'backgroundTasksLimited': state['limited'],
+                'backgroundTasksMetadataOnly': metadata_only, 'backgroundUnread': counts}
 
     def _public_snapshot(self, item, *, progress=None):
         # Project an already-hydrated item. Unlike public(), this does not touch
@@ -3130,6 +3179,8 @@ class LocalApp:
             if not self._event_current(sid, _bridge, _origin):
                 return
             item = self.get(sid, _internal=True)
+            background_notices = []
+            background_receipts_changed = False
             if kind == 'background_result':
                 # Automatic task follow-ups do not complete the current request,
                 # claim queued work, or publish a foreground completion notice.
@@ -3139,10 +3190,21 @@ class LocalApp:
                     return
                 clean = normalize_background_tasks(data)
                 previous = normalize_background_tasks(item.get('backgroundTaskState'))
+                from .background_tasks import (completion_identity, completion_unread,
+                                               preserve_completion_receipts, terminal_transitions)
+                preserve_completion_receipts(previous, clean)
                 generation = clean['connectionGeneration']
                 source = item.get('_backgroundSourceRevision')
                 if not generation or source and source[0] == generation and clean['revision'] <= source[1]:
                     return
+                # Only a live connection's observed transition can notify. A
+                # first snapshot, history reload or reconnect must not replay
+                # old completions. Follow-up replies remain independent below.
+                if (source and source[0] == generation and _bridge is not None
+                        and getattr(_bridge, 'closed', False) is not True):
+                    background_notices = list(terminal_transitions(previous, clean))
+                    for task in background_notices:
+                        task['completionReceipt'] = {'id': completion_identity(task), 'seen': False}
                 item['_backgroundSourceRevision'] = (generation, clean['revision'])
                 # Keep old request cards after reconnect, but never present an
                 # old process's last-known activity as currently running.
@@ -3150,6 +3212,7 @@ class LocalApp:
                             if row.get('connectionGeneration') != generation]
                 clean['tasks'] = (clean['tasks'] + archived)[:80]
                 clean['revision'] = previous['revision'] + 1
+                background_receipts_changed = bool(background_notices) or completion_unread(previous) != completion_unread(clean)
                 item['backgroundTaskState'] = clean
                 data = {'id': sid, **self._background_public(item)}
             if kind == 'background_assistant':
@@ -3425,12 +3488,24 @@ class LocalApp:
             item["seq"] += 1
             item["events"].append({"seq": item["seq"], "type": kind, "data": data})
             trim_events(item)
-            if kind in {'execution', 'tool_activity', 'background_tasks'}:
+            if kind == 'background_tasks' and background_receipts_changed:
+                # Completion/read metadata belongs in the lazy navigation index
+                # as well as the body; ordinary progress still uses batched I/O.
+                self.save(sid)
+            elif kind in {'execution', 'tool_activity', 'background_tasks'}:
                 self._save_progress_history(sid)
             elif kind in {"assistant", "background_assistant", "connected", "commands_changed", "conversation_reset", "result", "error", "model_changed", 'choice', 'permission_mode_changed'} or terminal:
                 self.save(sid)
             if kind == 'background_tasks':
                 self.update_tray()
+                if hasattr(self, 'desktop'):
+                    for task in background_notices:
+                        # The bounded durable inbox owns duplicate suppression,
+                        # preferences and delayed delivery; no new poller/timer.
+                        identity = 'background:' + task['completionReceipt']['id']
+                        self._publish_notification(sid, item['title'],
+                            'completed' if task['state'] == 'completed' else 'error', identity,
+                            summary=task['description'], background_state=task['state'])
             if kind in {'request', 'request_closed', 'choice', 'choice_closed', 'status', 'result', 'error'}:
                 pending = attention_snapshot(self.visible_sessions())
                 self.notifier.update(pending)
@@ -4473,6 +4548,7 @@ class Handler(BaseHTTPRequestHandler):
                       "/rendering.js": ("rendering.js", "text/javascript; charset=utf-8"),
                       "/conversation-nav.js": ("conversation-nav.js", "text/javascript; charset=utf-8"),
                       "/background-tasks.js": ("background-tasks.js", "text/javascript; charset=utf-8"),
+                      "/background-receipts.js": ("background-receipts.js", "text/javascript; charset=utf-8"),
                       "/background-tasks.css": ("background-tasks.css", "text/css; charset=utf-8"),
                       "/session-tooltip.js": ("session-tooltip.js", "text/javascript; charset=utf-8"),
                       "/session-tooltip.css": ("session-tooltip.css", "text/css; charset=utf-8"),
@@ -4629,7 +4705,7 @@ class Handler(BaseHTTPRequestHandler):
                     # Deliver completion only after cleanup, then stop accepting HTTP.
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
             read_only = route in {'/api/ui-health', '/api/completions', '/api/browse-paths', '/api/attention/bind',
-                                  '/api/attachments/prepare', '/api/drafts', '/api/session/result-read',
+                                  '/api/attachments/prepare', '/api/drafts', '/api/session/result-read', '/api/session/background-read',
                                   '/api/session/context-notice'}
             read_only = read_only or route == '/api/notifications' and data.get('action') in {'view', 'read', 'open'}
             read_only = read_only or route == '/api/session/import-status'
@@ -4879,6 +4955,10 @@ class Handler(BaseHTTPRequestHandler):
             if set(data) != {'id', 'revision'}:
                 raise ValueError('확인한 결과 요청의 항목을 확인해 주세요.')
             return self.reply(app.read_result(sid, data['revision']))
+        if route == '/api/session/background-read':
+            if set(data) != {'id', 'receiptIds'}:
+                raise ValueError('확인한 백그라운드 결과 요청의 항목을 확인해 주세요.')
+            return self.reply(app.read_background_results(sid, data['receiptIds']))
         if route == '/api/session/hide':
             return self.reply(app.hide_session(sid, data.get('confirmed')))
         if route == '/api/session/reorder':

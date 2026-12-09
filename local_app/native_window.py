@@ -266,11 +266,13 @@ class DesktopHost:
             except (OSError, ValueError, queue.Empty):
                 return False
 
-    def notify(self, *, title, message, kind, notification_id, on_click, summary=''):
+    def notify(self, *, title, message, kind, notification_id, on_click, summary='', background_state=''):
         """Offer a card: 'busy' is deferred; None alone permits tray fallback."""
         if (not isinstance(notification_id, str) or not re.fullmatch(r'[0-9a-f]{64}', notification_id)
                 or not isinstance(kind, str) or kind not in {'completed', 'attention', 'error'}
-                or not isinstance(title, str) or not isinstance(message, str) or not callable(on_click)):
+                or not isinstance(title, str) or not isinstance(message, str) or not callable(on_click)
+                or not isinstance(background_state, str)
+                or background_state and {'completed': 'completed', 'error': 'error', 'cancelled': 'error'}.get(background_state) != kind):
             return False
         def clean(value, limit):
             return ''.join(' ' if unicodedata.category(char).startswith('C') else char
@@ -287,7 +289,9 @@ class DesktopHost:
             try:
                 reply = self._command('notify', notificationId=notification_id, kind=kind,
                                       title=clean(title, 100), message=clean(message, 255),
-                                      summary=clean_summary(summary, DEFAULT_REQUEST_SUMMARY) if kind == 'attention' else '')
+                                      summary=clean_summary(summary, '백그라운드 작업') if background_state else
+                                      clean_summary(summary, DEFAULT_REQUEST_SUMMARY) if kind == 'attention' else '',
+                                      **({'backgroundState': background_state} if background_state else {}))
                 accepted = reply.get('notificationAccepted') is True
                 reason = reply.get('notificationReason')
             except (OSError, ValueError, queue.Empty):

@@ -917,18 +917,23 @@ internal sealed class DesktopWindow : Form
 
     private void Notify(Dictionary<string, object> input, int id)
     {
-        object receiptValue, kindValue, titleValue, messageValue, summaryValue;
+        object receiptValue, kindValue, titleValue, messageValue, summaryValue, backgroundValue;
         input.TryGetValue("notificationId", out receiptValue);
         input.TryGetValue("kind", out kindValue);
         input.TryGetValue("title", out titleValue);
         input.TryGetValue("message", out messageValue);
         input.TryGetValue("summary", out summaryValue);
+        input.TryGetValue("backgroundState", out backgroundValue);
+        var backgroundState = backgroundValue as string ?? "";
         var summary = summaryValue as string ?? "";
         var receipt = receiptValue as string;
         var kind = kindValue as string;
         string reason = null;
         if (receipt == null || !Regex.IsMatch(receipt, @"\A[a-f0-9]{64}\z") ||
             (kind != "completed" && kind != "attention" && kind != "error") ||
+            (backgroundValue != null && !(backgroundValue is string)) ||
+            (backgroundState.Length > 0 && !((backgroundState == "completed" && kind == "completed") ||
+                ((backgroundState == "error" || backgroundState == "cancelled") && kind == "error"))) ||
             !WorkspaceNotificationCard.ValidText(titleValue, 100) || !WorkspaceNotificationCard.ValidText(messageValue, 255) ||
             (summaryValue != null && !(summaryValue is string)) ||
             (summary.Length > 0 && !WorkspaceNotificationCard.ValidText(summary, 100))) reason = "invalid";
@@ -941,13 +946,13 @@ internal sealed class DesktopWindow : Form
             try
             {
                 card = new WorkspaceNotificationCard(receipt, kind, (string)titleValue, (string)messageValue,
-                    kind == "attention" ? summary : "",
+                    kind == "attention" || backgroundState.Length > 0 ? summary : "",
                     delegate(WorkspaceNotificationCard finished, bool opened)
                     {
                         if (ReferenceEquals(notificationCard, finished)) notificationCard = null;
                         DesktopProgram.Emit(new { type = opened ? "notification_opened" : "notification_dismissed",
                             notificationId = finished.Receipt });
-                    }, darkAppearance);
+                    }, darkAppearance, backgroundState);
                 notificationCard = card;
                 card.Present(Handle);
             }
@@ -1227,6 +1232,11 @@ internal sealed class WorkspaceNotificationCard : Form
 
     internal WorkspaceNotificationCard(string notificationId, string notificationKind,
         string title, string message, string summary, Action<WorkspaceNotificationCard, bool> onCompleted, bool dark)
+        : this(notificationId, notificationKind, title, message, summary, onCompleted, dark, "") { }
+
+    internal WorkspaceNotificationCard(string notificationId, string notificationKind,
+        string title, string message, string summary, Action<WorkspaceNotificationCard, bool> onCompleted, bool dark,
+        string backgroundState)
     {
         receipt = notificationId; kind = notificationKind; completed = onCompleted;
         // A legacy caller may omit the summary. Attention cards should still
@@ -1245,9 +1255,13 @@ internal sealed class WorkspaceNotificationCard : Form
         Padding = Padding.Empty;
         DoubleBuffered = true;
         Text = "AX Workspace 알림";
-        AccessibleName = kind == "completed" ? "작업 완료 알림" : kind == "attention" ? "응답 대기 알림" : "작업 확인 알림";
-        AccessibleDescription = title + ". " + (summary.Length > 0 ? summary : message);
-        statusLabel = MakeLabel(kind == "completed" ? "작업 완료" : kind == "attention" ? "응답 대기" : "확인 필요", muted);
+        string status = backgroundState == "completed" ? "백그라운드 작업 완료" : backgroundState == "error" ? "백그라운드 작업 실패"
+            : backgroundState == "cancelled" ? "백그라운드 작업 중단" : kind == "completed" ? "작업 완료" : kind == "attention" ? "응답 대기" : "확인 필요";
+        AccessibleName = backgroundState.Length > 0 ? status + " 알림"
+            : kind == "completed" ? "작업 완료 알림" : kind == "attention" ? "응답 대기 알림" : "작업 확인 알림";
+        AccessibleDescription = title + ". " + (backgroundState.Length > 0 ? message + (summary.Length > 0 ? ". " + summary : "")
+            : summary.Length > 0 ? summary : message);
+        statusLabel = MakeLabel(status, muted);
         titleLabel = MakeLabel(title, ink);
         titleLabel.AutoEllipsis = true;
         titleLabel.AccessibleName = title;
@@ -1256,10 +1270,10 @@ internal sealed class WorkspaceNotificationCard : Form
         summaryLabel.TextAlign = ContentAlignment.TopLeft;
         summaryLabel.Visible = summary.Length > 0;
         summaryLabel.AccessibleName = summary;
-        openButton = new NotificationButton(kind == "completed" ? "결과" : "열기", accent,
+        openButton = new NotificationButton(backgroundState.Length > 0 ? "열기" : kind == "completed" ? "결과" : "열기", accent,
             ActionInk, false);
         closeButton = new NotificationButton("", surface, muted, true);
-        openButton.AccessibleName = kind == "completed" ? "완료된 업무의 결과 보기" : "해당 업무 열기";
+        openButton.AccessibleName = backgroundState.Length > 0 ? "백그라운드 작업의 업무 열기" : kind == "completed" ? "완료된 업무의 결과 보기" : "해당 업무 열기";
         closeButton.AccessibleName = "알림 닫기";
         openButton.Click += delegate { Finish(true); };
         closeButton.Click += delegate { Finish(false); };

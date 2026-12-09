@@ -37,8 +37,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "7fc8437f5fa73c15fee20e3b3769a3fb4d949ef579a10a66e721395bf53ffd1a",
-      "size": 50974
+      "sha256": "04d97efcaeb5d31f6c4aa8480ee024ed3c727b260086e1979e77b4018c1e6191",
+      "size": 51170
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -82,8 +82,8 @@
     },
     {
       "path": "deploy/New-WorkspaceBundle.ps1",
-      "sha256": "f915f47449001292442a89e228f7fbe9f2ccd48c88bb4d4bad82543999064190",
-      "size": 11770
+      "sha256": "6e955a64363d8668820e98117e4417312c233681a2984b4f1881f1ba4b25e2d0",
+      "size": 11815
     },
     {
       "path": "deploy/New-WorkspaceDesktop.ps1",
@@ -127,8 +127,8 @@
     },
     {
       "path": "deploy/Workspace.Desktop.cs",
-      "sha256": "4138dd4740e188558347874eb4aaae1fdf26a8e2daba06a31c43ac8d59d2c9b4",
-      "size": 81053
+      "sha256": "1721d3b1568d45746b674fb6ae9ac67b7f574116c25e6d84a8eac43a68a4ea0b",
+      "size": 82380
     },
     {
       "path": "deploy/Workspace.InstallerSupport.cs",
@@ -172,8 +172,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "364b82378ac887e410a788118532fd9cf64a105f12832b3f1a7c8ad14beda21a",
-      "size": 118666
+      "sha256": "4cfaa5cce7e0aeb0e0d85b09336ad9a304c6e6d87077838952507a1b3f619af7",
+      "size": 120837
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -382,8 +382,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.51.md",
-      "sha256": "259e6c523dfc3f6368c28606e888ca45bd7a34a651cf0009310e9bc1ae8e5bc2",
-      "size": 5195
+      "sha256": "08736b8ced6e1cd59c65609c9e8ed424ccf59bbf9717496ec87ffab4135fd30e",
+      "size": 7363
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1272,8 +1272,8 @@
     },
     {
       "path": "local_app/background_tasks.py",
-      "sha256": "ca5ef3578cdc3e5906d61bb707567b653269afb39d4a77315bc6e6b84d4443bc",
-      "size": 16687
+      "sha256": "beada61b2abc9486666c4d0df6c5f48184e4a589030ba7440133c39bc77d6bf4",
+      "size": 20073
     },
     {
       "path": "local_app/bridge.py",
@@ -1342,8 +1342,8 @@
     },
     {
       "path": "local_app/desktop_notifications.py",
-      "sha256": "0b85d9c343afad747b58c57d715e92450622dee17fc79b0d74a61e3bcd34e9b2",
-      "size": 20408
+      "sha256": "e3cb9ecc62d68af42b6d56cb6d4acb5c90a0dabc8bda07008bf459e1f839e896",
+      "size": 21714
     },
     {
       "path": "local_app/drafts.py",
@@ -1407,8 +1407,8 @@
     },
     {
       "path": "local_app/history.py",
-      "sha256": "fe511118bd0bbf0b949c3632d28aa9a6dc36fb36c3f4387fd596aa9905e876ac",
-      "size": 26342
+      "sha256": "73ff5cbf05a9682f7809096244b7a8f5375641fb27911e9d2ee0edf6aa28d00b",
+      "size": 26979
     },
     {
       "path": "local_app/history_read_window.py",
@@ -1492,8 +1492,8 @@
     },
     {
       "path": "local_app/native_window.py",
-      "sha256": "ad56b26983bb33b0157ae6b02258824cb5565f9473ae2efd96d19401bb0fde9e",
-      "size": 21306
+      "sha256": "c1cbc531d9d7946c053490e467cde6a2e12bcef4fc5cdb9980a842aceba63c50",
+      "size": 21742
     },
     {
       "path": "local_app/owned_process.py",
@@ -1557,8 +1557,8 @@
     },
     {
       "path": "local_app/server.py",
-      "sha256": "1c6bbbc11bcebeeb53bc589c48d8c06d208909c76e2ad7103f51ec4ae61c6a81",
-      "size": 320290
+      "sha256": "e7f61ee7934ced413e5e188658f2b749669036335a3fc0cdc9e07f81cdc44e91",
+      "size": 325861
     },
     {
       "path": "local_app/session_groups.py",
@@ -1672,8 +1672,8 @@
     },
     {
       "path": "local_app/web/app.js",
-      "sha256": "f9921860eca4b55749fd49e2478555e36674acc861218be2efd9c56b6bfbd57c",
-      "size": 253429
+      "sha256": "a46eeeb6df077da2577e96c9eb10f0263cafb2b3463da80b750e77a62e8ff07c",
+      "size": 253724
     },
     {
       "path": "local_app/web/appearance.css",
@@ -1716,14 +1716,19 @@
       "size": 10809
     },
     {
+      "path": "local_app/web/background-receipts.js",
+      "sha256": "0e96141cf1e533ae3c826f6fa4b37344ed606a19a5f9f7868114188b76c70c74",
+      "size": 5807
+    },
+    {
       "path": "local_app/web/background-tasks.css",
       "sha256": "72e70e3a58d5e096e9c7df42381d16c4459be054b70015eba4393a52b9f04753",
       "size": 2315
     },
     {
       "path": "local_app/web/background-tasks.js",
-      "sha256": "48f24684d29afec41249036bd35ff275343816a0ec2d610b167da8e184a3e8e3",
-      "size": 9614
+      "sha256": "623aed0ab7453d9b6cf37b18e1492df6e74c72f116896d310e409a04614595a9",
+      "size": 14770
     },
     {
       "path": "local_app/web/capabilities.js",
@@ -1767,8 +1772,8 @@
     },
     {
       "path": "local_app/web/desktop.js",
-      "sha256": "dbc511df78c650688ceb77414fa599fbf06007481c2049fdc930fd09f8b36126",
-      "size": 16383
+      "sha256": "f18d9bb8045b9e41075e1054f6d7a87a1b86a2396bc72117e568f9ef02bc4508",
+      "size": 16573
     },
     {
       "path": "local_app/web/drafts.js",
@@ -1842,8 +1847,8 @@
     },
     {
       "path": "local_app/web/index.html",
-      "sha256": "ad5e78dd7535ae2f3cb310cf965d28774c6f157816658658a29b7ae4acbd2e41",
-      "size": 124784
+      "sha256": "cb3eebcb40858be94db62f792c6a2109e897ca525dbc92b99536adecf5e9a3c3",
+      "size": 124841
     },
     {
       "path": "local_app/web/inline-controls.js",
@@ -2002,8 +2007,8 @@
     },
     {
       "path": "local_app/web/session-tooltip.js",
-      "sha256": "c4aaadc3c14e8612fbdc2c2076705f9978a8171714f6e3142bbeb4fa78a8d4d8",
-      "size": 5115
+      "sha256": "5665b6a8ef5fe8a33449d3547b9b24a763bc5116da7547996c3cab13e2f8c79c",
+      "size": 4998
     },
     {
       "path": "local_app/web/startup-health.css",
@@ -2192,8 +2197,8 @@
     },
     {
       "path": "scripts/test-lab/check-workspace-bundle.py",
-      "sha256": "de92af607fd3c78a60ac28eb291aa70f5aa235d104fae92c45f14468975fc2e7",
-      "size": 14309
+      "sha256": "34864551b7aec2c0a2b01793971e5fd10797029a693e2dc2eb5d9259d54954d8",
+      "size": 14349
     },
     {
       "path": "scripts/test-lab/check-workspace-transport.py",
@@ -2712,8 +2717,8 @@
     },
     {
       "path": "scripts/test-lab/test-notification-card.cs",
-      "sha256": "f53beee92fb9f6e986167a4462cd4dbbbb6a8bd1a4a232f73708b00efc45ffcf",
-      "size": 41798
+      "sha256": "d752da6800a47a9bf459b75d28366366724e7a1c20cd64b9d56ce0bd59acea8f",
+      "size": 45311
     },
     {
       "path": "scripts/test-lab/test-notification-card.ps1",
@@ -2819,6 +2824,16 @@
       "path": "scripts/test-lab/verify-workspace-background-live.py",
       "sha256": "f7b1ea5de782706ec056b410789070e0d9f86763613a1369516ac8dd72cb8581",
       "size": 5230
+    },
+    {
+      "path": "scripts/test-lab/verify-workspace-background-notifications.cjs",
+      "sha256": "24116171d7369ad904c66b0b94685f1bf676fe2cc58579c8ac67d22c1053959a",
+      "size": 4874
+    },
+    {
+      "path": "scripts/test-lab/verify-workspace-background-receipts.cjs",
+      "sha256": "365cf10325c501a8d890845c0c98abab8b11f15143e5cb01eb6604fe5672906f",
+      "size": 19370
     },
     {
       "path": "scripts/test-lab/verify-workspace-background-tasks.cjs",
@@ -3286,6 +3301,21 @@
       "size": 11995
     },
     {
+      "path": "tests/test_workspace_background_notifications.py",
+      "sha256": "1c12a83d298ae3747f103ca475b275da8ea872fc5ed04b86b52f0e22c7ab343f",
+      "size": 12041
+    },
+    {
+      "path": "tests/test_workspace_background_receipts.py",
+      "sha256": "4d9ad312cf76729f8102fe463ba03d14a9accf970e310ea0cc297195fc0d9679",
+      "size": 15928
+    },
+    {
+      "path": "tests/test_workspace_background_receipts_frontend.py",
+      "sha256": "9396151e83a951fde1da3bb169d0002756315646e38c35d21a5d22f88e79d683",
+      "size": 11000
+    },
+    {
       "path": "tests/test_workspace_background_registry.py",
       "sha256": "b5dea177d7a14d87074835e3cebe8cd240722a5af332b1d4eeaa6a54f54d453f",
       "size": 22948
@@ -3297,8 +3327,8 @@
     },
     {
       "path": "tests/test_workspace_background_tasks_frontend.py",
-      "sha256": "9a2dc1135ac4b3d0ac44d0fe70549033d9573c8743393fb3b5434a98ef532b5b",
-      "size": 6141
+      "sha256": "806d014082e2a3394abba84a2b127db370ef5dc1d636c5b2c0ca515258ceb173",
+      "size": 13781
     },
     {
       "path": "tests/test_workspace_brand_packages.py",
@@ -3317,8 +3347,8 @@
     },
     {
       "path": "tests/test_workspace_bundle_check.py",
-      "sha256": "13d383355bcb2ae41ab45c701d9e9069e6699cdf308496d9d203861c8765cfc9",
-      "size": 10006
+      "sha256": "5dcdc8eab60282e7bfad88b9198a95a3372d7dde519fac508a9f5229c5f11de2",
+      "size": 10082
     },
     {
       "path": "tests/test_workspace_bypass.py",
@@ -3522,8 +3552,8 @@
     },
     {
       "path": "tests/test_workspace_desktop_notifications.py",
-      "sha256": "fca18edbc36908fcf7d77158f6e593d8a1456334798af20534c613b9f0aaf6c7",
-      "size": 31970
+      "sha256": "6323fe632605c50e82fa82c7c8c9b34050accc3c469c39bd68650712b422b60f",
+      "size": 35392
     },
     {
       "path": "tests/test_workspace_desktop_output.py",
@@ -3767,8 +3797,8 @@
     },
     {
       "path": "tests/test_workspace_inbox_frontend.py",
-      "sha256": "626cfeedbbabb0d1b924b93dbf05a0404a229a3a9be7e38b095870669562ab69",
-      "size": 20807
+      "sha256": "af7c6263411beb83ad4919682b109b0827f6dcb8aebcb646c477fa78daa99d94",
+      "size": 22316
     },
     {
       "path": "tests/test_workspace_inline_controls_frontend.py",
@@ -3882,8 +3912,8 @@
     },
     {
       "path": "tests/test_workspace_native_window.py",
-      "sha256": "59951ecc72132708e365e74eec8cfc59e425a780ab4eed68cd5aff5f88a66dfc",
-      "size": 46788
+      "sha256": "070094b1ab384764be1eedd046932de4dbb63b3df2deb744bc034e735fc5ae53",
+      "size": 47562
     },
     {
       "path": "tests/test_workspace_new_task_frontend.py",
@@ -4382,8 +4412,8 @@
     },
     {
       "path": "tests/test_workspace_session_tooltip_frontend.py",
-      "sha256": "796cf468853ed9625029aebc19561fb4e0d12dc13690e615fdfdcf0f1843f1e0",
-      "size": 4790
+      "sha256": "82faae643db2bb7ec29335dea4dd35afbc57707b18b2c92888843b0c3cc1a11d",
+      "size": 5989
     },
     {
       "path": "tests/test_workspace_session_visibility.py",

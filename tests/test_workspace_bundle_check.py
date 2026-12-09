@@ -97,6 +97,7 @@ class WorkspaceBundleCheckTests(unittest.TestCase):
         self.assertIn('local_app/history_read_window.py', self.entries)
         self.assertIn('local_app/session_reconcile.py', self.entries)
         self.assertIn('local_app/web/result-receipts.js', self.entries)
+        self.assertIn('local_app/web/background-receipts.js', self.entries)
         self.assertIn('local_app/web/conversation-nav.js', self.entries)
         self.assertIn('local_app/web/conversation-nav.css', self.entries)
         for relative in ('local_app/extension_tasks.py', 'local_app/llm_usage.py',

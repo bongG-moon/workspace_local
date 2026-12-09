@@ -583,7 +583,7 @@ function listSessionRow(item,container,existing,formats){
   const activity=recent&&!chat?recentWorkActivity(item):item.updated||item.created;
   const unread=globalThis.WorkspaceResultReceipts?.unread(item)===true,waiting=sidebar?(globalThis.WorkspaceAttention?.countFor(item.id)||0):0;
   const opening=pendingSelection?.id===item.id;
-  const fingerprint=JSON.stringify([item.title,item.workspace,item.state,activity,!!item.pinned,item.id===active?.id,opening,unread,waiting,chat,sessionOrderSaving,!!globalThis.WorkspaceSessionGroups?.isSaving(),appClosed,!!boot.sessionOrder?.warning,hidingSessionIds.has(item.id),item.backgroundTasksRevision,globalThis.WorkspaceBackgroundTasks?.records(item)]);
+  const fingerprint=JSON.stringify([item.title,item.workspace,item.state,activity,!!item.pinned,item.id===active?.id,opening,unread,waiting,chat,sessionOrderSaving,!!globalThis.WorkspaceSessionGroups?.isSaving(),appClosed,!!boot.sessionOrder?.warning,hidingSessionIds.has(item.id),item.backgroundTasksRevision,item.backgroundTasksMetadataOnly,item.backgroundUnread,globalThis.WorkspaceBackgroundTasks?.records(item)]);
   if(existing?.sessionFingerprint===fingerprint)return existing;
   if(existing&&pressedListButton?.list===$(container)&&pressedListButton.button===existing.children[1]){
     // Preserve the original text node hit by pointerdown as well as its button.
@@ -602,12 +602,14 @@ function listSessionRow(item,container,existing,formats){
   const title=el("strong",item.title,"session-title");
   if(sidebar){
     const mark=el("span",null,"session-state-mark");mark.setAttribute("aria-hidden","true");
+    const backgroundState=globalThis.WorkspaceBackgroundTasks?.status(item);
     if(opening)mark.append(el("span",status,"session-opening"));
     else if(waiting)mark.append(el("span",String(waiting),"session-attention"));
-    else if(busyStates.has(item.state)||item.state==="error"||unread){const dot=el("span",null,"session-state-dot");dot.dataset.state=busyStates.has(item.state)||item.state==="error"?item.state:"unread";mark.append(dot);}
+    else if(busyStates.has(item.state)||item.state==="error"||unread||backgroundState){const dot=el("span",null,"session-state-dot");dot.dataset.state=busyStates.has(item.state)||item.state==="error"?item.state:backgroundState||"unread";mark.append(dot);}
     const background=globalThis.WorkspaceBackgroundTasks?.badge(item);
     button.replaceChildren(title,...(background?[background]:[]),...(background&&!mark.children.length?[]:[mark]));
-    if(background)button.setAttribute("aria-label",`${item.title} · ${status} · 백그라운드 작업 ${globalThis.WorkspaceBackgroundTasks.count(item)}개 실행 중`);
+    const backgroundSummary=globalThis.WorkspaceBackgroundTasks?.summary(item);
+    if(backgroundSummary)button.setAttribute("aria-label",`${item.title} · ${status} · ${backgroundSummary}`);
     button.title=`${item.title}\n${status} · ${dateLabel}${chat?"":"\n"+item.workspace}`;
   }else if(recent){
     const meta=el("span",`${chat?"일반 대화":basename(item.workspace)} · ${dateLabel}`,"recent-meta"),state=el("span",status,"recent-status");
@@ -1372,7 +1374,7 @@ function revealRequest(card){
   if(!card)return;const sid=active?.id;
   requestAnimationFrame(()=>{if(active?.id===sid&&[...$("requests").children].includes(card)&&!secondaryViewOpen())card.scrollIntoView({block:"nearest",inline:"nearest"});});
 }
-function sessionMetadata(item){reconcileSessionTitle(item);globalThis.WorkspaceBackgroundTasks?.reconcile(item);const metadata={kind:sessionKind(item),runtimeProfile:item.runtimeProfile,stopState:item.stopState,cleanupRetryable:item.cleanupRetryable,connectionStopped:item.connectionStopped,id:item.id,title:item.title,...(item.titleRevision!==undefined?{titleRevision:item.titleRevision}:{}),workspace:item.workspace,connectionState:item.connection?.connected?"live":item.connection?"last-seen":item.connectionState||"unavailable",created:item.created,updated:item.updated,...(item.lastActivityAt!==undefined?{lastActivityAt:item.lastActivityAt}:{}),pinned:item.pinned,state:item.state,artifactCount:item.artifactCount??item.artifacts?.length??0,resultReceipt:item.resultReceipt||null,...(Array.isArray(item.backgroundTasks)?{backgroundTasks:item.backgroundTasks,backgroundTasksRevision:item.backgroundTasksRevision}:{})};return globalThis.WorkspaceResultReceipts?.mergeSession(metadata)||metadata;}
+function sessionMetadata(item){reconcileSessionTitle(item);globalThis.WorkspaceBackgroundTasks?.reconcile(item);const metadata={kind:sessionKind(item),runtimeProfile:item.runtimeProfile,stopState:item.stopState,cleanupRetryable:item.cleanupRetryable,connectionStopped:item.connectionStopped,id:item.id,title:item.title,...(item.titleRevision!==undefined?{titleRevision:item.titleRevision}:{}),workspace:item.workspace,connectionState:item.connection?.connected?"live":item.connection?"last-seen":item.connectionState||"unavailable",created:item.created,updated:item.updated,...(item.lastActivityAt!==undefined?{lastActivityAt:item.lastActivityAt}:{}),pinned:item.pinned,state:item.state,artifactCount:item.artifactCount??item.artifacts?.length??0,resultReceipt:item.resultReceipt||null,...(Array.isArray(item.backgroundTasks)?{backgroundTasks:item.backgroundTasks,backgroundTasksRevision:item.backgroundTasksRevision,backgroundTasksMetadataOnly:item.backgroundTasksMetadataOnly===true,backgroundUnread:item.backgroundUnread}:{})};return globalThis.WorkspaceResultReceipts?.mergeSession(metadata)||metadata;}
 async function refreshSessionMeta(){if(!active)return;const id=active.id;try{const next=await api(`/api/session?id=${encodeURIComponent(id)}`);globalThis.WorkspaceBackgroundTasks?.applySession(next,{render:false});sessions=sessions.map(s=>s.id===id?sessionMetadata(next):s);if(active?.id===id){applyPermissionNotices(next);
       const operation=taskOperations.get(id)?.get("send"),index=pendingUserMessageIndex(next,operation?.pending,operation);
       if(index>=0){const message=next.messages[index];operation.pending.dataset.runId=message.runId;operation.pending.dataset.recoveredRunId=message.runId;operation.message.runId=message.runId;mountRequestRecord(operation.pending);}

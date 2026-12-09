@@ -7,6 +7,7 @@ globalThis.WorkspaceDesktop = (() => {
   const readQueue=new Set();let readCurrent=new Set(), readFeedback=false, readRetry=0, observedViews=new Map(), failedNavigation=null;
   let dataKey="", settingsKey="", listKey="", rows=[], returnFocus=null;
   const PAGE_SIZE=30, labels={completed:"작업 완료",attention:"응답 필요",error:"확인 필요"};
+  const backgroundLabels={completed:"백그라운드 작업 완료",error:"백그라운드 작업 실패",cancelled:"백그라운드 작업 중단"};
   const filters=[["all","전체"],["unread","읽지 않음"],["attention","응답 필요"],["completed","완료"],["error","확인 필요"]];
   const dialog=$("desktop-dialog"), list=$("desktop-items"), tabs=$("desktop-filters"), tabButtons=new Map();
   const matches=(row,scope)=>scope==="all" || (scope==="unread"?!row.read:scope==="attention"?row.pending>0:row.kind===scope);
@@ -28,7 +29,7 @@ globalThis.WorkspaceDesktop = (() => {
         latest.set(item.sessionId,item);
         if(groups.has(item.sessionId))continue;
       }
-      result.push({...item,pending:0,readIds:item.read?[]:[item.id],status:item.kind==="attention"?(waitingKnown?"현재 대기 없음":"응답 상태 확인 중"):labels[item.kind]||"알림"});
+      result.push({...item,pending:0,readIds:item.read?[]:[item.id],status:item.kind==="attention"?(waitingKnown?"현재 대기 없음":"응답 상태 확인 중"):backgroundLabels[item.backgroundState]||labels[item.kind]||"알림"});
     }
     const pending=[];
     for(const [sessionId,group] of groups){

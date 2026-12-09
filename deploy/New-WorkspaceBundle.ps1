@@ -69,6 +69,7 @@ $files = @(
     'local_app\web\startup-health.js', 'local_app\web\startup-health.css',
     'local_app\web\conversation-nav.js', 'local_app\web\conversation-nav.css',
     'local_app\background_tasks.py', 'local_app\web\background-tasks.js', 'local_app\web\background-tasks.css',
+    'local_app\web\background-receipts.js',
     'local_app\web\session-tooltip.js', 'local_app\web\session-tooltip.css',
     'local_app\web\desktop.js', 'local_app\web\session-import.js', 'local_app\web\rendering.js', 'local_app\web\attachments.js', 'local_app\web\workflow.js', 'local_app\web\productivity.js', 'local_app\web\palette.js', 'local_app\web\layout.js', 'local_app\web\productivity.css', 'local_app\web\review.css',
     'docs\WORKSPACE_0.21.0_RICH_CHAT.md',

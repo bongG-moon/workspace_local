@@ -13,8 +13,8 @@ globalThis.WorkspaceSessionTooltip = (() => {
   }
   function hide(){if(timer!==null)clearTimeout(timer);timer=null;described(owner,false);tip.hidden=true;tip.replaceChildren();owner=null;kind=null;}
   function decorate(button,item,{status="",dateLabel=""}={}){
-    const running=globalThis.WorkspaceBackgroundTasks?.running(item)||[];
-    metadata.set(button,{title:field(item.title,2000),workspace:item.kind==="chat"?"":field(item.workspace,4000),status:field(status,300),dateLabel:field(dateLabel,100),background:running.length,description:running.slice(0,3).map(record=>record.description).join("\n")});
+    const background=globalThis.WorkspaceBackgroundTasks;
+    metadata.set(button,{title:field(item.title,2000),workspace:item.kind==="chat"?"":field(item.workspace,4000),status:field(status,300),dateLabel:field(dateLabel,100),background:background?.summary(item)||"",description:background?.details(item)||""});
     button.dataset.sessionTooltip="true";button.removeAttribute("title");
     if(owner===button&&!tip.hidden)show(button,kind);
   }
@@ -23,12 +23,12 @@ globalThis.WorkspaceSessionTooltip = (() => {
     if(!data||!button.isConnected||button===dismissed||document.hidden||appClosed||document.querySelector("dialog[open]"))return hide();
     if(nextKind==="background"&&!data.background)return hide();
     owner=button;kind=nextKind;tip.dataset.kind=kind;tip.replaceChildren();
-    tip.append(el("div",kind==="background"?`백그라운드 작업 ${data.background}개 실행 중`:data.title,"session-tooltip-heading"));
+    tip.append(el("div",kind==="background"?data.background:data.title,"session-tooltip-heading"));
     const sub=kind==="background"?data.description:data.workspace;
     if(sub)tip.append(el("div",sub,"session-tooltip-sub"));
     if(kind==="title"){
       const state=[data.status,data.dateLabel].filter(Boolean).join(" · ");if(state)tip.append(el("div",state,"session-tooltip-sub"));
-      if(data.background)tip.append(el("div",`백그라운드 작업 ${data.background}개 실행 중`,"session-tooltip-status"));
+      if(data.background)tip.append(el("div",data.background,"session-tooltip-status"));
     }
     described(button,true);tip.hidden=false;
     const rect=(button.closest(".session-row")||button).getBoundingClientRect(),bounds=tip.getBoundingClientRect(),margin=12;

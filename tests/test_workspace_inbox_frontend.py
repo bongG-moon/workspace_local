@@ -51,6 +51,24 @@ class WorkspaceInboxFrontendTests(unittest.TestCase):
           assert.equal(active.state,'idle');assert.equal(sessions[1].state,'approval');
         })()""")
 
+    def test_background_labels_keep_existing_filters_and_open_the_original_task(self):
+        self.run_case(r"""(async()=>{
+          active.state='running';
+          const items=[{...receipt('bg-done','B','completed'),backgroundState:'completed',summary:'문서 파싱'},
+            {...receipt('bg-error','B','error'),backgroundState:'error'},
+            {...receipt('bg-cancel','A','error'),backgroundState:'cancelled'},receipt('normal','A','completed')];
+          WorkspaceDesktop.apply(snapshot(items),observed());WorkspaceDesktop.open();
+          assert.match(flatText(cards()[0]),/백그라운드 작업 완료/);assert.match(flatText(cards()[0]),/문서 파싱/);
+          assert.match(flatText(cards()[1]),/백그라운드 작업 실패/);assert.match(flatText(cards()[2]),/백그라운드 작업 중단/);
+          assert.doesNotMatch(flatText(cards()[3]),/백그라운드/);assert.equal(active.state,'running');
+          filter('completed').onclick();assert.equal(cards().length,2);
+          const selected=[];selectSession=async id=>{selected.push(id);return true;};
+          api=async(path,body)=>{calls.push({path,body});return {desktop:snapshot(items.map(row=>row.id==='bg-done'?{...row,read:true}:row))};};
+          await cards()[0].children[0].onclick();assert.deepEqual(selected,['B']);
+          assert.equal(calls[0].body.notificationId,'bg-done');assert.equal(active.state,'running');
+          WorkspaceDesktop.open('error');assert.equal(cards().length,2);
+        })()""")
+
     def test_loading_hidden_modal_and_secondary_views_do_not_auto_read(self):
         self.run_case(r"""(async()=>{
           visibleView();const data=snapshot([receipt('done','A','completed')]);

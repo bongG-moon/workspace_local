@@ -716,12 +716,25 @@ class NativeWindowTests(unittest.TestCase):
         self.assertTrue(self.notify(kind='attention'))
         self.assertEqual(DEFAULT_REQUEST_SUMMARY, self.request_log()[-1]['summary'])
 
+    def test_background_card_transmits_state_and_bounded_description(self):
+        self.host.open()
+        self.assertTrue(self.notify(background_state='completed',
+            summary='문서 파싱 token=glpat-abcdefghijk ' + '가' * 120))
+        request = self.request_log()[-1]
+        self.assertEqual('completed', request['backgroundState'])
+        self.assertEqual('completed', request['kind'])
+        self.assertIn('문서 파싱', request['summary'])
+        self.assertNotIn('glpat-', request['summary'])
+        self.assertLessEqual(len(request['summary']), 100)
+
     def test_card_invalid_inputs_are_rejected_before_any_ipc(self):
         self.host.open()
         for changes in ({'notification_id': 'a' * 63}, {'notification_id': 'A' * 64},
                         {'notification_id': '../' + 'a' * 64}, {'notification_id': []},
                         {'kind': 'other'}, {'kind': []}, {'title': None},
-                        {'message': {}}, {'on_click': None}):
+                        {'message': {}}, {'on_click': None}, {'background_state': []},
+                        {'background_state': 'unknown'}, {'background_state': 'error'},
+                        {'background_state': 'completed', 'kind': 'attention'}):
             with self.subTest(changes=changes):
                 self.assertFalse(self.notify(**changes))
         self.assertFalse(self.requests.exists())

@@ -44,7 +44,7 @@ expected.update({'local_app/input_compatibility.py', 'local_app/web/input-compat
                  'local_app/web/input-compatibility.css', 'docs/REV3_CLICK_COMPATIBILITY_20261202.md'})
 expected.add('local_app/web/focus-navigation.js')
 expected.update({'local_app/web/conversation-nav.js', 'local_app/web/conversation-nav.css'})
-expected.update({'local_app/background_tasks.py', 'local_app/web/background-tasks.js',
+expected.update({'local_app/background_tasks.py', 'local_app/web/background-tasks.js', 'local_app/web/background-receipts.js',
                  'local_app/web/background-tasks.css', 'local_app/web/session-tooltip.js', 'local_app/web/session-tooltip.css'})
 expected.add('local_app/layout_preferences.py')
 expected.update({'local_app/extensions.py', 'local_app/extension_install.py', 'local_app/extension_open_client.py', 'local_app/web/extensions.js', 'local_app/web/extensions.css', 'local_app/web/extension-import.js'})

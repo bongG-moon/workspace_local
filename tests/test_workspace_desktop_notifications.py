@@ -116,6 +116,57 @@ class DesktopNotificationTests(unittest.TestCase):
         self.assertEqual(1, len(self.deliveries))
         self.assertEqual(original['id'], self.center.snapshot()['inbox'][0]['id'])
 
+    def test_background_receipts_keep_fixed_state_and_sanitized_description_after_restart(self):
+        for state, kind, label in (('completed', 'completed', '완료'), ('error', 'error', '실패'), ('cancelled', 'error', '중단')):
+            self.clock += 4
+            row = self.center.publish(self.sid, '원래 업무', kind, 'background:' + state,
+                background_state=state, summary='문서 파싱 token=glpat-abcdefghijk ' + '가' * 120)
+            self.assertEqual('requested', row['delivery'])
+            self.assertEqual(state, row['backgroundState'])
+            self.assertIn('백그라운드 작업이 ' + label, row['message'])
+            self.assertLessEqual(len(row['summary']), 100)
+            self.assertNotIn('glpat-', row['summary'])
+            self.assertEqual(row, self.deliveries[-1][0] | {'delivery': 'requested'})
+        reopened = self.make_center()
+        self.assertIsNone(reopened.warning)
+        self.assertEqual({'completed', 'error', 'cancelled'}, {row['backgroundState'] for row in reopened.snapshot()['inbox']})
+        self.assertTrue(reopened.publish(self.sid, '원래 업무', 'completed', 'background:completed',
+            background_state='completed', summary='새 설명')['duplicate'])
+        self.assertEqual(3, len(self.deliveries))
+
+    def test_background_notices_follow_existing_preferences_and_foreground_policy(self):
+        self.center.configure({'completed': False})
+        row = self.center.publish(self.sid, '업무', 'completed', 'background:disabled', background_state='completed')
+        self.assertEqual('disabled', row['delivery'])
+        self.assertEqual('백그라운드 작업', row['summary'])
+        self.center.configure({'errors': False})
+        for state in ('error', 'cancelled'):
+            row = self.center.publish(self.sid, '업무', 'error', 'background:' + state, background_state=state)
+            self.assertEqual('disabled', row['delivery'])
+        self.center.configure({'completed': True})
+        self.foreground = True
+        row = self.center.publish(self.sid, '업무', 'completed', 'background:viewed', background_state='completed')
+        self.assertEqual('foreground', row['delivery'])
+        self.assertEqual([], self.deliveries)
+        self.assertEqual(4, len(self.center.snapshot()['inbox']))
+
+    def test_invalid_background_notice_pair_never_writes_or_delivers(self):
+        for state, kind in (('running', 'completed'), ('completed', 'error'), ('error', 'completed'),
+                            ('cancelled', 'attention'), (None, 'completed'), ([], 'completed')):
+            with self.subTest(state=state, kind=kind), self.assertRaises(ValueError):
+                self.center.publish(self.sid, '업무', kind, 'bad', background_state=state)
+        self.assertEqual([], self.deliveries)
+        self.assertEqual([], self.center.snapshot()['inbox'])
+
+    def test_corrupt_background_receipt_is_not_accepted_as_normal_completion(self):
+        self.center.publish(self.sid, '업무', 'error', 'cancelled', background_state='cancelled')
+        saved = json.loads(self.center.path.read_text('utf-8'))
+        saved['inbox'][0]['backgroundState'] = 'completed'
+        self.center.path.write_text(json.dumps(saved), encoding='utf-8')
+        reopened = self.make_center()
+        self.assertIsNotNone(reopened.warning)
+        self.assertFalse(reopened.snapshot()['preferences']['enabled'])
+
     def test_concurrent_duplicate_callbacks_request_only_one_banner(self):
         with ThreadPoolExecutor(max_workers=8) as pool:
             values = list(pool.map(lambda _: self.publish(), range(16)))

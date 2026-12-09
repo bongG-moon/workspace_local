@@ -67,6 +67,12 @@ internal static class TestNotificationCard
                 : "작업이 완료됐어요. 클릭하면 결과를 볼 수 있어요.",
             kind == "attention" ? summary : "", completed }, null);
     }
+    private static Form BackgroundCard(string state, bool dark = false, string summary = "70페이지 문서 파싱")
+    {
+        return (Form)Activator.CreateInstance(cardType, Private, null, new object[] {
+            new String('c', 64), state == "completed" ? "completed" : "error", "문서 분석 업무",
+            "백그라운드 작업 상태를 확인해 주세요", summary, completed, dark, state }, null);
+    }
     private static void Arrange(Form card, Rectangle area, uint dpi)
     {
         cardType.GetMethod("Arrange", Private).Invoke(card, new object[] { area, dpi });
@@ -626,10 +632,42 @@ internal static class TestNotificationCard
                     Check(card.BackColor == (SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(248, 249, 253)),
                         "Switching to light failed to restore the original card palette");
                 }
+            foreach (string backgroundState in new[] { "completed", "error", "cancelled" })
+                foreach (bool dark in new[] { false, true })
+                    using (var card = BackgroundCard(backgroundState, dark))
+                    {
+                        string expected = "백그라운드 작업 " + (backgroundState == "completed" ? "완료" : backgroundState == "error" ? "실패" : "중단");
+                        var status = (Label)cardType.GetField("statusLabel", Private).GetValue(card);
+                        var summary = (Label)cardType.GetField("summaryLabel", Private).GetValue(card);
+                        var action = (Button)cardType.GetField("openButton", Private).GetValue(card);
+                        Check(status.Text == expected && card.AccessibleName == expected + " 알림", "Background scope was lost from the card");
+                        Check(summary.Text == "70페이지 문서 파싱" && summary.AccessibleName == summary.Text,
+                            "Background task description was lost from the card");
+                        Check(card.AccessibleDescription.Contains("백그라운드 작업 상태를 확인해 주세요")
+                            && card.AccessibleDescription.Contains(summary.Text), "Background accessible description omitted status or task");
+                        Check(action.AccessibleName == "백그라운드 작업의 업무 열기", "Background open action claims foreground completion");
+                        Check(!card.ShowInTaskbar && !card.TopMost
+                            && (bool)cardType.GetProperty("ShowWithoutActivation", Private).GetValue(card, null),
+                            "Background card changed passive window behavior");
+                        foreach (uint dpi in new uint[] { 96, 120, 144, 192 })
+                        {
+                            Arrange(card, new Rectangle(0, 0, 1280, 720), dpi);
+                            CompactLayout(card, dpi); GrayscaleText(card);
+                            using (var graphics = status.CreateGraphics())
+                                Check(graphics.MeasureString(status.Text, status.Font).Width <= status.Width, "Background status is clipped");
+                            Render(card, Path.Combine(output, (dark ? "dark-" : "light-") + "background-" + backgroundState + "-" + dpi + ".png"));
+                        }
+                    }
+            using (var card = BackgroundCard("completed", false, ""))
+            {
+                Arrange(card, new Rectangle(0, 0, 1280, 720), 96);
+                CompactLayout(card, 96);
+            }
+            foreach (string backgroundState in new[] { "", "completed", "error", "cancelled" })
             foreach (bool clickOpen in new[] { true, false })
             {
                 opened = dismissed = 0;
-                using (var card = Card("attention"))
+                using (var card = backgroundState.Length == 0 ? Card("attention") : BackgroundCard(backgroundState))
                 {
                     Arrange(card, new Rectangle(0, 0, 1280, 720), 96);
                     AccessibleObject selectedAction = null;
@@ -654,7 +692,7 @@ internal static class TestNotificationCard
             IntPtr process = ownProcess.Handle;
             int gdiBefore = GetGuiResources(process, 0), userBefore = GetGuiResources(process, 1);
             for (int index = 0; index < 64; index++)
-                using (var card = Card("completed"))
+                using (var card = index % 2 == 0 ? Card("completed") : BackgroundCard("completed"))
                 {
                     Arrange(card, new Rectangle(0, 0, 1280, 720), 144);
                     card.CreateControl();
@@ -668,6 +706,7 @@ internal static class TestNotificationCard
             Console.WriteLine("PASS: input validation; full Hangul private fonts (actual 400/600 weights and different rendered weight); 3 compact card kinds and request/fallback/long summaries x 4 DPIs; grayscale antialiased text without colored fringes; dark-gray bounded summary below title; negative/short work areas; uniform 10-DIP region without legacy shadow or native non-client frame; non-activation styles; accessible open/close exactly once; 64 dispose cycles.");
             Console.WriteLine("GDI {0}->{1}; USER {2}->{3}. Rendered cards: {4}", gdiBefore, gdiAfter, userBefore, userAfter, output);
             Console.WriteLine("PASS: initial dark cards; 3 dark card kinds x 4 DPIs; palette round-trip without timer/font recreation; high-contrast precedence.");
+            Console.WriteLine("PASS: 3 background terminal states x light/dark x 4 DPIs; full status/description/accessibility; empty summary layout; original and background open/dismiss exactly once; mixed normal/background resource cycles.");
             Console.WriteLine("Available DWM assertions (of 12 HWND/DPI samples): NC={0}; corners={1}; border={2}.", nativeNcChecks, nativeCornerChecks, nativeBorderChecks);
             return 0;
         }

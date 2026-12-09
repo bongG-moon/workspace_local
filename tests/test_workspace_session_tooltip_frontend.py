@@ -88,6 +88,20 @@ class SessionTooltipFrontendTests(unittest.TestCase):
           assert.equal(button.getAttribute('aria-describedby'),'existing-help');
         """)
 
+    def test_mixed_background_status_tooltip_keeps_full_title_and_is_only_a_hint(self):
+        self.run_case("""
+          let reads=0;globalThis.WorkspaceBackgroundTasks={summary:()=> '백그라운드 작업 1개 실행 중 / 백그라운드 완료 2개 미확인 / 백그라운드 실패/중단 1개 미확인',
+            details:()=> '백그라운드 실행 중: 자료 처리\\n백그라운드 완료: 문서 파싱\\n백그라운드 실패: 결과 저장'};
+          globalThis.WorkspaceBackgroundReceipts={changed:()=>reads++};
+          WorkspaceSessionTooltip.decorate(button,{title:'긴 업무 제목 전체 이름',workspace:'C:/test'},{status:'진행 중'});
+          handlers.focusin({target:button});flushTimers();
+          assert.equal(tip.children[0].textContent,'긴 업무 제목 전체 이름');
+          assert.match(tip.children.at(-1).textContent,/완료 2개 미확인/);
+          handlers.focusout({target:button});button.isBadge=true;handlers.pointerover(move);flushTimers();
+          assert.match(tip.children[0].textContent,/실패\\/중단 1개 미확인/);
+          assert.match(tip.children[1].textContent,/문서 파싱/);assert.equal(reads,0);
+        """)
+
 
 if __name__ == "__main__":
     unittest.main()

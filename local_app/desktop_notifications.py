@@ -26,6 +26,13 @@ MESSAGES = {
     'attention': '승인 또는 답변이 필요해요. 클릭하면 해당 업무를 열어요.',
     'error': '작업 상태를 확인해 주세요. 클릭하면 해당 업무를 열어요.',
 }
+BACKGROUND_MESSAGES = {
+    'completed': '백그라운드 작업이 완료됐어요. 클릭하면 해당 업무를 열어요.',
+    'error': '백그라운드 작업이 실패했어요. 클릭하면 해당 업무를 열어요.',
+    'cancelled': '백그라운드 작업이 중단됐어요. 클릭하면 해당 업무를 열어요.',
+}
+BACKGROUND_KINDS = {'completed': 'completed', 'error': 'error', 'cancelled': 'error'}
+DEFAULT_BACKGROUND_SUMMARY = '백그라운드 작업'
 DELIVERY = {'disabled', 'foreground', 'cooldown', 'queued', 'unavailable', 'requested'}
 MAX_INBOX, MAX_SEEN = 50, 256
 MAX_DEFER_SECONDS = 60.0
@@ -102,10 +109,14 @@ class DesktopNotifications:
         ids = set()
         for row in value['inbox']:
             required = {'id', 'sessionId', 'title', 'kind', 'message', 'createdAt', 'read', 'delivery'}
-            if (not isinstance(row, dict) or not required.issubset(row) or set(row) - required - {'summary'}
+            if (not isinstance(row, dict) or not required.issubset(row) or set(row) - required - {'summary', 'backgroundState'}
                     or not _identifier(row['id']) or row['id'] in ids
                     or str(uuid.UUID(row['sessionId'])) != row['sessionId']
-                    or row['kind'] not in MESSAGES or row['message'] != MESSAGES[row['kind']]
+                    or row['kind'] not in MESSAGES
+                    or ('backgroundState' in row and (not isinstance(row['backgroundState'], str)
+                        or BACKGROUND_KINDS.get(row['backgroundState']) != row['kind']))
+                    or row['message'] != (BACKGROUND_MESSAGES[row['backgroundState']]
+                        if 'backgroundState' in row else MESSAGES[row['kind']])
                     or not isinstance(row['title'], str) or row['title'] != _title(row['title'])
                     or ('summary' in row and (not isinstance(row['summary'], str)
                                             or row['summary'] != clean_summary(row['summary'])))
@@ -327,7 +338,10 @@ class DesktopNotifications:
                 self._finish_attempt(row, token, 'unavailable')
             self._save()
 
-    def publish(self, session_id, title, kind, event_id, *, summary=''):
+    def publish(self, session_id, title, kind, event_id, *, summary='', background_state=''):
+        if (not isinstance(background_state, str) or background_state and
+                BACKGROUND_KINDS.get(background_state) != kind):
+            raise ValueError('백그라운드 알림 상태를 확인해 주세요.')
         key = notification_id(session_id, kind, event_id)
         # A server hook may acquire the app lock. Never hold our lock across it.
         foreground = False
@@ -353,9 +367,13 @@ class DesktopNotifications:
             else:
                 delivery = 'unavailable'
             row = {'id': key, 'sessionId': session_id, 'title': _title(title), 'kind': kind,
-                   'message': MESSAGES[kind], 'createdAt': self.clock(), 'read': False, 'delivery': delivery}
+                   'message': BACKGROUND_MESSAGES[background_state] if background_state else MESSAGES[kind],
+                   'createdAt': self.clock(), 'read': False, 'delivery': delivery}
             if kind == 'attention':
                 row['summary'] = clean_summary(summary, DEFAULT_REQUEST_SUMMARY)
+            if background_state:
+                row['backgroundState'] = background_state
+                row['summary'] = clean_summary(summary, DEFAULT_BACKGROUND_SUMMARY)
             self.data['seen'] = [*self.data['seen'], key][-MAX_SEEN:]
             self.data['inbox'] = [*self.data['inbox'], row][-MAX_INBOX:]
             self._save()  # Record before asking Windows; restart never replays it.
