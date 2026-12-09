@@ -599,4 +599,11 @@ class ProjectPreviewManager:
                 lease.revoked.set()
             self._leases.clear()
 
+    def close_owner(self, owner):
+        """Revoke one task's old folder capabilities after an explicit reconnect."""
+        with self._lock:
+            for token, lease in tuple(self._leases.items()):
+                if lease.owner == owner:
+                    self._leases.pop(token).revoked.set()
+
     close_all_previews = close_all

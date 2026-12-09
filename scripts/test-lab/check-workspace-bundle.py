@@ -47,6 +47,8 @@ expected.update({'local_app/web/conversation-nav.js', 'local_app/web/conversatio
 expected.update({'local_app/background_tasks.py', 'local_app/web/background-tasks.js', 'local_app/web/background-receipts.js',
                  'local_app/web/background-tasks.css', 'local_app/web/session-tooltip.js', 'local_app/web/session-tooltip.css'})
 expected.add('local_app/layout_preferences.py')
+expected.update({'local_app/workspace_recovery.py', 'local_app/web/workspace-recovery.js',
+                 'local_app/web/workspace-recovery.css'})
 expected.update({'local_app/extensions.py', 'local_app/extension_install.py', 'local_app/extension_open_client.py', 'local_app/web/extensions.js', 'local_app/web/extensions.css', 'local_app/web/extension-import.js'})
 expected.update({'local_app/build_identity.py', 'local_app/workspace_preferences.py'})
 expected.update({'local_app/extension_tasks.py', 'local_app/llm_usage.py', 'local_app/llm_usage_config.py',

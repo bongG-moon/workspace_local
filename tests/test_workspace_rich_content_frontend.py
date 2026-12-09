@@ -249,6 +249,48 @@ class WorkspaceRichContentFrontendTests(unittest.TestCase):
           observers[0].trigger(false);assert.equal(tag(parent,'img').length,0);
         })()""")
 
+    def test_reconnected_history_never_rebinds_relative_links_even_at_same_path(self):
+        self.run_case(r"""(async()=>{
+          for(const workspace of ['C:/new','C:/work']){
+            const options={sessionId:'A',workspace,workspaceDetached:true};
+            R.render(parent,'[보고서](report.md) [상위 파일](../report.csv) ![그림](chart.png)',options);
+            assert.equal(cls(parent,'rich-file-unavailable').length,3);
+            assert.equal(tag(parent,'button').length,0);assert.equal(tag(parent,'img').length,0);
+            assert.equal(observers.length,0);assert.equal(apiCalls.length,0);
+            assert.match(parent.textContent,/이전 폴더 파일/);
+            assert.ok(cls(parent,'rich-file-unavailable').every(n=>!n.onclick));
+            // New messages use the new folder, including a recreated same-name folder.
+            R.render(parent,'[보고서](report.md)',{sessionId:'A',workspace});
+            assert.equal(cls(parent,'rich-file-unavailable').length,0);
+            await cls(parent,'rich-file-link')[0].onclick();
+            assert.equal(opens.at(-1),workspace+'/report.md');
+          }
+        })()""")
+
+    def test_reconnected_history_keeps_web_and_absolute_file_destinations(self):
+        self.run_case(r"""(async()=>{
+          R.render(parent,'[웹](https://example.com/report) ![외부 그림](https://example.com/a.png) [원본](C:/old/report.md) [다른 원본](/old/report.csv)',
+            {sessionId:'A',workspace:'C:/new',workspaceDetached:true});
+          assert.equal(cls(parent,'rich-file-unavailable').length,0);
+          assert.equal(tag(parent,'a').length,2);assert.equal(cls(parent,'rich-file-link').length,2);
+          for(const link of cls(parent,'rich-file-link'))await link.onclick();
+          assert.equal(opens.join('|'),'C:/old/report.md|/old/report.csv');
+          assert.equal(apiCalls.length,0);
+        })()""")
+
+    def test_reconnected_history_file_chips_skip_relative_images_and_actions(self):
+        self.run_case(r"""(async()=>{
+          const actions=[];
+          R.files(parent,['report.md',{path:'chart.png'},'C:/old/report.csv'],{
+            sessionId:'A',workspace:'C:/new',workspaceDetached:true,
+            fileAction:path=>{actions.push(path);return new Element('button');}
+          });
+          assert.equal(cls(parent,'rich-file-unavailable').length,2);
+          assert.equal(cls(parent,'rich-image').length,0);assert.equal(observers.length,0);
+          assert.deepEqual(actions,['C:/old/report.csv']);assert.equal(apiCalls.length,0);
+          await cls(parent,'rich-file-chip')[0].onclick();assert.equal(opens.join('|'),'C:/old/report.csv');
+        })()""")
+
     def test_images_bound_requests_and_mounted_data_and_reset_releases_sources(self):
         self.run_case(r"""(async()=>{
           R.files(parent,Array.from({length:8},(_,i)=>'chart'+i+'.png'),{sessionId:'A'});

@@ -22,6 +22,16 @@ globalThis.WorkspaceRichContent = (() => {
     return path;
   }
   function safeUrl(raw) {try {const url=new URL(raw);return ["https:","http:"].includes(url.protocol)?url.href:null;}catch(_){return null;}}
+  function detachedRelativeFile(raw, options) {
+    if(options.workspaceDetached!==true)return false;
+    const path=localPath(raw);
+    return !!path&&!/^(?:[a-z]:[\\/]|\/)/i.test(path);
+  }
+  function unavailableFile(parent, label) {
+    const node=make("span",`${label} (이전 폴더 파일)`,"rich-file-unavailable");
+    node.title="업무 폴더를 다시 연결하기 전의 파일입니다. 자료에서 원본 파일을 직접 선택해 주세요.";
+    parent.append(node);return label;
+  }
   function context(options={}) {return {...options,sessionId:options.sessionId||(typeof active!=="undefined"?active?.id:null),workspace:options.workspace||(typeof active!=="undefined"?active?.workspace:"")||""};}
   function openFile(path, options) {
     if(!sessionIsCurrent(options.sessionId))return;
@@ -47,6 +57,9 @@ globalThis.WorkspaceRichContent = (() => {
       if(match[1]){parent.append(make("code",match[2],"rich-inline-code"));plain.push(match[2]);continue;}
       if(match[3]){const strong=make("strong");plain.push(appendInline(strong,match[3],options,depth+1));parent.append(strong);continue;}
       const destination=match[6].replace(/^<|>$/g,""), remote=safeUrl(destination);
+      // Old results keep their original folder identity even when a missing
+      // directory is recreated at the same path. Never rebind relative links.
+      if(detachedRelativeFile(destination,options)){plain.push(unavailableFile(parent,match[5]||nameOf(destination)));continue;}
       if(match[4]) {
         if(remote){const label=match[5]||"외부 이미지 보기",link=make("a",null,"rich-external-image");link.append(linkIcon("globe"),document.createTextNode(label));link.href=remote;link.target="_blank";link.rel="noopener noreferrer";link.title="클릭하면 외부 브라우저에서 엽니다";parent.append(link);plain.push(label);}
         else {const path=localPath(destination,options.workspace);if(path)plain.push(image(parent,path,match[5],options));else {parent.append(document.createTextNode(match[0]));plain.push(match[0]);}}
@@ -514,6 +527,7 @@ globalThis.WorkspaceRichContent = (() => {
   function files(parent,paths,options={}) {
     options=context(options);prune();const wrap=make("div",null,"rich-files"),unique=[...new Set((paths||[]).map(item=>typeof item==="string"?item:item?.path).filter(Boolean))];
     for(const raw of unique.slice(0,24)){
+      if(detachedRelativeFile(raw,options)){unavailableFile(wrap,nameOf(raw));continue;}
       const path=localPath(raw,options.workspace);if(!path)continue;
       const action=options.fileAction?.(path),row=action?make("div",null,"rich-file-with-action"):wrap;
       if(/\.(?:png|jpe?g|webp)$/i.test(path))image(row,path,"",options);else fileChip(row,path,options);

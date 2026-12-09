@@ -22,7 +22,7 @@ MAX_SESSIONS = 500
 MAX_ARCHIVED_SESSIONS = 10000
 MAX_STORED_SESSIONS = MAX_SESSIONS + MAX_ARCHIVED_SESSIONS
 MAX_ARTIFACTS = 100
-INDEX_METADATA = ('lastRunId', 'pendingRunId', 'artifactObservation', 'branch', 'importedConfigRoot', 'choice', 'verification', 'resultReceipt', 'titleSource', 'titleRevision', 'lastActivityAt', 'backgroundUnread')
+INDEX_METADATA = ('lastRunId', 'pendingRunId', 'artifactObservation', 'branch', 'importedConfigRoot', 'choice', 'verification', 'resultReceipt', 'titleSource', 'titleRevision', 'lastActivityAt', 'backgroundUnread', 'workspaceRecovery')
 
 
 def last_activity_at(item):
@@ -156,6 +156,8 @@ def row(item):
         if not isinstance(message, dict) or message.get('role') not in {'user','assistant'} or not isinstance(message.get('text'),str):
             raise ValueError('대화 메시지를 확인하지 못했습니다.')
         clean = {'role':message['role'], 'text':message['text'][:100000]}
+        if message.get('workspaceDetached') is True:
+            clean['workspaceDetached'] = True
         if message['role'] == 'assistant' and message.get('backgroundReply') is True:
             clean['backgroundReply'] = True
         created_at = message.get('createdAt')
@@ -256,6 +258,9 @@ def row(item):
     if 'branch' in item:
         from .conversation_fork import normalize_branch
         result['branch'] = normalize_branch(item['branch'])
+    if 'workspaceRecovery' in item:
+        from .workspace_recovery import normalize as normalize_recovery
+        result['workspaceRecovery'] = normalize_recovery(item['workspaceRecovery'], item['workspace'])
     imported = item.get('importedConfigRoot')
     if isinstance(imported, str) and 0 < len(imported) <= 8192 and Path(imported).is_absolute():
         result['importedConfigRoot'] = imported

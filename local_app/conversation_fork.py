@@ -170,7 +170,10 @@ def prepare_fork(parent, info, config_root):
     return {'id': str(uuid.uuid4()), 'sessionId': None, 'title': _fork_title(title, 1),
             'workspace': record['workspace'], 'created': created, 'updated': created,
             'pinned': False, 'trusted': False, 'importedConfigRoot': str(root),
-            'messages': [{'role': message['role'], 'text': message['text']} for message in record['messages']],
+            'messages': [{'role': message['role'], 'text': message['text'],
+                          **({'workspaceDetached': True} if ('workspaceRecovery' in parent
+                              or any(row.get('workspaceDetached') is True for row in parent.get('messages', []))) else {})}
+                         for message in record['messages']],
             'branch': {'sourceTaskId': source_task, 'sourceSessionId': source_id, 'childSessionId': target_id,
                        'sourceTitle': title, 'sourceFingerprint': after, 'configRoot': str(root),
                        'createdAt': created, 'scope': 'latest', 'status': 'pending'}}

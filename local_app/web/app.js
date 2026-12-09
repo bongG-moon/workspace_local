@@ -264,6 +264,7 @@ function restoreConnectionError(item){
   else error(item?.displayError||"",null,item?.displayFailure?.code,item?.displayFailure?.diagnostic);
 }
 function error(text,kind=null,code=null,diagnostic=null){
+  if(code==="workspace_missing")globalThis.WorkspaceRecovery?.failure({code},active?.id);
   stopNoticeOwner=kind==="stop"?active?.id:null;
   globalThis.WorkspaceErrorHelp?.update(text,code,active?.id,diagnostic);
   $("error-message").textContent=text||"";$("error-banner").hidden=!text||appClosed;$("recovery-actions").hidden=!text||appClosed;
@@ -758,8 +759,8 @@ function renderAllSessions(){
 }
 // Untrusted model text becomes text nodes only, never HTML or remote content.
 function inlineText(parent,text){const pattern=/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;let pos=0;for(const match of text.matchAll(pattern)){parent.append(document.createTextNode(text.slice(pos,match.index)));const code=match[0][0]==="`";parent.append(el(code?"code":"strong",match[0].slice(code?1:2,code?-1:-2)));pos=match.index+match[0].length;}parent.append(document.createTextNode(text.slice(pos)));}
-function renderText(parent,text){
-  if(globalThis.WorkspaceRichContent?.render(parent,text,{sessionId:active?.id,workspace:active?.workspace}))return;
+function renderText(parent,text,options={}){
+  if(globalThis.WorkspaceRichContent?.render(parent,text,{sessionId:active?.id,workspace:active?.workspace,workspaceDetached:options.workspaceDetached===true}))return;
   parent.replaceChildren();const lines=String(text||"").split(/\r?\n/),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());let i=0;
   while(i<lines.length){const line=lines[i];if(!line.trim()){i++;continue;}
     if(/^```/.test(line)){const pre=el("pre"),code=el("code");i++;const block=[];while(i<lines.length&&!/^```/.test(lines[i]))block.push(lines[i++]);code.textContent=block.join("\n");pre.append(code);parent.append(pre);if(i<lines.length)i++;continue;}
@@ -776,14 +777,14 @@ function messageTruncation(article,truncated){
   if(truncated&&!note){note=el("small","긴 답변의 앞부분만 표시해요. 이 화면의 표시 제한은 Claude 대화 기록을 변경하지 않아요.","message-interrupted message-truncated");article.append(note);}
   else if(!truncated)note?.remove();
 }
-function renderBoundedMessageText(body,text,role){
-  if(globalThis.WorkspaceRichContent?.render(body,text,{sessionId:active?.id,workspace:active?.workspace,role}))return;
+function renderBoundedMessageText(body,text,role,options={}){
+  if(globalThis.WorkspaceRichContent?.render(body,text,{sessionId:active?.id,workspace:active?.workspace,role,workspaceDetached:options.workspaceDetached===true}))return;
   // Markup-dense responses stay plain text. This avoids creating tens
   // of thousands of table/list/inline nodes from a bounded but pathological reply.
   let marks=0;const pattern=/\n|\||\*\*|`/g;while(marks<=600&&pattern.exec(text))marks++;
   body.setAttribute("style",marks>600?"white-space:pre-wrap":"");
   body.textContent="";
-  if(marks>600){body.replaceChildren();body.textContent=text;}else renderText(body,text);
+  if(marks>600){body.replaceChildren();body.textContent=text;}else renderText(body,text,options);
 }
 function boundConversation(keep,updateHistory=true){
   const conversation=$("conversation"),articles=[...conversation.children].filter(node=>node.classList.contains("message"));
@@ -887,9 +888,10 @@ function mountMessage(message){
   const recordReading=requestReadingAnchor();
   if(!message.backgroundReply&&!message.background)globalThis.WorkspaceStream?.finish(message);
   const raw=String(message.text||""),text=raw.slice(0,MESSAGE_TEXT_LIMIT),truncated=!!message.uiTruncated||raw.length>MESSAGE_TEXT_LIMIT;
+  const messageOptions={workspaceDetached:message.workspaceDetached===true};
   const sk=streamKey(message),existing=message.messageId&&!message.backgroundReply&&!message.background?streaming.get(sk):null;
-  if(existing){renderBoundedMessageText(existing.querySelector(".message-body"),text,message.role);existing.classList.remove("streaming");delete existing.dataset.streamText;delete existing.dataset.streamTruncated;existing.dataset.messageSize=String(text.length);if(message.runId)existing.dataset.runId=message.runId;streaming.delete(sk);messageTruncation(existing,truncated);messageObservedAt(existing,message);mountRequestRecord(existing);restoreRequestReadingAnchor(recordReading);return existing;}
-  const article=el("article",null,`message ${message.role}`),fileText=Array.isArray(message.files)?message.files.slice(0,12).map(basename).join(" · "):"";article.dataset.messageSize=String(text.length+fileText.length);const label=el("div",message.role==="user"?"나":"AX Workspace","message-label");if(message.backgroundReply||message.background)label.append(el("span","백그라운드 작업 결과","message-external-source"));if(message.source==="claude")label.append(el("span","다른 곳에서 이어 쓴 대화","message-external-source"));article.append(label);const body=el("div",null,"message-body");if(message.role!=="user" || !globalThis.WorkspaceRowDrafts?.renderSent?.(body,text))renderBoundedMessageText(body,text,message.role);article.append(body);if(fileText){if(globalThis.WorkspaceRichContent&&!message.pending)WorkspaceRichContent.files(article,message.files,{sessionId:active?.id,workspace:active?.workspace});else article.append(el("div",fileText,"message-files"));}if(message.role==="user"){renderAttachmentReads(article,message.attachmentReads);article.dataset.navPreview=(text.slice(0,120).replace(/\s+/g," ").trim()||fileText||"첨부 자료 요청").slice(0,120);}article.dataset.runId=message.runId||"";messageTruncation(article,truncated);appendRequestMessage(article);mountRequestRecord(article);messageObservedAt(article,message);restoreRequestReadingAnchor(recordReading);return article;
+  if(existing){renderBoundedMessageText(existing.querySelector(".message-body"),text,message.role,messageOptions);existing.classList.remove("streaming");delete existing.dataset.streamText;delete existing.dataset.streamTruncated;existing.dataset.messageSize=String(text.length);if(message.runId)existing.dataset.runId=message.runId;streaming.delete(sk);messageTruncation(existing,truncated);messageObservedAt(existing,message);mountRequestRecord(existing);restoreRequestReadingAnchor(recordReading);return existing;}
+  const article=el("article",null,`message ${message.role}`),fileText=Array.isArray(message.files)?message.files.slice(0,12).map(basename).join(" · "):"";article.dataset.messageSize=String(text.length+fileText.length);const label=el("div",message.role==="user"?"나":"AX Workspace","message-label");if(message.backgroundReply||message.background)label.append(el("span","백그라운드 작업 결과","message-external-source"));if(message.source==="claude")label.append(el("span","다른 곳에서 이어 쓴 대화","message-external-source"));article.append(label);const body=el("div",null,"message-body");if(message.role!=="user" || !globalThis.WorkspaceRowDrafts?.renderSent?.(body,text))renderBoundedMessageText(body,text,message.role,messageOptions);article.append(body);if(fileText){if(globalThis.WorkspaceRichContent&&!message.pending)WorkspaceRichContent.files(article,message.files,{sessionId:active?.id,workspace:active?.workspace,...messageOptions});else article.append(el("div",fileText,"message-files"));}if(message.role==="user"){renderAttachmentReads(article,message.attachmentReads);article.dataset.navPreview=(text.slice(0,120).replace(/\s+/g," ").trim()||fileText||"첨부 자료 요청").slice(0,120);}article.dataset.runId=message.runId||"";messageTruncation(article,truncated);appendRequestMessage(article);mountRequestRecord(article);messageObservedAt(article,message);restoreRequestReadingAnchor(recordReading);return article;
 }
 function renderMessage(message){
   const article=mountMessage(message);
@@ -1141,13 +1143,14 @@ async function selectSession(id,{keepDraft=false,canActivate=null}={}){
   if(appClosed)return false;
   if(hiddenSessionIds.has(id))throw new Error("업무 목록에서 삭제한 항목입니다. 기존 세션 활용하기에서 다시 불러올 수 있어요.");
   if(hidingSessionIds.has(id))throw new Error("업무 목록을 정리하고 있습니다. 잠시 기다려 주세요.");
+  globalThis.WorkspaceRecovery?.reset();
   if(!keepDraft)saveDraft();const ticket=++selectionGeneration,receiptView=pendingSelection?.receiptView||globalThis.WorkspaceResultReceipts?.reset();cancelFileRefreshes();if(pollController)pollController.abort();
   const resumeCurrent=()=>{if(ticket===selectionGeneration&&active&&!appClosed){globalThis.WorkspaceResultReceipts?.resume(receiptView);pollController=new AbortController();poll(active.id,active.seq||0,pollController.signal);}};
   pendingSelection?.controller.abort();
   const request={id,receiptView,controller:new AbortController()};closePreview();setPendingSelection(request);renderSessions();
   let item;
   try{item=await api(`/api/session?id=${encodeURIComponent(id)}`,undefined,request.controller.signal);}catch(e){
-    if(ticket!==selectionGeneration)return false;setPendingSelection(null);renderSessions();resumeCurrent();throw e;
+    if(ticket!==selectionGeneration)return false;setPendingSelection(null);renderSessions();resumeCurrent();globalThis.WorkspaceRecovery?.selected();throw e;
   }
   if(pendingSelection===request)setPendingSelection(null);
   if(ticket!==selectionGeneration||appClosed)return false;
@@ -1170,9 +1173,9 @@ async function selectSession(id,{keepDraft=false,canActivate=null}={}){
   if(pendingSend?.pending&&acknowledged<0)$("conversation").append(pendingSend.pending);
   globalThis.WorkspaceExecutionView?.restore(active.executions,active.artifacts,active.observedChanges);globalThis.WorkspaceToolActivity?.restore(active.toolActivity,active.runActivity);globalThis.WorkspaceBackgroundTasks?.restore();globalThis.WorkspaceRequestTiming?.restore(active.messages);syncRequestRecords();(active.requests||[]).forEach(renderRequest);$("welcome").hidden=true;$("conversation").hidden=false;if(!active.handoff&&!active.messages.length&&!active.toolActivity?.length&&!pendingSend?.pending)$("conversation").append(el("p",isGeneralChat()?"대화가 준비됐어요. 질문하거나 자료를 첨부해 주세요.":"업무 공간이 준비됐어요. 자료를 선택하거나 바로 요청해 보세요.","conversation-empty"));
   if(readingTop!==null)$("work-area").scrollTop=readingTop;
-  globalThis.WorkspaceResultReceipts?.viewReady();taskHeader();startSessionSyncProbe();markViewTransition("task-view");if(!keepDraft)restoreDraft(id);globalThis.WorkspaceDraftPersistence?.changed(id);renderConnection(active.connection);setStatus(active.state);renderSessions();refreshInspector();globalThis.WorkspaceStream?.changed();globalThis.WorkspaceWorkflow?.refresh();revealRequest($("requests").children[0]);globalThis.WorkspaceDesktop?.viewed();pollController=new AbortController();poll(id,active.seq||0,pollController.signal);return true;
+  globalThis.WorkspaceResultReceipts?.viewReady();taskHeader();startSessionSyncProbe();markViewTransition("task-view");if(!keepDraft)restoreDraft(id);globalThis.WorkspaceDraftPersistence?.changed(id);renderConnection(active.connection);setStatus(active.state);renderSessions();refreshInspector();globalThis.WorkspaceStream?.changed();globalThis.WorkspaceWorkflow?.refresh();revealRequest($("requests").children[0]);globalThis.WorkspaceDesktop?.viewed();pollController=new AbortController();poll(id,active.seq||0,pollController.signal);globalThis.WorkspaceRecovery?.selected();return true;
 }
-function showHome(clear=false){if(appClosed)return;if(pendingSelection){pendingSelection.controller.abort();setPendingSelection(null);}globalThis.WorkspaceRichContent?.reset();globalThis.WorkspaceExecutionView?.reset();globalThis.WorkspaceRequestTiming?.reset();globalThis.WorkspaceToolActivity?.reset();globalThis.WorkspaceBackgroundTasks?.reset();globalThis.WorkspaceProgressView?.reset();globalThis.WorkspaceCapabilities?.close();globalThis.WorkspaceExtensions?.close();globalThis.WorkspaceComposer?.contextChanged();globalThis.WorkspaceStream?.reset();globalThis.WorkspaceProductivityActions?.contextChanged();globalThis.WorkspaceWorkflow?.contextChanged();closePreview();saveDraft();selectionGeneration++;cancelFileRefreshes();if(pollController)pollController.abort();active=null;startSessionSyncProbe();syncTaskOperations();started=null;streaming.clear();if(clear)drafts.delete(homeDraftKey());restoreDraft(homeDraftKey());globalThis.WorkspaceDraftPersistence?.changed(homeDraftKey());$("welcome").hidden=false;$("conversation").hidden=true;$("requests").replaceChildren();$("files").replaceChildren();$("file-count").textContent="0";$("results-list").replaceChildren();$("result-count").textContent="0";$("empty-results").hidden=false;taskHeader();restoreConnectionError(null);setStatus("idle");renderConnection(null);renderSessions();markViewTransition("welcome");}
+function showHome(clear=false){if(appClosed)return;globalThis.WorkspaceRecovery?.reset();if(pendingSelection){pendingSelection.controller.abort();setPendingSelection(null);}globalThis.WorkspaceRichContent?.reset();globalThis.WorkspaceExecutionView?.reset();globalThis.WorkspaceRequestTiming?.reset();globalThis.WorkspaceToolActivity?.reset();globalThis.WorkspaceBackgroundTasks?.reset();globalThis.WorkspaceProgressView?.reset();globalThis.WorkspaceCapabilities?.close();globalThis.WorkspaceExtensions?.close();globalThis.WorkspaceComposer?.contextChanged();globalThis.WorkspaceStream?.reset();globalThis.WorkspaceProductivityActions?.contextChanged();globalThis.WorkspaceWorkflow?.contextChanged();closePreview();saveDraft();selectionGeneration++;cancelFileRefreshes();if(pollController)pollController.abort();active=null;startSessionSyncProbe();syncTaskOperations();started=null;streaming.clear();if(clear)drafts.delete(homeDraftKey());restoreDraft(homeDraftKey());globalThis.WorkspaceDraftPersistence?.changed(homeDraftKey());$("welcome").hidden=false;$("conversation").hidden=true;$("requests").replaceChildren();$("files").replaceChildren();$("file-count").textContent="0";$("results-list").replaceChildren();$("result-count").textContent="0";$("empty-results").hidden=false;taskHeader();restoreConnectionError(null);setStatus("idle");renderConnection(null);renderSessions();markViewTransition("welcome");}
 function restoreEventSnapshot(next,id){
   if(!next||next.id!==id||active?.id!==id||!Array.isArray(next.messages)||!Array.isArray(next.requests)||!Number.isSafeInteger(next.seq))throw new Error("대화 화면의 복원 정보를 확인하지 못했어요. 업무를 다시 선택해 주세요.");
   const area=$("work-area"),conversation=$("conversation"),top=area.scrollTop;
@@ -1495,7 +1498,7 @@ async function refreshFiles(directory){
     view.entries=entries;reconcileRows(files,next);
   }catch(e){
     if(e.name!=="AbortError"&&currentFileRefresh("files",request)){
-      toast(e.message);
+      globalThis.WorkspaceRecovery?.failure(e,id);toast(e.message);
       if(selected){materialLocation.directory="";return refreshFiles("");}
     }
   }finally{finishFileRefresh("files",request);}
@@ -1875,7 +1878,7 @@ function folderScope(){
 function clearFolderTrust(){trustedFolderScope=null;$("trust").checked=false;}
 function folderLocationChanged(){if(trustedFolderScope!==folderScope())clearFolderTrust();}
 function folderMode(){const managed=$("folder-mode-new").checked;$("folder-existing-fields").hidden=managed;$("folder-new-fields").hidden=!managed;$("folder-input").required=!managed;$("new-workspace-location").textContent=managedRootChoice||boot.managedWorkspaceRoot||boot.workspaceLocationError||"저장 위치를 선택해 주세요.";$("managed-location-note").textContent="이 위치 아래에 이번 업무 전용 폴더를 만듭니다. 기존 업무는 이동하지 않아요.";}
-function chooseFolder(resume=false,{fresh=false}={}){if(appClosed)return;if(isGeneralChat())return ensureChatSession();folderContext={id:active?.id||null,generation:selectionGeneration,fresh};$("import-open").hidden=resume;$("folder-title").textContent=resume?"이전 업무 폴더에서 이어갈까요?":"새 업무를 시작해 볼까요?";$("folder-description").textContent=resume?"기존 대화와 폴더를 그대로 사용합니다. 이 폴더의 Claude 설정·후크·MCP 실행을 확인해 주세요.":"업무를 시작할 폴더를 고르세요.";$("folder-dialog").setAttribute("aria-label",resume?"기존 업무 폴더 확인":"새 업무 시작");$("confirm-folder-label").textContent=resume?"확인하고 이어가기":"업무 시작";folderChoiceGeneration++;$("confirm-folder").disabled=false;$("confirm-folder").setAttribute("aria-busy","false");managedRootChoice=null;$("folder-input").value=(!fresh&&active?.workspace)||boot.defaultWorkspace||"";clearFolderTrust();$("folder-form").dataset.resume=resume?"yes":"no";$("folder-form").dataset.afterTrust="";$("folder-input").readOnly=resume;$("browse-folder").disabled=resume;$("choose-managed").disabled=resume;$("folder-mode-new").disabled=$("folder-mode-existing").disabled=resume;$("folder-mode-new").checked=!resume;$("folder-mode-existing").checked=resume;$("task-name").value=resume?active.title:"";$("task-name").disabled=resume;folderMode();showDialog("folder-dialog");}
+function chooseFolder(resume=false,{fresh=false}={}){if(appClosed)return;if(resume&&globalThis.WorkspaceRecovery?.needsRecovery()){void WorkspaceRecovery.open();return;}if(isGeneralChat())return ensureChatSession();folderContext={id:active?.id||null,generation:selectionGeneration,fresh};$("import-open").hidden=resume;$("folder-title").textContent=resume?"이전 업무 폴더에서 이어갈까요?":"새 업무를 시작해 볼까요?";$("folder-description").textContent=resume?"기존 대화와 폴더를 그대로 사용합니다. 이 폴더의 Claude 설정·후크·MCP 실행을 확인해 주세요.":"업무를 시작할 폴더를 고르세요.";$("folder-dialog").setAttribute("aria-label",resume?"기존 업무 폴더 확인":"새 업무 시작");$("confirm-folder-label").textContent=resume?"확인하고 이어가기":"업무 시작";folderChoiceGeneration++;$("confirm-folder").disabled=false;$("confirm-folder").setAttribute("aria-busy","false");managedRootChoice=null;$("folder-input").value=(!fresh&&active?.workspace)||boot.defaultWorkspace||"";clearFolderTrust();$("folder-form").dataset.resume=resume?"yes":"no";$("folder-form").dataset.afterTrust=resume&&globalThis.WorkspaceRecovery?.awaitingTrust()?"recovery":"";$("folder-input").readOnly=resume;$("browse-folder").disabled=resume;$("choose-managed").disabled=resume;$("folder-mode-new").disabled=$("folder-mode-existing").disabled=resume;$("folder-mode-new").checked=!resume;$("folder-mode-existing").checked=resume;$("task-name").value=resume?active.title:"";$("task-name").disabled=resume;folderMode();showDialog("folder-dialog");}
 async function submit(){
   if(pendingSelection)return;
   if(active&&taskOperations.get(active.id)?.has("session-sync"))return;
@@ -1989,8 +1992,9 @@ $("folder-form").onsubmit=async e=>{
     else if(afterTrust==="schedule")globalThis.WorkspaceWorkflow?.openEditor("schedule");
     else if(afterTrust==="workflow")await globalThis.WorkspaceWorkflow?.resumeAfterTrust(trustContext);
     else if(afterTrust==="controls")await globalThis.WorkspaceInlineControls?.resumeAfterTrust();
+    else if(afterTrust==="recovery"){globalThis.WorkspaceRecovery?.selected();toast("폴더 신뢰를 확인했어요. 작성한 요청을 직접 보내 주세요.");}
     else if($("prompt").value.trim())await submit();
-  }catch(e){if(sameDialog())toast(e.message);}
+  }catch(e){if(sameDialog()){toast(e.message);if(e.code==="workspace_missing"){dialog.close();globalThis.WorkspaceRecovery?.failure(e,trustContext.id);}}}
   finally{if(trustContext.folderGeneration===folderChoiceGeneration){button.disabled=false;button.setAttribute("aria-busy","false");$("confirm-folder-label").textContent=label;}}
 };
 $("trust").onchange=()=>{trustedFolderScope=$("trust").checked?folderScope():null;};
@@ -2005,12 +2009,12 @@ $("tasks-open").onclick=()=>{$("task-search").value="";showDialog("tasks-dialog"
 $("new-chat").onclick=()=>{if(!isGeneralChat()){cancelPendingSessionSelection();return chooseFolder(false,{fresh:true});}showHome(true);modeViews[currentMode].selected=null;persistMode();$("prompt").focus();};$("home-button").onclick=event=>{event.preventDefault();showHome();modeViews[currentMode].selected=null;persistMode();};$("session-search").oninput=()=>{modeViews[currentMode].search=$("session-search").value;renderSessions();};
 $("mode-chat").onclick=()=>switchMode("chat");$("mode-work").onclick=()=>switchMode("work");
 $("chat-file-input").onchange=event=>{const files=[...event.target.files];event.target.value="";void globalThis.WorkspaceAttachments?.uploadFiles(files);};
-$("choose-folder").onclick=$("workspace-button").onclick=$("workspace-summary").onclick=()=>chooseFolder(!!active);
+$("choose-folder").onclick=$("workspace-button").onclick=$("workspace-summary").onclick=()=>{if(active&&sessionKind(active)==="work"&&globalThis.WorkspaceRecovery)return WorkspaceRecovery.open({fallback:true});return chooseFolder(!!active);};
 $("open-workspace-folder").onclick=async()=>{
   if(!active?.workspace||sessionKind(active)!=="work"||appClosed||pendingSelection||boot.demo||secondaryViewOpen())return;
   const id=active.id,generation=selectionGeneration;
   try{await api("/api/open-workspace-folder",{id});}
-  catch(err){if(currentFileLocation(id,generation))toast(err.message);}
+  catch(err){if(currentFileLocation(id,generation)){toast(err.message);globalThis.WorkspaceRecovery?.failure(err,id);}}
 };
 document.querySelectorAll(".task-card,[data-prompt].prompt-shortcut").forEach(button=>button.onclick=()=>{if(appClosed)return;$("prompt").value=button.dataset.prompt;$("prompt").focus();});
 document.querySelectorAll(".chat-starter[data-chat-prompt]").forEach(button=>button.onclick=()=>insertChatStarter(button.dataset.chatPrompt));
@@ -2519,6 +2523,15 @@ function addRecoveredDraft(row){
 globalThis.WorkspaceDraftPersistence?.attach({api,notify:toast,selected:()=>active?.id||homeDraftKey(),
   stashes:()=>globalThis.WorkspaceShortcuts?.exportStashes()||[],
   restoreStashes:rows=>globalThis.WorkspaceShortcuts?.restoreStashes(rows,{includeArchived:true})});
+globalThis.WorkspaceRecovery?.mount({api,toast,showDialog,saveDraft,
+  context:()=>active?{id:active.id,workspace:active.workspace,title:active.title,kind:sessionKind(active),generation:selectionGeneration,trusted:active.trusted}:null,
+  isClosed:()=>appClosed||quitting,
+  isBlocked:()=>!!pendingSelection||sending||!!choiceSubmission||modelChanging||permissionChanging||effortChanging||connectionPreparing||connectionRestarting()||!!globalThis.WorkspaceUpgrade?.isLocked(),
+  pick:options=>globalThis.WorkspacePathPicker?WorkspacePathPicker.open(options):api("/api/pick",options),
+  originalFolder:()=>chooseFolder(true),
+  confirmTrust:()=>{chooseFolder(true);$("folder-form").dataset.afterTrust="recovery";},
+  apply:item=>{saveDraft();applyRestartSession(item);error("");}
+});
 globalThis.WorkspaceAttachmentStorage?.mount({api,toast,showDialog,isClosed:()=>appClosed});
 globalThis.WorkspaceArchivedTasks?.mount({api,toast,showDialog,isClosed:()=>appClosed,onRestore:async item=>{
   const id=item.session?.id||item.id;

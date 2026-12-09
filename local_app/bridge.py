@@ -537,10 +537,17 @@ def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, 
 class ClaudeSession:
     def __init__(self, command: list[str], info: dict, cwd: Path, emit, resume=None, *, choice_helper=None,
                  allow_bypass_permissions=False, fork_session=False, new_session_id=None, require_resume_identity=False,
-                 runtime_profile='work'):
+                 runtime_profile='work', require_workspace_identity=False):
         if type(allow_bypass_permissions) is not bool:
             raise ValueError('Bypass 선택 준비 여부를 확인해 주세요.')
         self.command, self.info, self.cwd, self.emit = command, info, cwd, emit
+        if type(require_workspace_identity) is not bool:
+            raise ValueError('업무 폴더 확인 여부를 확인해 주세요.')
+        self._expected_workspace = None
+        self._workspace_confirmed = False
+        if require_workspace_identity:
+            from .workspace_preferences import identity
+            self._expected_workspace = identity(cwd)
         _validate_runtime_profile(runtime_profile, info, allow_bypass_permissions)
         self.runtime_profile = runtime_profile
         self.allow_bypass_permissions = allow_bypass_permissions
@@ -1182,6 +1189,24 @@ class ClaudeSession:
                 break
         return result
 
+    def _check_workspace_identity(self, reported=None):
+        """Recovery never follows a replaced root or a CLI-restored old cwd."""
+        if self._expected_workspace is None:
+            return
+        try:
+            from .workspace_preferences import identity
+            if identity(self.cwd) != self._expected_workspace:
+                raise ValueError('Folder identity changed')
+            if reported is not None:
+                if (not isinstance(reported, str) or not 0 < len(reported) <= 8192
+                        or not Path(reported).is_absolute() or '..' in Path(reported).parts
+                        or identity(reported) != self._expected_workspace):
+                    raise ValueError('CLI working directory changed')
+        except (OSError, ValueError, TypeError):
+            raise BridgeError('workspace_identity',
+                'Claude의 작업 위치가 다시 연결한 업무 폴더와 일치하는지 확인하지 못했습니다. 폴더 위치와 Claude Code 버전을 확인해 주세요.',
+                '업무 폴더와 Claude 연결 확인') from None
+
     def start(self):
         with self.lock:
             if self.closed or self.stopping:
@@ -1190,6 +1215,7 @@ class ClaudeSession:
                 if self.process.poll() is not None:
                     raise ValueError("CLI 연결이 종료되었습니다. 다시 연결해 주세요.")
                 return
+            self._check_workspace_identity()
             env = dict(os.environ)
             # Encoding and a UI presentation signal only; Claude-owned settings stay untouched.
             env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", COMPANY_WORKSPACE_UI="1")
@@ -1270,6 +1296,7 @@ class ClaudeSession:
             self._read_runtime_inventory()
             if self.runtime_profile == CHAT_RUNTIME_PROFILE and (self.initialization_error or self.closed):
                 raise BridgeError('chat_runtime_unavailable', self.initialization_error or '대화 연결이 종료되었습니다.', 'Claude Code 버전과 회사 정책 확인')
+            self._check_workspace_identity()
             return self.connection_state()
         except Exception:
             self.close()
@@ -1347,6 +1374,7 @@ class ClaudeSession:
                 raise self._launch_failure
             if self.initialization_error:
                 raise ValueError(self.initialization_error)
+            self._check_workspace_identity()
             # Announce activity before writing: a fast result must not be
             # followed by a delayed local "running" event for the same turn.
             self.emit("status", {"state": "running", "label": "요청을 처리하고 있어요"})
@@ -1873,6 +1901,31 @@ class ClaudeSession:
             return
         kind = data.get("type")
         subtype = data.get('subtype')
+        if self._expected_workspace is not None:
+            # The app already retains historical messages with their original
+            # file provenance. Replayed output must not become a new result in
+            # the recovered folder. Live task-notification user frames still
+            # follow the existing background correlation path below.
+            if data.get('isReplay') and kind in {'assistant', 'result', 'stream_event'}:
+                return
+            try:
+                if (kind == 'system' and subtype == 'init'
+                        and not data.get('parent_tool_use_id') and not data.get('isReplay')):
+                    # Some CLI versions emit init only after the first user
+                    # frame. Do not wait for it before that frame; validate it
+                    # before accepting live content or granting tool requests.
+                    self._check_workspace_identity(data.get('cwd') if isinstance(data.get('cwd'), str) else '')
+                    self._workspace_confirmed = True
+                elif not self._workspace_confirmed and (kind in {'assistant', 'result', 'stream_event'}
+                        or kind == 'control_request' and data.get('request', {}).get('subtype') == 'can_use_tool'):
+                    self._check_workspace_identity('')
+            except BridgeError as error:
+                self._launch_failure = error
+                self.initialization_error = str(error)
+                self.ready.set()
+                self.close()
+                self.emit('error', error.event())
+                return
         command_metadata = (kind == 'conversation_reset' or kind == 'system' and
             (subtype in {'commands_changed', 'compact_boundary'} or
              subtype == 'status' and data.get('status') == 'compacting'))

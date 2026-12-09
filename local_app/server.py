@@ -28,6 +28,7 @@ from .claude_shell import CHOICES as SHELL_CHOICES, ShellPreference, checked_pat
 from .history import HistoryStore, MAX_ARTIFACTS, MAX_SESSIONS, MAX_STORED_SESSIONS, last_activity_at, normalize_result_receipt, normalize_run_timing, retain_run_timings, safe
 from .event_recovery import needs_recovery, reset_display, snapshot_recovery, track_display_event, trim_events
 from .workspace_preferences import WorkspacePreferences
+from . import workspace_recovery
 from .build_identity import BUILD_ID
 from .session_order import SessionOrder
 from .session_groups import SessionGroups, GroupRevisionConflict
@@ -128,9 +129,12 @@ def workspace_folder(item):
     try:
         if path.resolve(strict=True) != path or any(linked(part) for part in (path, *path.parents)):
             raise ValueError('업무 폴더의 실제 위치가 바뀌었습니다. 새 업무에서 폴더를 다시 선택해 주세요.')
+        return folder(path)
+    except FileNotFoundError as exc:
+        raise BridgeError('workspace_missing', '업무 폴더를 찾을 수 없습니다. 다른 폴더를 연결하거나 원래 위치에 빈 폴더를 만들 수 있습니다.',
+                          '업무 폴더 다시 연결') from exc
     except OSError as exc:
         raise ValueError('업무 폴더를 찾을 수 없습니다. 폴더 위치와 접근 권한을 확인해 주세요.') from exc
-    return folder(path)
 
 
 SHUTDOWN_DRAIN_TIMEOUT = 5.0
@@ -657,6 +661,12 @@ class LocalApp:
                         or item['messages'] != original or workspace_folder(item) != workspace):
                     raise ValueError('대화가 변경되어 불러오기를 중단했어요. 다시 시도해 주세요.')
                 if additions:
+                    if ('workspaceRecovery' in item
+                            or any(message.get('workspaceDetached') is True for message in original)):
+                        # External native records may mix old and new cwd values.
+                        # Reconciliation proves conversation identity, not that a
+                        # relative file link belongs to the currently selected root.
+                        additions = [dict(message, workspaceDetached=True) for message in additions]
                     previous_updated = item['updated']
                     previous_activity = last_activity_at(item)
                     previous_context = item.pop('contextUsage', None)
@@ -713,10 +723,13 @@ class LocalApp:
                 approvals[item['workspace']] = self.workspace_preferences.approved(item['workspace'])
             item.update(bridge=None, requests={}, events=[], seq=0,
                         trusted=item.get('kind') == 'chat' or approvals[item['workspace']], state='idle')
+            if workspace_recovery.requires_trust(item):
+                item['trusted'] = False
             item['backgroundTaskState'] = normalize_background_tasks(item.get('backgroundTaskState'), disconnected=True)
             reset_display(item)
             if item.get('kind') != 'chat':
-                remembered = self.workspace_preferences.mode(item)
+                remembered = ({'permissionMode': 'default'} if workspace_recovery.requires_trust(item)
+                              else self.workspace_preferences.mode(item))
                 if remembered.get('inherit'):
                     item['_inheritPermissionMode'] = True
                 elif remembered:
@@ -804,6 +817,8 @@ class LocalApp:
         with self.lock:
             item = self._session_entry_locked(sid, internal=_internal)
             self.history.hydrate(item)
+            if workspace_recovery.requires_trust(item):
+                item['trusted'] = False
             self._history_access[sid] = time.monotonic()
             # Active CLI work is never evicted. Dormant UI mirrors use an LRU of
             # eight conversations; full Claude transcripts remain CLI-owned.
@@ -1001,6 +1016,8 @@ class LocalApp:
         return {'runtime_profile': CHAT_PROFILE}
 
     def _validate_remembered_trust(self, item):
+        if workspace_recovery.requires_trust(item):
+            item['trusted'] = False
         if item.get('kind') != 'chat' and item.get('trusted'):
             if not self.workspace_preferences.approved(item['workspace']):
                 item['trusted'] = False
@@ -1009,8 +1026,38 @@ class LocalApp:
         with self.lock:
             item = self.require_work(sid)
             workspace_folder(item)
-            self.workspace_preferences.approve(item['workspace'])
-            item['trusted'] = True
+            self._approve_workspace(item)
+
+    def _approve_workspace(self, item):
+        if workspace_recovery.requires_trust(item) and self.history.warning:
+            raise ValueError(self.history.warning)
+        self.workspace_preferences.approve(item['workspace'])
+        if workspace_recovery.requires_trust(item):
+            # A changed folder cannot inherit an earlier Bypass or native mode.
+            self.workspace_preferences.remember_mode(item, 'default')
+            previous = item['workspaceRecovery']
+            item['workspaceRecovery'] = dict(previous, requiresTrust=False)
+            try:
+                self.save(item['id'])
+            except (OSError, ValueError):
+                item['workspaceRecovery'] = previous
+                item['trusted'] = False
+                try:
+                    self.save(item['id'])
+                except (OSError, ValueError):
+                    pass
+                raise
+        item['trusted'] = True
+
+    def workspace_status(self, sid):
+        with self.lock:
+            return workspace_recovery.status(self, self.require_work(sid))
+
+    def check_workspace_recovery(self, sid, expected_workspace, action, workspace=None):
+        return workspace_recovery.check_destination(self, sid, expected_workspace, action, workspace)
+
+    def recover_workspace(self, sid, expected_workspace, action, workspace=None, confirmation_token=None):
+        return workspace_recovery.recover(self, sid, expected_workspace, action, workspace, confirmation_token)
 
     def _needs_default_permission(self, item):
         from .permission_contract import help_permission_modes
@@ -1845,6 +1892,7 @@ class LocalApp:
                 raise ValueError('업무 목록을 정리하고 있습니다. 잠시 뒤 복원해 주세요.')
             self.session_visibility.set_hidden(sid, False)
             item['trusted'] = self.workspace_preferences.approved(item['workspace'])
+            self._validate_remembered_trust(item)
             return {'ok': True, 'restored': True, 'session': self.public(item)}
 
     def hide_session(self, sid, confirmed=False):
@@ -2295,6 +2343,17 @@ class LocalApp:
                 self._handoff_jobs.pop(sid, None)
 
     def _resume_options(self, item):
+        if 'workspaceRecovery' in item:
+            workspace_recovery.normalize(item['workspaceRecovery'], item['workspace'])
+            if 'branch' in item:
+                from .conversation_fork import normalize_branch
+                branch = normalize_branch(item['branch'])
+                if (branch['status'] != 'active' or item.get('sessionId') != branch['childSessionId']
+                        or Path(runtime_context(self.command)['configRoot']).resolve() != Path(branch['configRoot']).resolve()):
+                    raise ValueError('복구한 분기의 원래 대화와 Claude 환경을 확인해 주세요.')
+            resume = item.get('sessionId')
+            return {'resume': resume, 'require_workspace_identity': True,
+                    **({'require_resume_identity': True} if resume else {})}
         if 'branch' not in item:
             resume = item.get('sessionId')
             verify = item.get('importedConfigRoot') or item.get('_requireResumeIdentity') or self.shell_preference.configured
@@ -2757,9 +2816,10 @@ class LocalApp:
                 raise ValueError('대기 요청을 전송하고 있습니다. 연결 준비는 잠시 후 다시 시도해 주세요.')
             self._check_stopping(item, allow_stop_admission=_restart_claim is not None)
             self._check_import_context(item, reuse=True)
+            root = workspace_folder(item)
+            workspace_recovery.ensure_launch_available(self, item)
             if not item.get('trusted'):
                 raise ValueError('명령을 불러오기 전에 이 업무 폴더의 설정·후크·MCP 실행에 동의해 주세요.')
-            root = workspace_folder(item)
             if (item['state'] in {'starting', 'running', 'question', 'approval'}
                     or item.get('_modelUpdating') or item.get('_permissionUpdating') or (item.get('_connecting') and _restart_claim is None)):
                 raise ValueError('현재 업무와 연결 준비가 끝난 뒤 명령을 불러와 주세요.')
@@ -3608,9 +3668,10 @@ class LocalApp:
             old_bridge = current.get('bridge')
             if current.get('_controlRestore') and old_bridge is not None and not old_bridge.closed:
                 raise ControlRestoreRequired(connection=self.public(current)['connection'])
+            workspace_folder(current)
+            workspace_recovery.ensure_launch_available(self, current)
             if not current.get('trusted') and trusted is not True:
                 raise ValueError('다시 시작하기 전에 작업 폴더의 설정 실행에 동의해 주세요.')
-            workspace_folder(current)
             self._check_import_context(current, reuse=True)
             if (current['state'] in {'starting', 'running', 'question', 'approval'}
                     or current.get('_modelUpdating') or current.get('_permissionUpdating') or current.get('_connecting')
@@ -3632,8 +3693,7 @@ class LocalApp:
             # manifest write must leave no empty CLI occupying a connection slot.
             self.attachment_store.mark_used(paths)
             if not chat and trusted is True:
-                self.workspace_preferences.approve(current['workspace'])
-                current['trusted'] = True
+                self._approve_workspace(current)
             restore = (not self.demo and bool(current.get('_sessionControls') or current.get('_idleRestoreControls') or current.get('_idleReleased') or self._needs_default_permission(current))
                        and (old_bridge is None or old_bridge.closed or current.get('_needsControlRestore')))
         chat_content, notices, sync_content_hash = (None, [], None)
@@ -3650,6 +3710,7 @@ class LocalApp:
             item = self.get(sid)
             if item.get('_restarting'):
                 raise ValueError('Claude 연결을 재시작하고 있습니다. 끝난 뒤 요청을 보내 주세요.')
+            workspace_recovery.ensure_launch_available(self, item)
             if item.get('_controlRestore'):
                 raise ControlRestoreRequired(connection=self.public(item)['connection'])
             if item.get('_dispatchClaim') != _dispatch_claim:
@@ -4411,6 +4472,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if route.path == "/api/session":
                 return self.reply(app.session_response(sid))
+            if route.path == '/api/session/workspace-status':
+                return self.reply(app.workspace_status(sid))
             if route.path == '/api/progress':
                 return self.reply(app.progress_page(sid,
                     before=query.get('before', [None])[0], limit=query.get('limit', ['50'])[0],
@@ -4549,6 +4612,8 @@ class Handler(BaseHTTPRequestHandler):
                       "/conversation-nav.js": ("conversation-nav.js", "text/javascript; charset=utf-8"),
                       "/background-tasks.js": ("background-tasks.js", "text/javascript; charset=utf-8"),
                       "/background-receipts.js": ("background-receipts.js", "text/javascript; charset=utf-8"),
+                      "/workspace-recovery.js": ("workspace-recovery.js", "text/javascript; charset=utf-8"),
+                      "/workspace-recovery.css": ("workspace-recovery.css", "text/css; charset=utf-8"),
                       "/background-tasks.css": ("background-tasks.css", "text/css; charset=utf-8"),
                       "/session-tooltip.js": ("session-tooltip.js", "text/javascript; charset=utf-8"),
                       "/session-tooltip.css": ("session-tooltip.css", "text/css; charset=utf-8"),
@@ -4947,6 +5012,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(app.delete_chat(sid, data['confirmed']))
         if route == '/api/session/update':
             return self.reply(app.update_session(sid, data))
+        if route == '/api/session/workspace-recovery-check':
+            if set(data) - {'id', 'expectedWorkspace', 'action', 'workspace'} or not {'id', 'expectedWorkspace', 'action'} <= set(data):
+                raise ValueError('업무 폴더 복구 요청의 항목을 확인해 주세요.')
+            return self.reply(app.check_workspace_recovery(sid, data['expectedWorkspace'], data['action'], data.get('workspace')))
+        if route == '/api/session/workspace-recover':
+            if set(data) - {'id', 'expectedWorkspace', 'action', 'workspace', 'confirmationToken'} or not {'id', 'expectedWorkspace', 'action'} <= set(data):
+                raise ValueError('업무 폴더 복구 요청의 항목을 확인해 주세요.')
+            return self.reply(app.recover_workspace(sid, data['expectedWorkspace'], data['action'], data.get('workspace'), data.get('confirmationToken')))
         if route == '/api/session/context-notice':
             if set(data) != {'id'}:
                 raise ValueError('컨텍스트 안내를 표시할 업무를 확인해 주세요.')
