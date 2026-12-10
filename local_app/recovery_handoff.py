@@ -158,9 +158,12 @@ def availability(app, item):
 
 
 def _public(entry, token):
+    method = entry.get('summaryMethod', 'claude')
     return {'summary': entry['summary'], 'confirmationToken': token,
             'workspace': entry['workspace'], 'sourceTitle': entry['sourceTitle'],
-            'historyLimited': True, 'messageCount': entry['messageCount'], 'notice': LIMIT_NOTICE}
+            'summaryMethod': method, 'historyLimited': True, 'messageCount': entry['messageCount'],
+            'notice': (LIMIT_NOTICE if method == 'claude' else
+                       'Claude 요약 대신 앱에 남은 기록을 발췌했습니다. 전달할 내용을 확인해 주세요.')}
 
 
 def _child_id(sid, key):
@@ -189,6 +192,7 @@ def preview(app, sid):
                 cache.pop(next(iter(cache)))
             entry = {'sourceTaskId': sid, 'sourceTitle': item['title'], 'workspace': item['workspace'],
                      'key': key, 'signature': signature, 'summary': note['summary'], 'configRoot': config, 'model': model,
+                     'summaryMethod': note.get('summaryMethod', 'claude'),
                      'messageCount': count, 'expires': time.monotonic() + PREVIEW_SECONDS}
             cache[token] = entry
             return _public(entry, token)
@@ -200,7 +204,14 @@ def preview(app, sid):
         info = dict(app.info)
         cancel = app._handoff_jobs[sid] = threading.Event()
     try:
-        summary = task_handoff.summarize_history(command, info, folder, text, model, cancel, config)
+        method = 'claude'
+        try:
+            summary = task_handoff.summarize_history(command, info, folder, text, model, cancel, config)
+        except task_handoff.HistorySummaryUnavailable:
+            if cancel.is_set():
+                raise ValueError('인계문 정리를 취소했습니다. 기존 대화는 유지됩니다.')
+            summary = task_handoff.history_excerpt(text)
+            method = 'app-excerpt'
         # No raw history is retained in the confirmation cache.
         text = None
         if not isinstance(summary, str) or not 0 < len(summary) <= task_handoff.MAX_NOTE:
@@ -220,6 +231,7 @@ def preview(app, sid):
             token = secrets.token_hex(32)
             entry = {'sourceTaskId': sid, 'sourceTitle': title, 'workspace': str(folder),
                      'key': key, 'signature': signature, 'summary': summary, 'configRoot': config, 'model': model,
+                     'summaryMethod': method,
                      'messageCount': count, 'expires': time.monotonic() + PREVIEW_SECONDS}
             cache[token] = entry
             return _public(entry, token)
@@ -246,14 +258,16 @@ def commit(app, sid, confirmation_token):
             note = task_handoff.normalize_handoff(child.get('handoff'))
             if (note.get('recoveryKey') != key or note['sourceTaskId'] != sid
                     or child['workspace'] != entry['workspace'] or note['configRoot'] != entry['configRoot']
-                    or note['summary'] != entry['summary']):
+                    or note['summary'] != entry['summary']
+                    or note.get('summaryMethod', 'claude') != entry.get('summaryMethod', 'claude')):
                 raise ValueError('복구한 새 대화의 출처를 확인하지 못했어요.')
             return {'ok': True, 'session': app.public(child)}
         workspace_recovery.ensure_launch_available(app, parent)
         app._check_session_capacity()
         recovery = workspace_recovery.normalize(parent['workspaceRecovery'], parent['workspace'])
         note = task_handoff.normalize_handoff(dict(sourceTaskId=sid, sourceTitle=entry['sourceTitle'],
-            summary=entry['summary'], configRoot=entry['configRoot'], source='app-history', recoveryKey=key))
+            summary=entry['summary'], configRoot=entry['configRoot'], source='app-history', recoveryKey=key,
+            summaryMethod=entry.get('summaryMethod', 'claude')))
         now = time.time()
         child = dict(id=child_id, kind='work', runtimeProfile='work', workspace=entry['workspace'],
                      title=app.unique_title(parent['title'][:92] + ' (복구)'), titleSource='manual', titleRevision=0,

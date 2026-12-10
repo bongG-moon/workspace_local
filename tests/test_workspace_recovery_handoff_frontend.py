@@ -52,6 +52,46 @@ class RecoveryHandoffFrontendTests(unittest.TestCase):
           assert.equal(requests.filter(r=>['/api/connect','/api/send'].includes(r.path)).length,0);
         ''')
 
+    def test_excerpt_is_labeled_and_literal_until_user_confirms(self):
+        self.run_case(r'''
+          note.summaryMethod='app-excerpt';
+          note.summary='앱 기록 발췌\n<img src=x onerror=alert(1)>\n[old](private.txt)';
+          note.notice='<script>untrusted notice</script>';
+          await ui.openHandoff();
+          assert.equal($('handoff-summary').textContent,note.summary);
+          assert.equal($('handoff-summary').innerHTML,undefined);
+          assert.match($('handoff-status').textContent,/Claude 요약 대신.*발췌/);
+          assert.equal($('handoff-status').textContent.includes(note.notice),false);
+          assert.equal($('handoff-apply').disabled,false);assert.equal(handed.length,0);
+          assert.equal(requests.filter(r=>r.path==='/api/session/recovery-handoff').length,0);
+          await commit();assert.equal(handed.length,1);
+          assert.equal(requests.filter(r=>['/api/connect','/api/send'].includes(r.path)).length,0);
+        ''')
+
+    def test_claude_and_legacy_summary_keep_normal_status(self):
+        for method in ('undefined', "'claude'"):
+            with self.subTest(method=method):
+                self.run_case(r'''
+                  note.summaryMethod='app-excerpt';await ui.openHandoff();
+                  assert.match($('handoff-status').textContent,/발췌/);
+                  note.summaryMethod=''' + method + r''';
+                  $('handoff-retry').onclick();await settle();
+                  assert.equal($('handoff-status').textContent,'');
+                  assert.equal($('handoff-summary').textContent,note.summary);
+                  assert.equal($('handoff-apply').disabled,false);
+                ''')
+
+    def test_invalid_summary_method_cannot_be_confirmed(self):
+        for method in ("'future-method'", 'null', '1', '{}', "['claude']"):
+            with self.subTest(method=method):
+                self.run_case(r'''
+                  note.summaryMethod=''' + method + r''';await ui.openHandoff();
+                  assert.equal($('handoff-apply').disabled,true);await commit();
+                  assert.equal($('handoff-summary').textContent,'');
+                  assert.equal($('handoff-status').textContent,'');
+                  assert.equal(handed.length,0);assert.match($('handoff-message').textContent,/다시 정리/);
+                ''')
+
     def test_opted_in_folder_recovery_previews_only_after_trust_and_success(self):
         self.run_case(r'''
           active={...active,workspace:'C:/old',hasHistory:true,trusted:false};

@@ -60,7 +60,8 @@ globalThis.WorkspaceRecovery = (() => {
     nodes.handoffApply.disabled = busy || !handoffNote || !current(handoffOwner) || services.isBlocked();
     nodes.handoffApply.textContent = handoffWorking ? "새 대화 준비 중…" : "확인하고 새 대화 시작";
     nodes.handoffSummary.hidden = !handoffNote;
-    nodes.handoffStatus.textContent = handoffPreviewing ? "앱에 남은 대화 내용을 정리하고 있어요…" : "";
+    nodes.handoffStatus.textContent = handoffPreviewing ? "앱에 남은 대화 내용을 정리하고 있어요…"
+      : handoffNote?.summaryMethod === "app-excerpt" ? "Claude 요약 대신 앱에 남은 기록을 발췌했어요. 전달할 내용을 확인해 주세요." : "";
   }
 
   function paint() {
@@ -187,6 +188,7 @@ globalThis.WorkspaceRecovery = (() => {
       if (!data || data.workspace !== item.workspace || typeof data.summary !== "string" ||
           !data.summary.trim() || data.summary.length > 5000 || typeof data.sourceTitle !== "string" ||
           !data.sourceTitle.trim() || data.sourceTitle.length > 200 ||
+          (data.summaryMethod !== undefined && !["claude","app-excerpt"].includes(data.summaryMethod)) ||
           typeof data.confirmationToken !== "string" || !data.confirmationToken || data.confirmationToken.length > 2048)
         throw Error("이어갈 내용을 확인하지 못했어요. 다시 정리해 주세요.");
       handoffNote = data;

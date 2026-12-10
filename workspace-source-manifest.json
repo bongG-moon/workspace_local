@@ -172,8 +172,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "a1b158c6f26f8ed8e6376ed3725c4fa0dfb96c347c5960f8e0c9eaf7508613b3",
-      "size": 126085
+      "sha256": "398178ab690ab44394cca2d17e3afa65974bb11f7fce3d76b10d500cb5329585",
+      "size": 127203
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -387,8 +387,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.52.md",
-      "sha256": "30e228d167773859ab5b6b61ea1391e9664e12d1db3c8f1aeef71c9b1cd25851",
-      "size": 4573
+      "sha256": "1535af9d66aadfd864ea5703d14f2f7ce70982083b8b1c6653021a006809698b",
+      "size": 5689
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -804,6 +804,11 @@
       "path": "docs/VALIDATION_RECOVERY_HANDOFF_2026-12-10.md",
       "sha256": "c6b1e882e737f754eee8680fc43ea0179fcb3058e369c8a844f5fc6f430650d9",
       "size": 5057
+    },
+    {
+      "path": "docs/VALIDATION_RECOVERY_HANDOFF_HELP_2026-12-10.md",
+      "sha256": "ff7c0ef2b0efc9d2a122dfa0a2ae694494928b3f702c6c19c2bc98ac3c5c9bea",
+      "size": 5632
     },
     {
       "path": "docs/VALIDATION_REQUEST_TIMING_0.23.34.md",
@@ -1557,8 +1562,8 @@
     },
     {
       "path": "local_app/recovery_handoff.py",
-      "sha256": "981cbd656a06e868a508792bbccf9acc45bd81ca20b9939b37df8cafdacb1d96",
-      "size": 15475
+      "sha256": "f8bc4e515e1f6f2d2c6ea40f93ad7d8c296a5140e76d1982081c5ed1c7acf067",
+      "size": 16338
     },
     {
       "path": "local_app/registration.py",
@@ -1622,8 +1627,8 @@
     },
     {
       "path": "local_app/task_handoff.py",
-      "sha256": "e91e1e672fcd156deab0189db590ec2df47b0b3dc4e7948757e7e5850a307fe0",
-      "size": 13731
+      "sha256": "8d51d331f706d7527964f1ab0590623d37a46e46af8a1cdc49584aefa5dc603b",
+      "size": 17861
     },
     {
       "path": "local_app/tool_activity.py",
@@ -2077,8 +2082,8 @@
     },
     {
       "path": "local_app/web/workspace-recovery.js",
-      "sha256": "b6873d218d63454a2e78e76ea7a65d8ed3ccb183034f496e37777918b6c9f0fc",
-      "size": 21888
+      "sha256": "6008c9889489e8f7200a54d5bb767386e410e18399fbfabb8e50ee45fc15a91e",
+      "size": 22154
     },
     {
       "path": "local_app/web/zoom-feedback.css",
@@ -3846,6 +3851,11 @@
       "size": 14940
     },
     {
+      "path": "tests/test_workspace_history_summary_compat.py",
+      "sha256": "ebab5f6bb7fac1f80c874f6c4709b55f0c78e5490959c5969fc7ae4a0e54e4be",
+      "size": 10000
+    },
+    {
       "path": "tests/test_workspace_idle_connections.py",
       "sha256": "4b38dae7a120998d6ad5fb99c5f4e2423b714f27b8b64580f3f89a39c96c52b1",
       "size": 20241
@@ -4277,13 +4287,13 @@
     },
     {
       "path": "tests/test_workspace_recovery_handoff.py",
-      "sha256": "b84563cb479f064490152e818d443c1448d5cb8b163288ec17b060a164adfa51",
-      "size": 22518
+      "sha256": "4dccab180811fa894435b3a5ebaf0bbd23d53f112b7d1b2a3fb11cde8d0c5d89",
+      "size": 26319
     },
     {
       "path": "tests/test_workspace_recovery_handoff_frontend.py",
-      "sha256": "3a3798415794a981728a2d382a4de61c2e3ce0e3ce51ceb359a07499e45034d2",
-      "size": 12563
+      "sha256": "407838e2448bfd7270314ad1d271e3de91e6646d4a1cae85d6dc37f247fe027a",
+      "size": 14910
     },
     {
       "path": "tests/test_workspace_recovery_handoff_routes.py",

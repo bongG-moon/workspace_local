@@ -3,6 +3,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,10 +14,13 @@ import uuid
 
 from local_app import recovery_handoff as recovery
 from local_app import task_handoff
+from local_app.owned_process import CancelledError
 from local_app.server import LocalApp
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'recovery_handoff_cli.py'
-INFO = {'help': ' '.join((*task_handoff.REQUIRED_FLAGS, '--session-id', '--max-turns', '--resume',
+# Claude Code 2.1.330's public help omits the supported --max-turns option.
+# Keep that omission here instead of manufacturing help from every launch arg.
+INFO = {'help': ' '.join((*task_handoff.REQUIRED_FLAGS, '--session-id', '--resume',
                          '--permission-mode <mode> (choices: "default", "manual")')),
         'version': '2.1.330 (Claude Code)'}
 
@@ -64,6 +68,7 @@ class RecoveryHandoffTests(unittest.TestCase):
         return recovery.preview(self.app, self.sid)
 
     def test_missing_native_history_preview_is_fresh_bounded_and_tool_free(self):
+        self.assertNotIn('--max-turns', self.app.info['help'])
         self.assertFalse(self.config.exists())
         before = copy.deepcopy(self.item)
         result = self.preview()
@@ -75,11 +80,72 @@ class RecoveryHandoffTests(unittest.TestCase):
         for flag in ('--safe-mode', '--no-session-persistence', '--strict-mcp-config', '--tools=',
                      '--disallowedTools=*', '--disable-slash-commands', '--no-chrome'):
             self.assertIn(flag, call['args'])
+        self.assertEqual('1', call['args'][call['args'].index('--max-turns') + 1])
         self.assertIn('지난달 합계', call['input'])
         self.assertLessEqual(len(call['input'].encode('utf-8')), recovery.MAX_INPUT_BYTES)
         self.assertEqual(before, self.item)
         self.assertEqual(list(self.app.sessions), [self.sid])
         self.assertEqual('Existing project rules', (self.target / '.claude' / 'CLAUDE.md').read_text())
+
+    def test_hidden_safety_option_is_still_passed_and_never_removed_on_rejection(self):
+        self.item['modelOverride'] = 'sonnet'
+        before = copy.deepcopy(self.item)
+        for flag in (*task_handoff.REQUIRED_FLAGS, '--session-id'):
+            with self.subTest(flag=flag):
+                self.app.info = {**INFO, 'help': INFO['help'].replace(flag, '')}
+                rejected = subprocess.CompletedProcess([], 1, b'', b'unknown option')
+                with patch.object(task_handoff, 'run_owned', return_value=rejected) as run:
+                    result = self.preview()
+                run.assert_called_once()
+                self.assertTrue(any(arg == flag or arg.startswith(flag + '=') for arg in run.call_args.args[0]))
+                self.assertEqual('app-excerpt', result['summaryMethod'])
+                self.assertEqual({}, self.app._handoff_jobs)
+                self.assertEqual([self.sid], list(self.app.sessions))
+                self.assertEqual(before, self.item)
+
+    def test_cli_rejection_keeps_original_without_retry_or_weaker_flags(self):
+        before = copy.deepcopy(self.item)
+        rejected = subprocess.CompletedProcess([], 1, b'', b"error: unknown option '--max-turns'")
+        with patch.object(task_handoff, 'run_owned', return_value=rejected) as run:
+            result = self.preview()
+        run.assert_called_once()
+        args = run.call_args.args[0]
+        self.assertEqual('1', args[args.index('--max-turns') + 1])
+        self.assertIn('--tools=', args)
+        self.assertEqual('app-excerpt', result['summaryMethod'])
+        self.assertEqual({}, self.app._handoff_jobs)
+        self.assertEqual([self.sid], list(self.app.sessions))
+        self.assertEqual(before, self.item)
+
+    def test_more_than_one_summary_turn_is_rejected(self):
+        before = copy.deepcopy(self.item)
+        def multiple_turns(args, **kwargs):
+            session = next(value.split('=', 1)[1] for value in args if value.startswith('--session-id='))
+            note = dict(progress=['초안 완료'], decisions=[], remaining=[])
+            result = dict(type='result', subtype='success', is_error=False, num_turns=2,
+                          session_id=session, result=json.dumps(note))
+            return subprocess.CompletedProcess(args, 0, json.dumps(result).encode(), b'')
+        with patch.object(task_handoff, 'run_owned', side_effect=multiple_turns):
+            result = self.preview()
+        self.assertEqual('app-excerpt', result['summaryMethod'])
+        self.assertNotIn('초안 완료', result['summary'])
+        self.assertEqual({}, self.app._handoff_jobs)
+        self.assertEqual([self.sid], list(self.app.sessions))
+        self.assertEqual(before, self.item)
+
+    def test_cancelled_summary_releases_reservation_and_keeps_original(self):
+        before = copy.deepcopy(self.item)
+        def cancelled(args, **kwargs):
+            kwargs['cancel_event'].set()
+            raise CancelledError()
+        with patch.object(task_handoff, 'run_owned', side_effect=cancelled) as run:
+            with self.assertRaisesRegex(ValueError, '취소'):
+                self.preview()
+        run.assert_called_once()
+        self.assertEqual({}, self.app._handoff_jobs)
+        self.assertEqual({}, self.app._recovery_handoff_previews)
+        self.assertEqual([self.sid], list(self.app.sessions))
+        self.assertEqual(before, self.item)
 
     def test_confirm_creates_fresh_child_and_keeps_source_and_authority_separate(self):
         self.item.update(_allowBypass=True, modelOverride='sonnet')
@@ -392,10 +458,10 @@ class RecoveryHandoffTests(unittest.TestCase):
         child = recovery.commit(self.app, self.sid, token)['session']
         note = dict(self.app.get(child['id'])['handoff'])
         self.assertEqual(note, task_handoff.normalize_handoff(note))
-        for key, value in [('source', 'native'), ('recoveryKey', 'bad')]:
+        for key, value in [('source', 'native'), ('recoveryKey', 'bad'), ('summaryMethod', 'unknown')]:
             with self.assertRaises(ValueError):
                 task_handoff.normalize_handoff({**note, key: value})
-        old = {k: v for k, v in note.items() if k not in ('source', 'recoveryKey')}
+        old = {k: v for k, v in note.items() if k not in ('source', 'recoveryKey', 'summaryMethod')}
         self.assertEqual(old, task_handoff.normalize_handoff(old))
 
 
