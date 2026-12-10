@@ -1,10 +1,15 @@
 "use strict";
 
-// Coalesce transport fragments without changing their order or delaying a final message.
+// Coalesce transport fragments in order. Completed data is accepted immediately;
+// only replacement of a selected response body waits until selection is released.
 globalThis.WorkspaceStream = (() => {
-  const area = $("work-area"), latest = $("latest-response");
+  const area = $("work-area"), latest = $("latest-response"), conversation = $("conversation");
   const pending = new Map();
   const TEXT_LIMIT = 100000, PENDING_LIMIT = 100000, PENDING_MESSAGES = 16;
+  // Only the latest display snapshot for a selected body is retained. These
+  // limits match the transcript bounds; selection never grows a second history.
+  const selectedBodies = new Map(), SELECTED_TEXT_LIMIT = 500000, SELECTED_BODY_LIMIT = 150;
+  let selectedCharacters = 0, selectionObserver = null;
   let timer = null, scrollFrame = null, epoch = 0, following = true, pendingCharacters = 0;
   let observer = null, observing = false, suspended = false, readingTop = 0;
   let intentUntil = 0, direction = 0, dragging = false, touchY = null;
@@ -15,6 +20,57 @@ globalThis.WorkspaceStream = (() => {
     return selection && !selection.isCollapsed &&
       (area.contains?.(selection.anchorNode) || area.contains?.(selection.focusNode));
   };
+  function selectedBody(body) {
+    const selection = globalThis.getSelection?.();
+    if (!selection || selection.isCollapsed) return false;
+    if (body.contains?.(selection.anchorNode) || body.contains?.(selection.focusNode)) return true;
+    // A selection can span whole messages without either endpoint inside them.
+    for (let i = 0; i < (selection.rangeCount || 0); i++) {
+      try { if (selection.getRangeAt(i).intersectsNode(body)) return true; } catch (_) { /* A detached range is not a reading selection. */ }
+    }
+    return false;
+  }
+  function forgetSelected(body) {
+    const entry = selectedBodies.get(body);
+    if (entry) { selectedCharacters -= entry.text.length; selectedBodies.delete(body); }
+    if (!selectedBodies.size) { selectionObserver?.disconnect(); selectionObserver = null; }
+  }
+  function pruneSelected() {
+    for (const [body, entry] of selectedBodies)
+      if (entry.sessionId !== active?.id || entry.epoch !== epoch || !body.isConnected || !conversation.contains?.(body)) forgetSelected(body);
+  }
+  function flushSelected() {
+    pruneSelected();
+    for (const [body, entry] of selectedBodies) {
+      if (selectedBody(body)) continue;
+      forgetSelected(body);entry.apply(entry.text);
+    }
+    changed();
+  }
+  function deferSelected(body, text, apply, force = false) {
+    pruneSelected();
+    if (force || !body?.isConnected || !conversation.contains?.(body) || !selectedBody(body)) { forgetSelected(body);return false; }
+    const previous = selectedBodies.get(body), retained = selectedCharacters - (previous?.text.length || 0);
+    // Hard display bounds take precedence over keeping an oversized selection.
+    // The caller renders normally at that boundary; no final text is discarded.
+    if (text.length > TEXT_LIMIT || retained + text.length > SELECTED_TEXT_LIMIT || (!previous && selectedBodies.size >= SELECTED_BODY_LIMIT)) { forgetSelected(body);return false; }
+    selectedBodies.set(body, {text, apply, sessionId:active?.id, epoch});selectedCharacters = retained + text.length;
+    if (!selectionObserver && globalThis.MutationObserver) {
+      selectionObserver = new MutationObserver(pruneSelected);
+      selectionObserver.observe(conversation, {childList:true, subtree:true});
+    }
+    return true;
+  }
+  // Browser/OLE dragging of selected response text, links or images can retain
+  // native input capture on some WebView2 host-input runtimes. Selection/copy
+  // itself remains native. File attachment sources are explicitly registered;
+  // their MIME data does not exist yet at this capture-phase boundary.
+  conversation.addEventListener?.("dragstart", event => {
+    const source = event.target?.nodeType === 3 ? event.target.parentElement : event.target;
+    if (globalThis.WorkspaceAttachments?.isDragSource?.(source)) return;
+    const body = source?.closest?.(".message-body");
+    if (body && conversation.contains?.(body)) event.preventDefault();
+  }, true);
   function badge() { latest.hidden = !visible() || following; }
   function cancelScroll() {
     if (scrollFrame !== null) globalThis.cancelAnimationFrame?.(scrollFrame);
@@ -86,11 +142,13 @@ globalThis.WorkspaceStream = (() => {
   }
   function reset() {
     epoch++; pending.clear(); pendingCharacters = 0; clearTimeout(timer); timer = null;
+    selectedBodies.clear();selectedCharacters = 0;selectionObserver?.disconnect();selectionObserver = null;
     cancelScroll(); observer?.disconnect(); observing = false; clearIntent();
     suspended = false; readingTop = 0; following = true; latest.hidden = true;
   }
   function jump() {
     if (readingSelection()) globalThis.getSelection?.().removeAllRanges();
+    flushSelected();
     clearIntent(); following = true;
     if (visible() && !document.hidden) area.scrollTop = area.scrollHeight;
     changed();
@@ -100,6 +158,7 @@ globalThis.WorkspaceStream = (() => {
   // offscreen response may resize the transcript; do not pull that selection
   // back to the latest response when the layout observer runs.
   document.addEventListener?.("selectionchange", () => {
+    flushSelected();
     if (!visible() || document.hidden) return;
     if (readingSelection()) pause();
   });
@@ -172,6 +231,7 @@ globalThis.WorkspaceStream = (() => {
     cancelScroll(); clearIntent();
     if (pending.size) flush(); else changed();
   });
+  globalThis.addEventListener?.("pagehide", reset);
   latest.onclick = jump;
-  return {enqueue, flush, finish, reset, changed, jump, pause, suspend, resume, isFollowing:() => following};
+  return {enqueue, flush, finish, reset, changed, jump, pause, suspend, resume, deferSelected, pruneSelected, isFollowing:() => following};
 })();

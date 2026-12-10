@@ -62,6 +62,8 @@ class DesktopHost:
         self.profile = str((Path(state).resolve() / 'webview2').resolve())
         self.background, self.on_close, self.popen = background, on_close, popen
         self.lock = threading.RLock()
+        self._shutdown_delivery_lock = threading.Lock()
+        self._shutdown_delivery = None
         self.process = None
         self.admin_api_bridge = admin_api_bridge
         # A process-local trial switch still takes precedence over the app-owned
@@ -251,6 +253,42 @@ class DesktopHost:
                 return reply.get('confirmationShown') is True
             except (OSError, ValueError, queue.Empty):
                 return False
+
+    def shutdown_after_confirmation(self, confirmation_id, *, timeout=5):
+        """Request draft-safe shutdown after native consent, never force close.
+
+        A pipe flush or another host command can outlive its ACK timeout. Keep
+        at most one delivery worker so the tray caller can still report failure.
+        The server must revoke the one-use confirmation on False; a command
+        that was already written can arrive late and must not authorize exit.
+        """
+        if not isinstance(confirmation_id, str) or not re.fullmatch(r'[0-9a-f]{32}', confirmation_id):
+            return False
+        finished, cancelled = threading.Event(), threading.Event()
+        result = []
+        def deliver():
+            try:
+                with self.lock:
+                    if (cancelled.is_set() or self.closed or self.process is None
+                            or self.process.poll() is not None or self.reader is None
+                            or not self.reader.is_alive()):
+                        return
+                    reply = self._command('shutdown_after_confirmation', confirmationId=confirmation_id)
+                    result.append(reply.get('shutdownRequested') is True)
+            except (OSError, ValueError, queue.Empty):
+                pass
+            finally:
+                finished.set()
+        with self._shutdown_delivery_lock:
+            if self._shutdown_delivery is not None and self._shutdown_delivery.is_alive():
+                return False
+            worker = threading.Thread(target=deliver, name='workspace-desktop-shutdown', daemon=True)
+            self._shutdown_delivery = worker
+            worker.start()
+        if not finished.wait(timeout):
+            cancelled.set()
+            return False
+        return bool(result and result[0] is True)
 
     def set_appearance(self, theme):
         """Update the owned host only; an unopened/retired host is never started."""

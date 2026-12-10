@@ -207,6 +207,50 @@ class WorkspaceShutdownFrontendTests(unittest.TestCase):
           assert.match($('toast').textContent,/확인 시간이/);
         })()''')
 
+    def test_native_approved_exit_flushes_latest_draft_without_a_web_button(self):
+        self.run_case(r'''(async()=>{
+          active={id:'A',state:'running'};sessions=[{...active}];$('prompt').value='latest unsaved text';attachments=['keep.txt'];
+          let flushDone,reply,calls=0,flushes=0;
+          globalThis.WorkspaceDraftPersistence={flush:()=>{flushes++;return new Promise(resolve=>flushDone=resolve);}};
+          api=(path,data)=>{assert.equal(path,'/api/quit');assert.deepEqual(data,{confirmed:true,confirmationId:'e'.repeat(32)});calls++;return new Promise(resolve=>reply=resolve);};
+          assert.equal(shutdownAfterNativeConfirmation('e'.repeat(32)),true);
+          assert.equal(shutdownAfterNativeConfirmation('e'.repeat(32)),true);
+          assert.equal(shutdownAfterNativeConfirmation('f'.repeat(32)),false);
+          assert.equal(flushes,1);assert.equal(calls,0);assert.equal(appClosed,false);
+          assert.deepEqual(drafts.get('A'),{text:'latest unsaved text',attachments:['keep.txt']});
+          flushDone();await Promise.resolve();await Promise.resolve();
+          assert.equal(calls,1);assert.equal($('action-confirm').disabled,true);
+          reply({ok:true,closed:true,shutdownState:'closed'});
+          await Promise.resolve();await Promise.resolve();await Promise.resolve();
+          assert.equal(appClosed,true);assert.equal(shutdownState,'closed');
+        })()''')
+
+    def test_native_approved_exit_save_failure_cancels_nonce_without_closing(self):
+        self.run_case(r'''(async()=>{
+          $('prompt').value='keep this';const calls=[];
+          globalThis.WorkspaceDraftPersistence={flush:async()=>{throw Error('fixture storage failure');}};
+          api=async(path,data)=>{calls.push([path,data]);return {ok:true,cancelled:true};};
+          assert.equal(shutdownAfterNativeConfirmation('e'.repeat(32)),true);
+          await Promise.resolve();await Promise.resolve();await Promise.resolve();
+          assert.deepEqual(calls,[['/api/quit',{confirmed:false,confirmationId:'e'.repeat(32)}]]);
+          assert.equal(appClosed,false);assert.equal(quitting,false);assert.equal($('prompt').value,'keep this');
+          assert.match($('toast').textContent,/초안 저장/);
+        })()''')
+
+    def test_native_approved_exit_waits_for_the_actual_old_dialog_close_event(self):
+        self.run_case(r'''(async()=>{
+          const previous=confirmAction({title:'old question',message:'old',confirmLabel:'old'});
+          const dialog=$('action-dialog');let closeEvent;
+          dialog.close=value=>{dialog.returnValue=value;dialog.open=false;closeEvent=dialog.onclose;};
+          let calls=0,reply;api=()=>{calls++;return new Promise(resolve=>reply=resolve);};
+          assert.equal(shutdownAfterNativeConfirmation('e'.repeat(32)),true);
+          await Promise.resolve();assert.equal(calls,0);assert.equal(pendingConfirmation,previous);
+          closeEvent();await previous;await Promise.resolve();
+          assert.equal(calls,1);assert.equal(pendingConfirmation,null);
+          assert.equal(dialog.open,true);assert.equal($('action-confirm').disabled,true);
+          reply({ok:true,closed:true});await Promise.resolve();await Promise.resolve();
+        })()''')
+
     def test_native_quit_never_replaces_an_existing_confirmation(self):
         self.run_case(r'''(async()=>{
           const original=confirmAction({title:'existing question',message:'keep this',confirmLabel:'keep'});

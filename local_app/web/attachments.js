@@ -4,6 +4,12 @@ globalThis.WorkspaceAttachments = (() => {
   const zone = $("composer"), note = $("attachment-drop-status"), copies = new Map();
   const mime = "application/x-company-workspace-file";
   let drag = null, serial = 0, uploading = false, depth = 0;
+  const dragSources = new WeakSet();
+  function isDragSource(node) {
+    for (let current = node; current; current = current.parentElement || current.parentNode)
+      if (dragSources.has(current)) return true;
+    return false;
+  }
   const pathKey = value => String(value).replace(/\\/g,"/").toLowerCase();
   const currentKind = () => active ? active.kind === "chat" ? "chat" : "work" : globalThis.WorkspaceModes?.isChat() ? "chat" : "work";
   const policyFor = kind => kind === "chat" ? boot.chatAttachmentPolicy : boot.attachmentPolicy;
@@ -38,6 +44,7 @@ globalThis.WorkspaceAttachments = (() => {
     attach([path],context);return "added";
   }
   function makeDraggable(node, path, sessionId) {
+    dragSources.add(node);
     node.draggable = true;
     node.setAttribute("aria-description", "입력창으로 끌어 자료에 추가할 수 있습니다.");
     node.ondragstart = event => {
@@ -144,5 +151,5 @@ globalThis.WorkspaceAttachments = (() => {
   document.addEventListener?.("dragover",event=>{if(accepts(event))event.preventDefault();});
   document.addEventListener?.("drop",event=>{if(accepts(event)&&!zone.contains?.(event.target)){event.preventDefault();toast("파일을 아래 입력창에 끌어 놓아 주세요.");}});
   const forgetSession=id=>{for(const [path,entry] of copies)if(entry.sessionId===id)copies.delete(path);};
-  return {drop,uploadFiles,makeDraggable,renderNote,forgetSession,isUploading:()=>uploading,isCopy:path=>copies.has(pathKey(path)),attach,addPath};
+  return {drop,uploadFiles,makeDraggable,isDragSource,renderNote,forgetSession,isUploading:()=>uploading,isCopy:path=>copies.has(pathKey(path)),attach,addPath};
 })();

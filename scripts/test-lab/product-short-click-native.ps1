@@ -21,7 +21,7 @@ $compilerArgs=@('/nologo','/target:winexe','/main:ProductShortClickNative','/pla
 & $compiler @compilerArgs
 if($LASTEXITCODE -ne 0){throw 'Product input harness compilation failed.'}
 $sources=[ordered]@{}
-foreach($relative in @('deploy/Workspace.Desktop.cs','local_app/web/app.js','local_app/web/index.html','local_app/server.py','local_app/native_window.py','local_app/input_compatibility.py','local_app/web/input-compatibility.js','local_app/web/input-compatibility.css','scripts/test-lab/product-short-click-native.cs','scripts/test-lab/product-short-click-native.py','scripts/test-lab/product-short-click-native.js')){$sources[$relative]=(Get-FileHash -LiteralPath (Join-Path $repo $relative) -Algorithm SHA256).Hash}
+foreach($relative in @('deploy/Workspace.Desktop.cs','local_app/web/app.js','local_app/web/rendering.js','local_app/web/attachments.js','local_app/web/index.html','local_app/server.py','local_app/native_window.py','local_app/input_compatibility.py','local_app/web/input-compatibility.js','local_app/web/input-compatibility.css','scripts/test-lab/product-short-click-native.cs','scripts/test-lab/product-short-click-native.py','scripts/test-lab/product-short-click-native.js')){$sources[$relative]=(Get-FileHash -LiteralPath (Join-Path $repo $relative) -Algorithm SHA256).Hash}
 $baseCommit=(& git -C $repo rev-parse HEAD).Trim()
 & git -C $repo diff --quiet -- deploy/Workspace.Desktop.cs
 $hostChangedFromHead=$LASTEXITCODE -eq 1

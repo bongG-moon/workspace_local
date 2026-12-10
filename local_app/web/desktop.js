@@ -227,5 +227,7 @@ globalThis.WorkspaceDesktop = (() => {
   globalThis.addEventListener?.("focus",viewed);
   document.addEventListener("visibilitychange",viewed);
   document.addEventListener("close",viewed,true);
-  return {apply,follow,presence,viewed,open,close,confirmShutdown:confirmationId=>confirmShutdownChallenge(confirmationId)};
+  return {apply,follow,presence,viewed,open,close,
+    confirmShutdown:confirmationId=>confirmShutdownChallenge(confirmationId),
+    shutdownAfterConfirmation:confirmationId=>shutdownAfterNativeConfirmation(confirmationId)};
 })();

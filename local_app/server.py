@@ -237,6 +237,7 @@ class LocalApp:
         self._shutdown_issues = []
         self._close_lock = threading.Lock()
         self._quit_confirmation = None
+        self._native_quit_lock = threading.Lock()
         self.sessions = {}
         self.command, self.info, self.demo = command, info or {}, demo
         self._injected_command = command is not None
@@ -1573,13 +1574,15 @@ class LocalApp:
                 active.append(item['id'])
         return {'activeTaskCount': len(active), 'activeOperationCount': self._active_operations}
 
-    def begin_quit_confirmation(self):
+    def begin_quit_confirmation(self, *, replace=False):
         with self.lock:
             current = self._quit_confirmation
-            if current and current['expires'] > time.monotonic():
+            if not replace and current and current['expires'] > time.monotonic():
                 return current['id']
             identifier = secrets.token_hex(16)
-            self._quit_confirmation = {'id': identifier, 'expires': time.monotonic() + 300}
+            self._quit_confirmation = {'id': identifier, 'expires': time.monotonic() + 300,
+                'resolved': threading.Event(), 'completed': threading.Event(),
+                'confirmed': None, 'result': None}
             return identifier
 
     def discard_quit_confirmation(self, identifier):
@@ -1599,9 +1602,15 @@ class LocalApp:
                 raise BridgeError('quit_confirmation_expired',
                     '종료 확인 요청이 만료되었습니다. 앱 종료를 다시 선택해 주세요.', '앱 종료 다시 선택')
             self._quit_confirmation = None
-        if not confirmed:
-            return {'ok': True, 'cancelled': True, **self.shutdown_status()}
-        return self.request_quit(confirmed=True)
+            current['confirmed'] = confirmed
+            current['resolved'].set()
+        try:
+            result = (self.request_quit(confirmed=True) if confirmed else
+                      {'ok': True, 'cancelled': True, **self.shutdown_status()})
+            current['result'] = result
+            return result
+        finally:
+            current['completed'].set()
 
     def request_quit(self, *, confirmed=False):
         if type(confirmed) is not bool:
@@ -5246,6 +5255,57 @@ def _installed_launcher():
         return False
 
 
+def quit_from_native_tray(app, window, server, serving, *, confirm=None, notice=None,
+                          prepare_timeout=10, cleanup_timeout=30):
+    """Native consent, then the existing draft-safe authenticated quit path.
+
+    The tray message thread stays free. No app/session lock is held while the
+    user decides or while the page saves its draft. A missing/late page response
+    revokes the challenge; it never becomes permission to force a process exit.
+    """
+    from .tray import confirm_native_exit, notify_native_exit_failure
+    confirm = confirm or confirm_native_exit
+    notice = notice or notify_native_exit_failure
+    if not app._native_quit_lock.acquire(blocking=False):
+        return None
+    try:
+        if not serving.wait(35):
+            return False
+        if confirm() is not True:
+            return None
+        if app._desktop_window is not None and app._shutdown_state == 'running':
+            identifier = app.begin_quit_confirmation(replace=True)
+            with app.lock:
+                attempt = app._quit_confirmation
+            delivered = window.shutdown_after_confirmation(identifier)
+            if not delivered or not attempt['resolved'].wait(prepare_timeout):
+                # Consume/revoke under the same lock as resolve(). If the page
+                # crossed the commit boundary first, follow its actual result.
+                if app.discard_quit_confirmation(identifier):
+                    notice('화면에서 초안 저장과 종료 요청을 확인하지 못했어요. 앱을 자동으로 종료하지 않았습니다. '
+                           '작성 중인 내용을 확인한 뒤 다시 시도해 주세요.')
+                    return False
+            if attempt['confirmed'] is not True:
+                notice('종료 전에 초안 저장을 확인하지 못했어요. 앱을 종료하지 않았습니다. '
+                       '작성 중인 내용을 확인한 뒤 다시 시도해 주세요.')
+                return False
+            if not attempt['completed'].wait(cleanup_timeout):
+                notice('종료 요청은 전달됐지만 작업 정리가 아직 끝나지 않았어요. '
+                       '강제로 종료하지 않았습니다. 잠시 후 상태를 확인해 주세요.')
+                return None
+            result = attempt['result'] or {}
+        else:
+            result = app.request_quit(confirmed=True)
+        if result.get('closed') is not True:
+            notice('앱에서 시작한 작업의 종료를 확인하지 못했어요. '
+                   '앱과 작업 상태를 확인한 뒤 완전 종료를 다시 선택해 주세요.')
+            return False
+        server.shutdown()
+        return True
+    finally:
+        app._native_quit_lock.release()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", type=Path, default=Path(os.environ.get("LOCALAPPDATA", Path.home())) / "CompanyAgent/local-ui")
@@ -5273,27 +5333,7 @@ def main():
         app.notifier = AttentionNotifier(enabled=True)
     serving = threading.Event()
     def quit_from_tray():
-        if not serving.wait(35):
-            return False
-        # An open (even tray-hidden) editor must flush its last debounced draft
-        # before shutdown. The existing one-use screen confirmation owns exit.
-        if app._desktop_window is not None and app._shutdown_state == 'running':
-            identifier = app.begin_quit_confirmation()
-            if window.confirm_shutdown(identifier):
-                return None
-            app.discard_quit_confirmation(identifier)
-            return False
-        result = app.request_quit()
-        if result.get('confirmationRequired'):
-            identifier = app.begin_quit_confirmation()
-            if window.confirm_shutdown(identifier):
-                return None  # The authenticated screen decision owns completion.
-            app.discard_quit_confirmation(identifier)
-            return False
-        if result.get('closed') is not True:
-            return False
-        server.shutdown()
-        return True
+        return quit_from_native_tray(app, window, server, serving)
     window = DesktopHost(app.notifier, url, args.state, on_close=quit_from_tray,
                          on_event=app.ui_health.native, admin_api_bridge=app.execution_mode == 'administrator',
                          appearance=app.appearance.snapshot()['theme'],

@@ -34,6 +34,35 @@ def _notification_text(value, units):
     return value.encode('utf-16-le')[:units * 2].decode('utf-16-le', errors='ignore').strip()
 
 
+def _native_exit_message(message, *, confirm=False):
+    """Run only on the exit callback worker, independently of WebView input.
+
+    No owner HWND crosses into the WebView thread. The Windows dialog owns its
+    message loop; neither the tray loop nor any application lock is held here.
+    """
+    if os.name != 'nt':
+        return False
+    from ctypes import wintypes as wt
+    show = ctypes.WinDLL('user32', use_last_error=True).MessageBoxW
+    show.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
+    show.restype = ctypes.c_int
+    # OK/Cancel with Cancel selected by default; notices have just OK.
+    flags = (0x00000001 | 0x00000100 if confirm else 0) | 0x00000030 | 0x00010000
+    return show(None, message, 'AX Workspace', flags) == 1
+
+
+def confirm_native_exit():
+    return _native_exit_message(
+        '앱을 완전히 종료할까요?\n\n'
+        '작성 중인 초안을 저장한 뒤 이 앱의 진행 중인 작업과 연결을 종료합니다. '
+        '이미 저장된 대화와 파일은 유지되며, 앱이 꺼져 있는 동안 예약은 실행되지 않습니다.',
+        confirm=True)
+
+
+def notify_native_exit_failure(message):
+    _native_exit_message(message)
+
+
 class WorkspaceTray:
     """One tray per instance_key, using a dedicated native message-loop thread.
 

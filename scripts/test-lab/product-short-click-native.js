@@ -59,7 +59,9 @@
     if(regression.events.length>=256){regression.dropped++;return;}
     if(kind==='pointerdown')regression.pointerId=e.pointerId;
     const allowedKeys=['Tab','Shift','Escape','ArrowLeft','Backspace','Enter'];
-    regression.events.push({kind,observedMs:performance.now(),eventTime:e.timeStamp,trusted:e.isTrusted,target:key(e.target),key:typeof e.key==='string'?(allowedKeys.includes(e.key)?e.key:'character'):null,buttons:e.buttons??null,pointerId:e.pointerId??null,x:e.clientX??null,y:e.clientY??null,documentFocused:document.hasFocus(),defaultPrevented:e.defaultPrevented});
+    const row={kind,observedMs:performance.now(),eventTime:e.timeStamp,trusted:e.isTrusted,target:key(e.target),key:typeof e.key==='string'?(allowedKeys.includes(e.key)?e.key:'character'):null,buttons:e.buttons??null,pointerId:e.pointerId??null,x:e.clientX??null,y:e.clientY??null,documentFocused:document.hasFocus(),defaultPrevented:e.defaultPrevented};
+    regression.events.push(row);
+    if(kind==='dragstart')setTimeout(()=>{row.defaultPreventedAfterDispatch=e.defaultPrevented;},0);
   },{capture:true,passive:true});
   window.productClickAudit={
     setup(id){setupError=null;setupDone=false;Promise.resolve(selectSession(id)).then(()=>{setupDone=true;},e=>{setupError=String(e);});return true;},
@@ -104,12 +106,26 @@
       }
       pane.append(target);document.body.append(pane);getSelection()?.removeAllRanges();return true;
     },
+    prepareConversationDragFixture(){
+      this.prepareDragFixture();
+      const pane=document.getElementById('native-drag-fixture');pane.classList.add('message-body');
+      pane.style.userSelect='text';document.getElementById('conversation').append(pane);
+      const image=document.createElement('img');image.id='native-drag-image';image.alt='Isolated drag fixture';image.width=70;image.height=40;
+      image.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="70" height="40"><rect width="70" height="40" fill="gray"/></svg>');
+      document.getElementById('native-drag-target').before(image);return true;
+    },
+    prepareConversationCustomFixture(){
+      this.prepareDragFixture(true);
+      const pane=document.getElementById('native-drag-fixture');pane.classList.add('message-body');document.getElementById('conversation').append(pane);
+      WorkspaceAttachments.makeDraggable(document.getElementById('native-drag-custom'),active.workspace+'/native-fixture.txt',active.id);
+      return true;
+    },
     fixturePoint(which){
       const text=document.getElementById('native-drag-text');if(!text)throw Error('No drag fixture');
       const r=text.getBoundingClientRect();let x,y,node=text;
       if(which==='selectionStart'){x=r.left+1;y=r.top+r.height/2;}
       else if(which==='selectionEnd'){x=r.right-1;y=r.top+r.height/2;}
-      else {node=document.getElementById(which==='custom'?'native-drag-custom':which==='link'?'native-drag-link':which==='drop'?'native-drag-target':'native-drag-text');const a=node.getBoundingClientRect();x=a.left+a.width/2;y=a.top+a.height/2;}
+      else {node=document.getElementById(which==='custom'?'native-drag-custom':which==='link'?'native-drag-link':which==='image'?'native-drag-image':which==='drop'?'native-drag-target':'native-drag-text');const a=node.getBoundingClientRect();x=a.left+a.width/2;y=a.top+a.height/2;}
       if(!node.contains(document.elementFromPoint(x,y)))throw Error('Covered fixture point');
       return {x,y,width:innerWidth,height:innerHeight,dpr:devicePixelRatio,target:key(node)};
     },

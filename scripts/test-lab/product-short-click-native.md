@@ -1,5 +1,17 @@
 # 실제 제품 화면의 짧은 클릭 검증
 
+## 답변 내부 드래그 방지 회귀
+
+`--conversation-drag-checks --host-input-processing --hold-ms 10 20 --per-interval 1 --no-native-trace`는 답변 본문의 새 입력 보호를 검사합니다. 새 출력 폴더에서 빌드한 뒤 기존의 소유 창 확인과 `start.signal` 절차로 시작합니다. 다른 내부 드래그 시험이나 복구용 옵션과 함께 사용할 수 없습니다.
+
+- 실제 제품의 `#conversation .message-body` 안에 격리된 텍스트, 링크, 이미지를 준비합니다. Windows 입력으로 텍스트를 선택한 뒤 선택한 글자, 링크, 이미지를 각각 끕니다.
+- 각 끌기는 신뢰된 `dragstart`가 한 번 발생하고 제품 코드가 취소해야 합니다. 기본 드래그가 시작되지 않았으므로 `drop`과 `dragend`가 없는 것이 이 경우의 기대 결과입니다. 기존 내부 드롭 시험의 성공 기준은 변경하지 않습니다.
+- 제품의 `WorkspaceAttachments.makeDraggable`에 등록된 자료 항목을 같은 본문 안에 두어 예외 경로를 확인합니다. 시험 전용 MIME을 받는 영역에 실제 `dragstart/drop/dragend`가 한 번씩 발생해야 합니다. 실제 첨부 업로드나 탐색기에서 가져오는 외부 파일 시험은 아닙니다.
+- 기본 키보드 편집과 Tab 이동, 모달 Escape, 업무 손잡이 취소를 포함합니다. 세 보호 동작과 자료 드롭 이후 실제 제품 버튼을 10/20ms로 누르고 Shift 입력을 확인합니다. 한 회차는 제품 버튼 26회, 회귀 8종, 후속 Shift 5쌍입니다.
+- `AllowHostInputProcessing=true`, `AllowExternalDrop=true`를 유지합니다. DOM 클릭 합성, CDP 드래그 취소, 놓음 재전송을 사용하지 않습니다. `--no-native-trace`를 지정하면 OS 큐 관측 범위에 관한 결론을 내리지 않습니다.
+
+이 시험은 합성 서버 스트림이 있는 격리된 실제 제품 화면의 입력 검증입니다. 실제 Claude 응답, 현장 Windows 10 환경, 물리 마우스, 한글 IME, 장시간 메모리 안정성 검증을 대신하지 않습니다. 선택 도중 최종 서식 렌더링과 저장 한도는 별도 프런트엔드 회귀 시험에서 확인합니다.
+
 이 시험기는 저장소의 현재 `deploy/Workspace.Desktop.cs`를 시험용으로 다시 작성하지 않고 별도 진입점과 함께 컴파일합니다. 제품 소스 자체가 HEAD에서 변경됐는지는 빌드 기록의 `productionHostChangedFromHEAD`로 구분합니다. 실제 `LocalApp(demo=True)` 서버와 제품 HTML/API를 사용하며, 출력 폴더 아래에 업무 3개와 WebView 프로필을 만듭니다. Claude 호출과 개인 업무 데이터 변경은 없습니다. 부모 프로세스의 제어 파이프, 트레이, 알림 표시 전체 흐름을 검증하는 시험은 아닙니다.
 
 ## 빌드와 실행

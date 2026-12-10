@@ -777,14 +777,16 @@ function messageTruncation(article,truncated){
   if(truncated&&!note){note=el("small","긴 답변의 앞부분만 표시해요. 이 화면의 표시 제한은 Claude 대화 기록을 변경하지 않아요.","message-interrupted message-truncated");article.append(note);}
   else if(!truncated)note?.remove();
 }
-function renderBoundedMessageText(body,text,role,options={}){
-  if(globalThis.WorkspaceRichContent?.render(body,text,{sessionId:active?.id,workspace:active?.workspace,role,workspaceDetached:options.workspaceDetached===true}))return;
+function renderBoundedMessageText(body,text,role,options={},afterRender=null){
+  if(globalThis.WorkspaceStream?.deferSelected?.(body,text,next=>renderBoundedMessageText(body,next,role,options,afterRender)))return true;
+  if(globalThis.WorkspaceRichContent?.render(body,text,{sessionId:active?.id,workspace:active?.workspace,role,workspaceDetached:options.workspaceDetached===true})){afterRender?.(text.length);return false;}
   // Markup-dense responses stay plain text. This avoids creating tens
   // of thousands of table/list/inline nodes from a bounded but pathological reply.
   let marks=0;const pattern=/\n|\||\*\*|`/g;while(marks<=600&&pattern.exec(text))marks++;
   body.setAttribute("style",marks>600?"white-space:pre-wrap":"");
   body.textContent="";
   if(marks>600){body.replaceChildren();body.textContent=text;}else renderText(body,text,options);
+  afterRender?.(text.length);return false;
 }
 function boundConversation(keep,updateHistory=true){
   const conversation=$("conversation"),articles=[...conversation.children].filter(node=>node.classList.contains("message"));
@@ -800,7 +802,7 @@ function boundConversation(keep,updateHistory=true){
     // Many simultaneous text blocks can otherwise bypass the aggregate bound.
     // Retain each live block's identity and bounded prefix whenever possible.
     const old=node.dataset.streamText||"",excess=Math.max(0,total-CONVERSATION_TEXT_LIMIT),length=Math.max(0,old.length-excess);
-    if(old.length&&length<old.length){node.dataset.streamText=old.slice(0,length);node.dataset.streamTruncated="true";node.dataset.messageSize=String(length);const body=node.querySelector(".message-body");if(!globalThis.WorkspaceRichContent?.streamChart?.(body,node.dataset.streamText,0))body.textContent=node.dataset.streamText;total-=old.length-length;messageTruncation(node,true);}
+    if(old.length&&length<old.length){node.dataset.streamText=old.slice(0,length);node.dataset.streamTruncated="true";node.dataset.messageSize=String(length);renderStreamBody(node.querySelector(".message-body"),node.dataset.streamText,0,true);total-=old.length-length;messageTruncation(node,true);}
     if(count>CONVERSATION_MESSAGE_LIMIT)discard(node);
   }
   if(removed&&!conversation.querySelector(".conversation-limit"))conversation.prepend(el("p","최근 대화 일부만 표시하고 있어요. 표시 범위는 최대 150개 메시지·50만 자이며 Claude 기록은 변경하지 않아요.","message-interrupted conversation-limit"));
@@ -816,6 +818,7 @@ function boundConversation(keep,updateHistory=true){
     let characters=messages.reduce((sum,message)=>sum+size(message),0);while(messages.length>1&&characters>CONVERSATION_TEXT_LIMIT)characters-=size(messages.shift());
     active.messages=messages;
   }
+  globalThis.WorkspaceStream?.pruneSelected?.();
 }
 function renderAttachmentReads(article,rows){
   article.querySelector(".attachment-read-notices")?.remove();article.querySelector(".attachment-read-heading")?.remove();
@@ -890,7 +893,15 @@ function mountMessage(message){
   const raw=String(message.text||""),text=raw.slice(0,MESSAGE_TEXT_LIMIT),truncated=!!message.uiTruncated||raw.length>MESSAGE_TEXT_LIMIT;
   const messageOptions={workspaceDetached:message.workspaceDetached===true};
   const sk=streamKey(message),existing=message.messageId&&!message.backgroundReply&&!message.background?streaming.get(sk):null;
-  if(existing){renderBoundedMessageText(existing.querySelector(".message-body"),text,message.role,messageOptions);existing.classList.remove("streaming");delete existing.dataset.streamText;delete existing.dataset.streamTruncated;existing.dataset.messageSize=String(text.length);if(message.runId)existing.dataset.runId=message.runId;streaming.delete(sk);messageTruncation(existing,truncated);messageObservedAt(existing,message);mountRequestRecord(existing);restoreRequestReadingAnchor(recordReading);return existing;}
+  if(existing){
+    const previousSize=Number(existing.dataset.messageSize||0);
+    const deferred=renderBoundedMessageText(existing.querySelector(".message-body"),text,message.role,messageOptions,length=>{existing.dataset.messageSize=String(length);});
+    // A normalized final reply can be shorter than the selected live text.
+    // Account for that still-visible text until its deferred replacement runs.
+    existing.dataset.messageSize=String(deferred?Math.max(previousSize,text.length):text.length);
+    existing.classList.remove("streaming");delete existing.dataset.streamText;delete existing.dataset.streamTruncated;
+    if(message.runId)existing.dataset.runId=message.runId;streaming.delete(sk);messageTruncation(existing,truncated);messageObservedAt(existing,message);mountRequestRecord(existing);restoreRequestReadingAnchor(recordReading);return existing;
+  }
   const article=el("article",null,`message ${message.role}`),fileText=Array.isArray(message.files)?message.files.slice(0,12).map(basename).join(" · "):"";article.dataset.messageSize=String(text.length+fileText.length);const label=el("div",message.role==="user"?"나":"AX Workspace","message-label");if(message.backgroundReply||message.background)label.append(el("span","백그라운드 작업 결과","message-external-source"));if(message.source==="claude")label.append(el("span","다른 곳에서 이어 쓴 대화","message-external-source"));article.append(label);const body=el("div",null,"message-body");if(message.role!=="user" || !globalThis.WorkspaceRowDrafts?.renderSent?.(body,text))renderBoundedMessageText(body,text,message.role,messageOptions);article.append(body);if(fileText){if(globalThis.WorkspaceRichContent&&!message.pending)WorkspaceRichContent.files(article,message.files,{sessionId:active?.id,workspace:active?.workspace,...messageOptions});else article.append(el("div",fileText,"message-files"));}if(message.role==="user"){renderAttachmentReads(article,message.attachmentReads);article.dataset.navPreview=(text.slice(0,120).replace(/\s+/g," ").trim()||fileText||"첨부 자료 요청").slice(0,120);}article.dataset.runId=message.runId||"";messageTruncation(article,truncated);appendRequestMessage(article);mountRequestRecord(article);messageObservedAt(article,message);restoreRequestReadingAnchor(recordReading);return article;
 }
 function renderMessage(message){
@@ -920,6 +931,26 @@ function restoreSavedMessages(messages,acknowledged=-1,pending=null,afterMessage
   if(!afterMessage&&article)boundConversation(article);
   syncRequestRecords();
 }
+function renderStreamBody(body,text,previousLength=0,force=false){
+  const apply=next=>{
+    const textNode=body.firstChild;
+    if(!globalThis.WorkspaceRichContent?.streamChart?.(body,next,previousLength)){
+      if(textNode?.nodeType===3&&body.childNodes.length===1&&textNode.length===previousLength)textNode.appendData(next.slice(previousLength));
+      else body.textContent=next;
+    }
+  };
+  if(!globalThis.WorkspaceStream?.deferSelected?.(body,text,apply,force))apply(text);
+}
+function finishInterruptedBody(body,text){
+  const options={sessionId:active?.id,workspace:active?.workspace};
+  const apply=next=>{
+    // A chart fence may have arrived while this body was selected, before the
+    // rich renderer saw it. Reconcile that latest text before finishing charts.
+    renderStreamBody(body,next,0,true);
+    globalThis.WorkspaceRichContent?.finishChartStream?.(body,next,options);
+  };
+  if(!globalThis.WorkspaceStream?.deferSelected?.(body,text,apply))apply(text);
+}
 function applyDelta(data){
   const recordReading=requestReadingAnchor();
   const sk=streamKey(data);let article=streaming.get(sk);
@@ -930,13 +961,9 @@ function applyDelta(data){
   if(addition)article.dataset.streamText=old+addition;
   if(data.uiTruncated||incoming.length>available)article.dataset.streamTruncated="true";
   article.dataset.messageSize=String(article.dataset.streamText.length);
-  const body=article.querySelector(".message-body"),textNode=body.firstChild;
   // Streaming text stays plain until the final message. Append to its existing
   // text node instead of replacing a growing response on every small fragment.
-  if(!globalThis.WorkspaceRichContent?.streamChart?.(body, article.dataset.streamText, old.length)){
-    if(textNode?.nodeType===3&&body.childNodes.length===1&&textNode.length===old.length){if(addition)textNode.appendData(addition);}
-    else body.textContent=article.dataset.streamText;
-  }
+  renderStreamBody(article.querySelector(".message-body"),article.dataset.streamText,old.length);
   messageTruncation(article,article.dataset.streamTruncated==="true");
   // Delta events do not mutate active.messages; its bounds are enforced when
   // complete messages arrive. Keep visible streaming bounds on every fragment.
@@ -1335,7 +1362,7 @@ function handleEvent(event){
   if(Array.isArray(d.toolActivity))for(const record of d.toolActivity)globalThis.WorkspaceToolActivity?.render(record);
   if(event.type==="queued_user"&&!renderedQueuedRequests.has(d.requestId)){if(d.requestId)renderedQueuedRequests.add(d.requestId);const message={role:"user",text:d.text,files:d.files||[],requestId:d.requestId,runId:d.runId};active.messages=active.messages||[];active.messages.push(message);$("conversation").querySelector(".conversation-empty")?.remove();renderMessage(message);}
   if(["assistant","assistant_delta"].includes(event.type)){$("conversation").querySelector(".conversation-empty")?.remove();event.type==="assistant"?renderMessage({role:"assistant",...d}):renderDelta(d);}
-  if(event.type==="status"){if(["stopped","error"].includes(d.state))globalThis.WorkspaceStream?.flush();if(d.state==="starting")active.verification=null;if(["stopped","error"].includes(d.state))active.choice=null;if(d.runId)active.lastRunId=d.runId;setStatus(d.state,d.label,d.runId);if(d.connection){active.connection=d.connection;if("modelOverride" in d.connection)active.modelOverride=d.connection.modelOverride;renderConnection(d.connection);}if(d.state==="stopped"){$("requests").replaceChildren();for(const node of streaming.values()){globalThis.WorkspaceRichContent?.finishChartStream?.(node.querySelector(".message-body"),node.dataset.streamText,{sessionId:active?.id,workspace:active?.workspace});node.classList.remove("streaming");node.append(el("small","중지 전까지 받은 내용","message-interrupted"));}streaming.clear();refreshInspector(true);}else if(d.state==="error")refreshInspector();}
+  if(event.type==="status"){if(["stopped","error"].includes(d.state))globalThis.WorkspaceStream?.flush();if(d.state==="starting")active.verification=null;if(["stopped","error"].includes(d.state))active.choice=null;if(d.runId)active.lastRunId=d.runId;setStatus(d.state,d.label,d.runId);if(d.connection){active.connection=d.connection;if("modelOverride" in d.connection)active.modelOverride=d.connection.modelOverride;renderConnection(d.connection);}if(d.state==="stopped"){$("requests").replaceChildren();for(const node of streaming.values()){finishInterruptedBody(node.querySelector(".message-body"),node.dataset.streamText);node.classList.remove("streaming");node.append(el("small","중지 전까지 받은 내용","message-interrupted"));}streaming.clear();refreshInspector(true);}else if(d.state==="error")refreshInspector();}
   if(event.type==="connected"){
     // A CLI initialized event is live even on older runtimes that omitted this
     // field. An explicit false still wins during connection cleanup.
@@ -1360,7 +1387,7 @@ function handleEvent(event){
   if(event.type==="execution")globalThis.WorkspaceExecutionView?.render(d);
   if(event.type==="tool_activity"){ $("conversation").querySelector(".conversation-empty")?.remove();globalThis.WorkspaceToolActivity?.render(d); }
   if(event.type==="result"){if(d.lastRunId)active.lastRunId=d.lastRunId;if(d.branch)active.branch=d.branch;if(d.sessionId)active.sessionId=d.sessionId;active.verification=d.verification||(["needs-review","unverified"].includes(active.verification?.state)?active.verification:{state:"unverified",message:"요청은 끝났지만 결과 검증 상태는 확인하지 못했습니다."});setStatus(stopState()==="stopped"?"stopped":"done");refreshInspector(true);if(d.budgetWarning)toast(d.budgetWarning);refreshSessionMeta();}if(event.type==="artifacts")refreshResults(true);
-  if(event.type==="error"){globalThis.WorkspaceStream?.flush();error(d.message,null,d.code,d.diagnostic);active.choice=null;setStatus("error");if("resumeSessionId" in d)active.sessionId=d.resumeSessionId;$("requests").replaceChildren();for(const node of streaming.values()){globalThis.WorkspaceRichContent?.finishChartStream?.(node.querySelector(".message-body"),node.dataset.streamText,{sessionId:active?.id,workspace:active?.workspace});node.classList.remove("streaming");node.append(el("small","연결 중단 전까지 받은 내용","message-interrupted"));}streaming.clear();refreshInspector();}if(event.type==="notice")toast(d.message);
+  if(event.type==="error"){globalThis.WorkspaceStream?.flush();error(d.message,null,d.code,d.diagnostic);active.choice=null;setStatus("error");if("resumeSessionId" in d)active.sessionId=d.resumeSessionId;$("requests").replaceChildren();for(const node of streaming.values()){finishInterruptedBody(node.querySelector(".message-body"),node.dataset.streamText);node.classList.remove("streaming");node.append(el("small","연결 중단 전까지 받은 내용","message-interrupted"));}streaming.clear();refreshInspector();}if(event.type==="notice")toast(d.message);
   if(d.runTiming)globalThis.WorkspaceRequestTiming?.render(d.runTiming);
   syncRequestRecordLayout();globalThis.WorkspaceRequestTiming?.sync();restoreRequestReadingAnchor(recordReading);
   if(Object.prototype.hasOwnProperty.call(d,"resultReceipt"))globalThis.WorkspaceResultReceipts?.completed(d.resultReceipt);
@@ -2432,8 +2459,32 @@ async function requestShutdown(payload={}){
   }
 }
 let nativeQuitConfirmation=null;
+let nativeShutdownRequest=null;
+function shutdownAfterNativeConfirmation(confirmationId){
+  if(typeof confirmationId!=="string"||!/^[a-f0-9]{32}$/.test(confirmationId))return false;
+  if(nativeShutdownRequest===confirmationId)return true;
+  if(appClosed||quitting||checkingShutdown||nativeShutdownRequest)return false;
+  nativeShutdownRequest=confirmationId;
+  // The Windows dialog already received consent. Retire any old web question
+  // as cancelled; it must never reuse the new one-use server confirmation.
+  const previousConfirmation=pendingConfirmation;
+  if(previousConfirmation)$("action-dialog").close("cancel");
+  nativeQuitConfirmation=null;
+  void (async()=>{
+    try{
+      // Let the old dialog's cancellation settle before showing progress.
+      if(previousConfirmation)await previousConfirmation;
+      await requestShutdown({confirmed:true,confirmationId});
+      // Draft-save failures leave the live app intact. Tell the native waiter
+      // that preparation failed instead of relying on an unclickable toast.
+      if(!appClosed)await api("/api/quit",{confirmed:false,confirmationId});
+    }catch(_){/* The native waiter expires this challenge without closing. */}
+    finally{if(nativeShutdownRequest===confirmationId)nativeShutdownRequest=null;}
+  })();
+  return true; // Delivery only; draft persistence and API acknowledgement follow.
+}
 function confirmShutdownChallenge(confirmationId){
-  if(typeof confirmationId!=="string"||!/^[a-f0-9]{32}$/.test(confirmationId)||appClosed||quitting)return false;
+  if(typeof confirmationId!=="string"||!/^[a-f0-9]{32}$/.test(confirmationId)||appClosed||quitting||nativeShutdownRequest)return false;
   if(nativeQuitConfirmation===confirmationId)return true;
   if(nativeQuitConfirmation||pendingConfirmation)return false;
   nativeQuitConfirmation=confirmationId;

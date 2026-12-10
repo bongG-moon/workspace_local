@@ -93,10 +93,10 @@ internal sealed class ProductShortClickNative {
     readonly List<object> keyboardTransitionStages=new List<object>();
     object keyboardTransitionInput;
     string keyboardTransitionValidity="not_run";
-    readonly bool internalDragChecksRequested,nativeTraceEnabled;
+    readonly bool internalDragChecksRequested,conversationDragChecksRequested,nativeTraceEnabled;
     readonly bool nativeDropBridgeProbe,cancelDragProbe,customDragFirst,repeatCustomAfterCancel,acceptInternalNoopDrop,externalDropDisabledOnly,reregisterDropAfterCancelProbe;
     bool externalDropBeforeProbe,baseAllowDropBeforeProbe;
-    int PlannedClicks { get { return perInterval*holdIntervals.Length*(keyboardTransitionKey!=null?2:5)+regressionRepeats*((internalDragChecksRequested?20:0)+(repeatCustomAfterCancel?4:0)+(reregisterDropAfterCancelProbe?4:0)); } }
+    int PlannedClicks { get { return perInterval*holdIntervals.Length*(keyboardTransitionKey!=null?2:5)+regressionRepeats*((internalDragChecksRequested?20:0)+(conversationDragChecksRequested?16:0)+(repeatCustomAfterCancel?4:0)+(reregisterDropAfterCancelProbe?4:0)); } }
     readonly List<Dictionary<string,object>> regressionChecks=new List<Dictionary<string,object>>();
     readonly List<object> setupInputs=new List<object>();
     readonly JavaScriptSerializer json=new JavaScriptSerializer {MaxJsonLength=32*1024*1024};
@@ -151,6 +151,7 @@ internal sealed class ProductShortClickNative {
         regressionChecksRequested=config.ContainsKey("regressionChecks")&&Convert.ToBoolean(config["regressionChecks"]);
         regressionRepeats=ParseRegressionRepeats(config,regressionChecksRequested,keyboardTransitionKey);
         internalDragChecksRequested=config.ContainsKey("internalDragChecks")&&Convert.ToBoolean(config["internalDragChecks"]);
+        conversationDragChecksRequested=config.ContainsKey("conversationDragChecks")&&Convert.ToBoolean(config["conversationDragChecks"]);
         nativeTraceEnabled=!config.ContainsKey("nativeTraceEnabled")||Convert.ToBoolean(config["nativeTraceEnabled"]);
         nativeDropBridgeProbe=config.ContainsKey("nativeDropBridgeProbe")&&Convert.ToBoolean(config["nativeDropBridgeProbe"]);
         cancelDragProbe=config.ContainsKey("cancelDragProbe")&&Convert.ToBoolean(config["cancelDragProbe"]);
@@ -167,6 +168,7 @@ internal sealed class ProductShortClickNative {
         if(customDragFirst&&!cancelDragProbe)throw new InvalidDataException("Custom-first ordering requires the explicit cancel-drag probe suite");
         if(repeatCustomAfterCancel&&!customDragFirst)throw new InvalidDataException("Repeated custom drop requires custom-first ordering");
         if(internalDragChecksRequested&&!regressionChecksRequested)throw new InvalidDataException("Internal drag checks require base regressions");
+        if(conversationDragChecksRequested&&(!hostInputProcessingRequested||!regressionChecksRequested||keyboardTransitionKey!=null||internalDragChecksRequested||nativeDropBridgeProbe||cancelDragProbe||customDragFirst||repeatCustomAfterCancel||acceptInternalNoopDrop||externalDropDisabledOnly||reregisterDropAfterCancelProbe))throw new InvalidDataException("Conversation guard requires host input, base regressions and unchanged drop routing without intervention probes");
         if(PlannedClicks>150)throw new InvalidDataException("All measured clicks including post-drag checks must be at most 150");
         if(IntPtr.Size!=8||Marshal.SizeOf(typeof(Input))!=40)throw new InvalidOperationException("Unexpected Windows INPUT ABI");
         form.Text="AX Workspace - isolated native input test";
@@ -328,6 +330,7 @@ internal sealed class ProductShortClickNative {
         if(!passed)throw new InvalidOperationException("Native regression failed: "+name+"; no recovery counted");
     }
     static string ExpectedGestureOutcome(string name,bool acceptsInternal) {
+        if(name.StartsWith("conversation_guard_"))return "native_dragstart_canceled_without_drop_or_dragend";
         if(name=="native_html_drag_escape")return "escape_cancel_without_drop";
         if(name=="drag_capture_cancel")return "pointer_capture_cancel_without_reorder";
         if(name=="button_release_outside")return "button_release_outside_without_activation";
@@ -405,7 +408,36 @@ internal sealed class ProductShortClickNative {
         FinishRegression("drag_capture_cancel",drag,dragOk,new{started=started,moved=moved,cancelled=cancelledState,scope="Native down/up, OS cursor movement inside owned product window, native Escape while held. Order and active task unchanged; no drop/drag replay."});
         await PostGestureKeyCheck("after_pointer_drag_escape");
         if(internalDragChecksRequested)await RunInternalDragRegressions();
+        if(conversationDragChecksRequested)await RunConversationDragRegressions();
         SampleMemory("regressions_complete");
+    }
+    async Task RunConversationDragRegressions() {
+        if(!view.AllowExternalDrop||!hostInputProcessingApplied)throw new InvalidOperationException("Conversation checks must preserve product compatibility/drop settings");
+        string id=Convert.ToString(Decode(await Js("productClickAudit.regressionPeek()"))["active"]);
+        foreach(string source in new[]{"text","link","image"}) {
+            await Js("productClickAudit.prepareConversationDragFixture()");await Task.Delay(150);
+            if(source=="text") {
+                await PlaceFixturePoint("selectionStart");var selectionEnd=Decode(await Js("productClickAudit.fixturePoint('selectionEnd')"));
+                await GestureRegression("native_text_selection",ScreenPoint(selectionEnd),id);
+            }
+            await PlaceFixturePoint(source);var end=Decode(await Js("productClickAudit.fixturePoint('drop')"));
+            string name="conversation_guard_"+source;
+            await Js("productClickAudit.regressionStart("+Quote(name)+")");var input=await Task.Run(()=>SendGesture(ScreenPoint(end)));
+            await Task.Delay(300);var observed=Decode(await Js("productClickAudit.regressionTake()"));var audit=(Dictionary<string,object>)observed["audit"];var events=Rows(audit["events"]);
+            var starts=events.Where(e=>Convert.ToString(e["kind"])=="dragstart").ToArray();Pt cursor;
+            bool stable=GetForegroundWindow()==Handle&&GetCursorPos(out cursor)&&cursor.x==targetPoint.x&&cursor.y==targetPoint.y&&(GetAsyncKeyState(1)&0x8000)==0;
+            bool passed=input["error"]==null&&stable&&starts.Length==1&&Convert.ToBoolean(starts[0]["defaultPreventedAfterDispatch"])&&!events.Any(e=>Convert.ToString(e["kind"])=="drop"||Convert.ToString(e["kind"])=="dragend");
+            FinishRegression(name,observed,passed,new{input=input,meaning="Actual product conversation message-body. Native SendInput starts drag; product cancels dragstart before native drag loop. No replay, no CDP input/cancel, external drop remains true."});
+            await Js("productClickAudit.cleanupDragFixture()");
+            await RunTrial("new_task","new-chat","#new-chat",id,10,name+"_followup");
+            await RunTrial("folder_cancel","folder-cancel","#folder-dialog button[value='cancel']",id,10,name+"_followup");
+            await RunTrial("settings_open","settings-open","#settings-open",id,20,name+"_followup");
+            await RunTrial("settings_close","settings-close","#settings-close",id,20,name+"_followup");
+            await PostGestureKeyCheck(name+"_followup");
+        }
+        await Js("productClickAudit.prepareConversationCustomFixture()");await Task.Delay(150);await PlaceFixturePoint("custom");
+        var customEnd=Decode(await Js("productClickAudit.fixturePoint('drop')"));
+        await GestureRegression("custom_mime_registered_conversation_source",ScreenPoint(customEnd),id);await PostGestureButtons("after_registered_conversation_drop",id);
     }
     Pt ScreenPoint(Dictionary<string,object> c) {
         Point p=view.PointToScreen(new Point((int)Math.Round(Convert.ToDouble(c["x"])*view.ClientSize.Width/Convert.ToDouble(c["width"])),(int)Math.Round(Convert.ToDouble(c["y"])*view.ClientSize.Height/Convert.ToDouble(c["height"]))));
@@ -694,8 +726,8 @@ internal sealed class ProductShortClickNative {
     }
     void Save() {
         bool traceComplete=nativeStartResult==0&&beforeStop.active!=0&&beforeStop.threadLimit==0&&nativeTargetErrors==0&&nativeDrainErrors==0&&beforeStop.failures==0&&beforeStop.overflow==0&&beforeStop.contention==0&&nativeRowsOmitted==0&&afterStop.cleanupFailures==0&&afterStop.active==0&&afterStop.hooks==0&&afterStop.count==0;
-        int expectedRegressions=regressionRepeats*(internalDragChecksRequested?9+(repeatCustomAfterCancel?1:0)+(reregisterDropAfterCancelProbe?1:0):3);
-        int expectedPostGestureKeys=regressionChecksRequested?regressionRepeats*(internalDragChecksRequested?6+(repeatCustomAfterCancel?1:0)+(reregisterDropAfterCancelProbe?1:0):1):0;
+        int expectedRegressions=regressionRepeats*(conversationDragChecksRequested?8:internalDragChecksRequested?9+(repeatCustomAfterCancel?1:0)+(reregisterDropAfterCancelProbe?1:0):3);
+        int expectedPostGestureKeys=regressionChecksRequested?regressionRepeats*(conversationDragChecksRequested?5:internalDragChecksRequested?6+(repeatCustomAfterCancel?1:0)+(reregisterDropAfterCancelProbe?1:0):1):0;
         bool postGestureKeysPassed=postGestureKeyChecks.Count==expectedPostGestureKeys&&postGestureKeyChecks.All(r=>Convert.ToBoolean(r["passed"]));
         bool regressionsPassed=!regressionChecksRequested||(regressionChecks.Count==expectedRegressions&&regressionChecks.All(r=>Convert.ToBoolean(r["passed"]))&&postGestureKeysPassed);
         bool regressionProbeSatisfied=!regressionChecksRequested||(regressionChecks.Count==expectedRegressions&&regressionChecks.All(r=>Convert.ToBoolean(r["probeSatisfied"]))&&postGestureKeysPassed);
@@ -707,7 +739,7 @@ internal sealed class ProductShortClickNative {
                 overrideScope=browserExecutableFolder==null?"runtime_inherited_profile_isolated":"owned_child_process_only",status=runtimeProbeStatus,browserVersionString=runtime,browserExecutableName=browserExecutableName,
                 loadedFromRequestedFolder=runtimeFolderMatches,isolatedProfileMatches=profileMatches,meaning="Explicit runtime is a test variant. Matching loaded directory/profile and BrowserVersionString do not prove click or drag improvement."},
             hostInputProcessingRequested=hostInputProcessingRequested,hostInputProcessingApplied=hostInputProcessingApplied,osVersion=Environment.OSVersion.Version.ToString(),
-            allowExternalDrop=view!=null&&view.AllowExternalDrop,internalDragChecksRequested=internalDragChecksRequested,nativeTraceEnabled=nativeTraceEnabled,nativeTraceStatus=nativeTraceEnabled?"enabled":"intentionally_disabled",
+            allowExternalDrop=view!=null&&view.AllowExternalDrop,internalDragChecksRequested=internalDragChecksRequested,conversationDragChecksRequested=conversationDragChecksRequested,nativeTraceEnabled=nativeTraceEnabled,nativeTraceStatus=nativeTraceEnabled?"enabled":"intentionally_disabled",
             nativeDropBridgeProbe=nativeDropBridgeProbe,baseAllowDrop=view!=null&&((Control)view).AllowDrop,
             cancelDragProbe=cancelDragProbe,cancelDragProbeMeaning=cancelDragProbe?"Explicit test intervention using Input.dispatchDragEvent(dragCancel) once after OS release and a 1-second missing-dragend observation. Not an unmodified product or natural drag-completion result.":null,
             customDragFirst=customDragFirst,repeatCustomAfterCancel=repeatCustomAfterCancel,

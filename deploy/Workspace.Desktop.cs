@@ -1004,7 +1004,7 @@ internal sealed class DesktopWindow : Form
         if (view != null) view.Focus();
     }
 
-    private async void ConfirmShutdown(Dictionary<string, object> input, int id)
+    private async void ConfirmShutdown(Dictionary<string, object> input, int id, bool nativeConfirmed = false)
     {
         object value;
         input.TryGetValue("confirmationId", out value);
@@ -1023,21 +1023,24 @@ internal sealed class DesktopWindow : Form
                     !SameOrigin(core.Source) || source.AbsolutePath != "/") reason = "unavailable";
                 else
                 {
-                    ActivateWindow();
-                    // This fixed, one-way host call only requests the existing
-                    // themed dialog. User consent travels through the authenticated
-                    // HTTP API with the one-use challenge, never this pipe ACK.
+                    if (!nativeConfirmed) ActivateWindow();
+                    // Native consent bypasses only the web confirmation button.
+                    // The page still saves its draft and submits the one-use
+                    // challenge through the authenticated API. This ACK means
+                    // delivery only, never that storage or shutdown completed.
                     var argument = new JavaScriptSerializer().Serialize(confirmationId);
+                    var method = nativeConfirmed ? "shutdownAfterConfirmation" : "confirmShutdown";
                     var result = await core.ExecuteScriptAsync("(function(){var desktop=globalThis.WorkspaceDesktop;" +
-                        "return !!(desktop&&typeof desktop.confirmShutdown==='function'&&" +
-                        "desktop.confirmShutdown(" + argument + ")===true);})()");
+                        "return !!(desktop&&typeof desktop." + method + "==='function'&&" +
+                        "desktop." + method + "(" + argument + ")===true);})()");
                     if (result != "true") reason = "unavailable";
                 }
             }
             catch { reason = "unavailable"; }
         }
         DesktopProgram.Emit(new { type = "ack", id = id, ok = true,
-            confirmationShown = reason == null, confirmationReason = reason });
+            confirmationShown = !nativeConfirmed && reason == null,
+            shutdownRequested = nativeConfirmed && reason == null, confirmationReason = reason });
     }
 
     private void ReadCommands()
@@ -1055,6 +1058,7 @@ internal sealed class DesktopWindow : Form
                     if (command == "close") { Exit(); return; }
                     if (command == "notify") { Notify(input, id); return; }
                     if (command == "confirm_shutdown") { ConfirmShutdown(input, id); return; }
+                    if (command == "shutdown_after_confirmation") { ConfirmShutdown(input, id, true); return; }
                     if (command == "theme") { SetAppearance(input, id); return; }
                     if (command == "activate") ActivateWindow();
                     else if (command == "hide" && background) Hide();

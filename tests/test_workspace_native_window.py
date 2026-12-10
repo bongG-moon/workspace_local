@@ -70,6 +70,9 @@ for line in sys.stdin:
   if mode=='exit_on_confirm': sys.exit(0)
   if mode!='confirm_missing':
    reply['confirmationShown']='true' if mode=='confirm_string' else mode!='confirm_reject'
+ if request['command']=='shutdown_after_confirmation':
+  if mode!='confirm_missing':
+   reply['shutdownRequested']='true' if mode=='confirm_string' else mode!='confirm_reject'
  if request['command']=='notify':
   if mode=='exit_on_notify': sys.exit(0)
   if mode in ('open_first', 'dismiss_first'):
@@ -656,6 +659,36 @@ class NativeWindowTests(unittest.TestCase):
         self.processes[0].wait(2)
         self.assertFalse(self.host.confirm_shutdown('e' * 32))
         self.assertEqual(1, len(self.launches))
+
+    def test_native_consent_delivery_is_only_an_explicit_ack_not_process_exit(self):
+        self.host.open()
+        self.assertTrue(self.host.shutdown_after_confirmation('a' * 32))
+        self.assertEqual('shutdown_after_confirmation', self.request_log()[-1]['command'])
+        self.assertIsNone(self.processes[0].poll())
+        self.assertNotIn('close', [row['command'] for row in self.request_log()])
+
+    def test_native_consent_rejects_bad_ack_and_invalid_nonce(self):
+        self.host.open()
+        for invalid in ('', 'A' * 32, 'a' * 33, None):
+            self.assertFalse(self.host.shutdown_after_confirmation(invalid))
+        self.assertFalse(self.requests.exists())
+        for reply in ({}, {'shutdownRequested': 'true'}, {'shutdownRequested': False}):
+            with patch.object(self.host, '_command', return_value=reply):
+                self.assertFalse(self.host.shutdown_after_confirmation('b' * 32))
+
+    def test_native_consent_times_out_before_blocked_command_lock_and_does_not_queue_retries(self):
+        self.host.open()
+        with self.host.lock:
+            started = time.monotonic()
+            self.assertFalse(self.host.shutdown_after_confirmation('c' * 32, timeout=.03))
+            self.assertLess(time.monotonic() - started, .5)
+            worker = self.host._shutdown_delivery
+            self.assertTrue(worker.is_alive())
+            self.assertFalse(self.host.shutdown_after_confirmation('d' * 32, timeout=.03))
+            self.assertIs(worker, self.host._shutdown_delivery)
+        worker.join(1)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(self.requests.exists(), 'cancelled delivery must not later send a stale request')
 
     def notify(self, **kwargs):
         values = {'title': '검증 업무', 'message': '작업이 완료됐어요.', 'kind': 'completed',

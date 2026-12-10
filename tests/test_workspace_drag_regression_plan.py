@@ -32,6 +32,17 @@ class DragRegressionPlanTests(unittest.TestCase):
     def test_base_regressions_repeat_without_inventing_button_clicks(self):
         self.assertEqual(probe.regression_plan(self.options(regression_checks=True, regression_repeats=3), 5), 5)
 
+    def test_conversation_guard_counts_its_followup_clicks_separately(self):
+        for repeats in (1, 2, 3):
+            options = self.options(conversation_drag_checks=True, regression_repeats=repeats)
+            self.assertEqual(probe.regression_plan(options, 10), 10 + 16 * repeats)
+
+    def test_conversation_guard_cannot_precede_fresh_key_comparison(self):
+        options = self.options(keyboard_transition_key='Shift', conversation_drag_checks=True,
+                               hold_ms=[10, 20], per_interval=1)
+        with self.assertRaises(ValueError):
+            probe.configure_keyboard_transition(options)
+
     def test_invalid_repeat_values_and_unenabled_suite_are_rejected(self):
         for repeats in (0, 4, True, '2', 1.5):
             with self.subTest(repeats=repeats), self.assertRaises(ValueError):
