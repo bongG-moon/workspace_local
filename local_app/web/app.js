@@ -2524,13 +2524,19 @@ globalThis.WorkspaceDraftPersistence?.attach({api,notify:toast,selected:()=>acti
   stashes:()=>globalThis.WorkspaceShortcuts?.exportStashes()||[],
   restoreStashes:rows=>globalThis.WorkspaceShortcuts?.restoreStashes(rows,{includeArchived:true})});
 globalThis.WorkspaceRecovery?.mount({api,toast,showDialog,saveDraft,
-  context:()=>active?{id:active.id,workspace:active.workspace,title:active.title,kind:sessionKind(active),generation:selectionGeneration,trusted:active.trusted}:null,
+  context:()=>active?{id:active.id,workspace:active.workspace,title:active.title,kind:sessionKind(active),generation:selectionGeneration,trusted:active.trusted,hasHistory:active.messages?.some(row=>typeof row.text==="string"&&row.text.trim())===true}:null,
   isClosed:()=>appClosed||quitting,
   isBlocked:()=>!!pendingSelection||sending||!!choiceSubmission||modelChanging||permissionChanging||effortChanging||connectionPreparing||connectionRestarting()||!!globalThis.WorkspaceUpgrade?.isLocked(),
   pick:options=>globalThis.WorkspacePathPicker?WorkspacePathPicker.open(options):api("/api/pick",options),
   originalFolder:()=>chooseFolder(true),
   confirmTrust:()=>{chooseFolder(true);$("folder-form").dataset.afterTrust="recovery";},
-  apply:item=>{saveDraft();applyRestartSession(item);error("");}
+  apply:item=>{saveDraft();applyRestartSession(item);error("");},
+  applyHandoff:async item=>{
+    saveDraft();
+    if(!sessions.some(row=>row.id===item.id))sessions.unshift(item);
+    renderSessions();
+    await selectSession(item.id);
+  }
 });
 globalThis.WorkspaceAttachmentStorage?.mount({api,toast,showDialog,isClosed:()=>appClosed});
 globalThis.WorkspaceArchivedTasks?.mount({api,toast,showDialog,isClosed:()=>appClosed,onRestore:async item=>{

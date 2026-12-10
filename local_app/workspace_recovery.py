@@ -79,7 +79,7 @@ def _background_reason(item):
     return ''
 
 
-def _blocked(app, item):
+def _blocked(app, item, *, ignore_handoff=False):
     if app.history.warning:
         return app.history.warning
     if app.demo:
@@ -89,7 +89,7 @@ def _blocked(app, item):
             or any(item.get(k) for k in ('_connecting', '_restarting', '_modelUpdating', '_permissionUpdating',
                 '_dispatchClaim', '_choiceAnswerClaim', '_observationPending', '_stopAdmission', '_idleReleasing',
                 '_capacityReservation', '_resultReviews', '_runTimer', '_removingFromList', '_deleting'))
-            or item['id'] in app.dispatch.steering or item['id'] in app._handoff_jobs):
+            or item['id'] in app.dispatch.steering or (not ignore_handoff and item['id'] in app._handoff_jobs)):
         return '현재 요청과 확인 작업을 끝내거나 중지한 뒤 폴더를 다시 연결해 주세요.'
     bridge = item.get('bridge')
     if bridge is not None:

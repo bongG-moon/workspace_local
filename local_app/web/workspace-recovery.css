@@ -25,6 +25,12 @@
 #workspace-recovery-review-owners{white-space:pre-line;border-top:1px solid var(--line);padding-top:8px}
 .workspace-recovery-message{min-height:20px;color:var(--theme-danger,#ad454b)!important;overflow-wrap:anywhere}
 .workspace-recovery-message:empty{display:none}
+.workspace-recovery-handoff-option{display:flex;align-items:flex-start;gap:10px;margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.workspace-recovery-handoff-option input{width:16px;height:16px;min-height:0;margin:2px 0 0;flex:none;accent-color:var(--accent)}
+.workspace-recovery-handoff-option strong{display:block;font-size:12px;font-weight:600}
+.workspace-recovery-handoff-option small{display:block;color:var(--muted);font-size:11px;line-height:1.6;margin-top:4px}
+.workspace-recovery-handoff-summary{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(340px,42dvh);overflow:auto;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--theme-surface-raised,var(--surface));color:var(--ink);font-size:12px;line-height:1.8;overscroll-behavior:contain}
+#workspace-recovery-handoff-status:empty{display:none}
 .rich-file-unavailable{color:var(--muted);font-size:inherit;overflow-wrap:anywhere}
 .workspace-recovery-dialog .dialog-actions{position:sticky;bottom:calc(-1 * var(--recovery-inset));z-index:2;display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:14px;margin-bottom:calc(-1 * var(--recovery-inset));padding-top:12px;padding-bottom:var(--recovery-inset);background:var(--theme-surface,#f0f3f8);box-shadow:0 -8px 12px var(--theme-surface,#f0f3f8)}
 .workspace-recovery-dialog .dialog-actions>button:first-child{margin-right:auto}

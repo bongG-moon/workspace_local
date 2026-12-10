@@ -403,6 +403,22 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.deepEqual(calls,['/api/session/continue','/api/session/continue']);
         })()""")
 
+    def test_recovery_handoff_marks_retained_context_and_detaches_old_file_links(self):
+        self.run_case(r'''(async()=>{
+          let options;
+          renderText=(node,text,settings)=>{node.textContent=text;options=settings;};
+          active={...active,id:'recovered',sessionId:null,state:'idle',messages:[],handoff:{
+            source:'app-history',sourceTaskId:'A',sourceTitle:'이전 업무',summary:'[예전 결과](report.html)'}};
+          WorkspaceProductivityActions.update(false);
+          assert.equal(options.workspaceDetached,true);
+          assert.match($('handoff-origin-label').textContent,/앱에 남은 기록/);
+          assert.equal($('handoff-origin').open,true);
+          active={...active,id:'native-handoff',handoff:{sourceTaskId:'A',sourceTitle:'이전 업무',summary:'정상 인계'}};
+          WorkspaceProductivityActions.update(false);
+          assert.equal(options.workspaceDetached,false);
+          assert.match($('handoff-origin-label').textContent,/이전 업무에서 가져온 요약/);
+        })()''')
+
     def test_handoff_intro_shows_safe_summary_on_new_work_and_links_back(self):
         self.run_case(r"""(async()=>{
           let renders=0;renderText=(node,text)=>{renders++;node.textContent=text;};

@@ -1,6 +1,6 @@
-# AX Workspace 0.23.51
+# AX Workspace 0.23.52
 
-**0.23.51 갱신 (2026-12-09):** 백그라운드 작업의 완료, 실패와 중단을 PC 알림과 통합 알림함에 연결했습니다. 업무 목록은 기존 한 줄 구성과 원형 상태 표시를 사용하며, 해당 완료 기록을 실제로 확인할 때 읽음 처리합니다. 미확인 상태는 재시작 후에도 유지합니다. `/compact`의 읽음 처리와 이전 업무의 조작 아이콘이 남는 문제도 수정했습니다. 기존 백그라운드 실행 표시, 긴 제목 툴팁, 추가 질문과 외부 결과 파일 열기 개선을 포함합니다. [이번 변경](docs/RELEASE_NOTES_0.23.51.md) / [백그라운드 상태와 검증 범위](docs/WORKSPACE_BACKGROUND_TASKS.md)
+**0.23.52 갱신 (2026-12-10):** 원래 Claude 세션 기록이 없어도 앱에 남은 대화를 인계문으로 확인하고 새 `(복구)` 업무에서 이어갈 수 있습니다. 폴더 재연결과 신뢰 확인은 유지하며, 원래 업무와 대화, 초안은 보존합니다. 이미 연결한 업무에도 **기록으로 새 대화**를 제공합니다. [이번 변경](docs/RELEASE_NOTES_0.23.52.md) / [검증 범위](docs/VALIDATION_RECOVERY_HANDOFF_2026-12-10.md)
 
 **내 업무와 AI가 만나는 공간**
 
@@ -12,17 +12,17 @@
 
 화면은 중앙 뉴트럴과 기존 좌우 패널 색상을 조합한 A2 구성입니다. 사이드바의 글자·아이콘·행 간격을 줄여 목록을 간결하게 표시하며 라이트·다크 모드를 함께 지원합니다.
 
-**0.23.50에서 클릭 호환성을 기본으로 사용하고, 설정에서 기존 방식으로 되돌리는 기능을 추가했습니다.** 별도로 저장한 선택이 없으면 Windows 빌드와 WebView2 버전에 관계없이 호환 방식으로 시작합니다. 필요하면 **설정 → 클릭 호환성 → 기존 방식으로 되돌리기**를 누르고 앱을 **완전히 종료한 뒤 다시 실행**하세요. 저장한 끄기는 재시작과 업데이트 후에도 유지되며 다시 켤 수 있습니다. 설정은 현재 실행 방식과 다음 실행 선택을 따로 보여줍니다. 일부 환경에서 글자나 링크 드래그를 Escape로 취소하는 문제가 남아 있으므로 모든 환경의 입력 문제가 해결됐다는 의미는 아닙니다. 0.23.51 설치본을 적용하려면 트레이에서 **완전 종료**한 뒤 최신 Setup을 다시 받아 설치하세요. 업무, 대화, 파일, 설정과 Claude 인증은 유지됩니다. [이번 변경과 검증 범위](docs/REV3_CLICK_COMPATIBILITY_20261202.md) / [릴리즈 안내](docs/RELEASE_NOTES_0.23.51.md) / [사내 집계 배포 설정](docs/APP_REGISTRATION.md) / [사용량 연결 안내](docs/LLM_USAGE.md)
+**0.23.50에서 클릭 호환성을 기본으로 사용하고, 설정에서 기존 방식으로 되돌리는 기능을 추가했습니다.** 별도로 저장한 선택이 없으면 Windows 빌드와 WebView2 버전에 관계없이 호환 방식으로 시작합니다. 필요하면 **설정 → 클릭 호환성 → 기존 방식으로 되돌리기**를 누르고 앱을 **완전히 종료한 뒤 다시 실행**하세요. 저장한 끄기는 재시작과 업데이트 후에도 유지되며 다시 켤 수 있습니다. 설정은 현재 실행 방식과 다음 실행 선택을 따로 보여줍니다. 일부 환경에서 글자나 링크 드래그를 Escape로 취소하는 문제가 남아 있으므로 모든 환경의 입력 문제가 해결됐다는 의미는 아닙니다. 0.23.52 설치본을 적용하려면 트레이에서 **완전 종료**한 뒤 최신 Setup을 다시 받아 설치하세요. 업무, 대화, 파일, 설정과 Claude 인증은 유지됩니다. [이번 변경과 검증 범위](docs/REV3_CLICK_COMPATIBILITY_20261202.md) / [릴리즈 안내](docs/RELEASE_NOTES_0.23.52.md) / [사내 집계 배포 설정](docs/APP_REGISTRATION.md) / [사용량 연결 안내](docs/LLM_USAGE.md)
 
 **[설치 파일 다운로드](https://github.com/bongG-moon/workspace_local/releases/latest/download/AX-Workspace-Setup.exe)** · [설치 안내](docs/WORKSPACE_NSIS_INSTALLER.md)
 
-**[EXE ZIP 다운로드](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.51/AX-Workspace-0.23.51-exe.zip)** / **[VBS ZIP 다운로드](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.51/AX-Workspace-0.23.51-vbs.zip)** / **[사내 반입용 소스 ZIP](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.51/workspace-local-0.23.51-source.zip)**
+**[EXE ZIP 다운로드](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.52/AX-Workspace-0.23.52-exe.zip)** / **[VBS ZIP 다운로드](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.52/AX-Workspace-0.23.52-vbs.zip)** / **[사내 반입용 소스 ZIP](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.52/workspace-local-0.23.52-source.zip)**
 
 **별도 검증 프로그램은 이번 제품 갱신에서 교체하지 않습니다.** [클릭 진단 r9 rev3](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Click-Diagnostic-0.23.50-r9_rev3.zip)와 [진단 소스 ZIP](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Click-Diagnostic-0.23.50-r9_rev3-source.zip), [입력 호환 비교 시험판](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Input-Compatibility-Trial-0.23.50.zip)을 그대로 제공합니다. 진단의 제품 기준점은 `40ae01e`, 진단 소스는 `3fc0329`이며 이번 기본 사용 정책을 반영한 제품 빌드와 구분합니다. [이전 클릭 진단 r5](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Click-Diagnostic-0.23.49-r5.zip)와 [Claude 연결 종합 진단 r3](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.50/AX-Workspace-Connection-Check-All-0.23.49-r3.zip)도 보존합니다. 각 ZIP은 새 폴더에 풀고 동봉된 사용안내를 따르세요.
 
 [화면과 웹 차이 확인 예시 및 사용법](examples/html-project-preview/README.ko.md)
 
-배포 담당자는 MongoDB에 설치 또는 업데이트가 등록된 사번을 중복 없이 추출할 수 있습니다. [사번 조회 Python 파일 다운로드](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.51/export_registration_employee_ids.py) / [조회 방법](docs/APP_REGISTRATION.md#등록된-사번-조회)
+배포 담당자는 MongoDB에 설치 또는 업데이트가 등록된 사번을 중복 없이 추출할 수 있습니다. [사번 조회 Python 파일 다운로드](https://github.com/bongG-moon/workspace_local/releases/download/v0.23.52/export_registration_employee_ids.py) / [조회 방법](docs/APP_REGISTRATION.md#등록된-사번-조회)
 
 **2026-11-02 배포 소스 보완:** XLS 판독기 파일이 `bundle-check`에서 거부되는 문제를 수정했습니다. 이 오류가 발생한 배포 담당자는 위 소스 ZIP을 다시 내려받아 새 폴더에서 빌드해 주세요. 이 검사 수정도 0.23.43 배포본에 포함됩니다. [검사 수정 내용](docs/VALIDATION_BUNDLE_CHECK_2026-11-02.md)
 
@@ -32,13 +32,13 @@
 
 | 배포 파일 | 실행 방법 | 필요한 환경 |
 | --- | --- | --- |
-| NSIS 설치 파일 (권장) | `AX-Workspace-0.23.51-Setup.exe` 실행 후 시작 메뉴의 **AX Workspace** 열기 | Windows 10/11 x64, Windows PowerShell, 기존 Python 3.11 이상, WebView2 Runtime, .NET 4.6.2 이상 |
-| EXE ZIP | 압축을 풀고 `AX-Workspace-0.23.51.exe` 더블클릭 | Windows 10/11 x64, Windows PowerShell, 기존 Python 3.11 이상, WebView2 Runtime, .NET 4.6.2 이상 |
+| NSIS 설치 파일 (권장) | `AX-Workspace-0.23.52-Setup.exe` 실행 후 시작 메뉴의 **AX Workspace** 열기 | Windows 10/11 x64, Windows PowerShell, 기존 Python 3.11 이상, WebView2 Runtime, .NET 4.6.2 이상 |
+| EXE ZIP | 압축을 풀고 `AX-Workspace-0.23.52.exe` 더블클릭 | Windows 10/11 x64, Windows PowerShell, 기존 Python 3.11 이상, WebView2 Runtime, .NET 4.6.2 이상 |
 | VBS ZIP | 전체 압축을 풀고 `AX-Workspace.vbs` 더블클릭 | Windows, Windows PowerShell, Windows Script Host, 기존 Python 3.11 이상, WebView2 Runtime, .NET 4.6.2 이상 |
 
 앱 전용 로그인은 없습니다. AI 기능은 같은 Windows 사용자의 **최신 Claude Code 설치와 인증**을 사용합니다. 모든 배포 방식은 Python·Claude Code 등 실행 조건을 자동으로 설치하거나 내려받지 않습니다. 설치 파일과 실행기는 서명되지 않았으며 회사의 EXE·VBS·PowerShell 실행 정책을 따릅니다.
 
-**NSIS 설치 파일을 권장합니다.** GitHub 0.23.51 Release의 `AX-Workspace-0.23.51-Setup.exe`와 직접 EXE 다운로드(`AX-Workspace-0.23.51.exe`, `Company-Workspace-0.23.51.exe`)는 같은 설치 프로그램입니다. 기존 EXE 링크로 새로 받아도 설치 화면이 열립니다. 이미 내려받은 예전 EXE는 바뀌지 않으므로 설치형으로 전환하려면 설치 파일을 한 번 다시 받아 실행하세요. 기존 업데이트용 EXE ZIP과 VBS ZIP의 사용 방식은 유지합니다. 설치 파일은 현재 사용자의 `%LOCALAPPDATA%\Programs\AX Workspace`에 실행기를 두고 시작 메뉴와 선택한 바탕화면 바로가기를 만듭니다. 이후에는 같은 바로가기로 실행할 수 있습니다.
+**NSIS 설치 파일을 권장합니다.** GitHub 0.23.52 Release의 `AX-Workspace-0.23.52-Setup.exe`와 직접 EXE 다운로드(`AX-Workspace-0.23.52.exe`, `Company-Workspace-0.23.52.exe`)는 같은 설치 프로그램입니다. 기존 EXE 링크로 새로 받아도 설치 화면이 열립니다. 이미 내려받은 예전 EXE는 바뀌지 않으므로 설치형으로 전환하려면 설치 파일을 한 번 다시 받아 실행하세요. 기존 업데이트용 EXE ZIP과 VBS ZIP의 사용 방식은 유지합니다. 설치 파일은 현재 사용자의 `%LOCALAPPDATA%\Programs\AX Workspace`에 실행기를 두고 시작 메뉴와 선택한 바탕화면 바로가기를 만듭니다. 이후에는 같은 바로가기로 실행할 수 있습니다.
 
 설치·제거 전에는 트레이에서 **완전 종료**하세요. Windows **설정 → 앱**에서 제거해도 기존 업무·대화·설정, Claude 환경과 실제 업무 파일은 유지됩니다. 설치만으로 자동 시작이나 Windows 서비스가 추가되지는 않습니다.
 

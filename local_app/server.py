@@ -275,6 +275,7 @@ class LocalApp:
         self.dialog_lock = threading.Lock()
         self._picker_cancel = threading.Event()
         self._handoff_jobs = {}
+        self._recovery_handoff_previews = {}
         self.shell_preference = ShellPreference(state)
         config_dir = self.shell_preference.config_dir if command is None and not demo else ''
         self.inventory_client = ClaudeInventory(config=config_dir or None)
@@ -1050,8 +1051,18 @@ class LocalApp:
         item['trusted'] = True
 
     def workspace_status(self, sid):
+        from . import recovery_handoff
         with self.lock:
-            return workspace_recovery.status(self, self.require_work(sid))
+            item = self.require_work(sid)
+            return workspace_recovery.status(self, item) | recovery_handoff.availability(self, item)
+
+    def preview_recovery_handoff(self, sid):
+        from . import recovery_handoff
+        return recovery_handoff.preview(self, sid)
+
+    def commit_recovery_handoff(self, sid, confirmation_token):
+        from . import recovery_handoff
+        return recovery_handoff.commit(self, sid, confirmation_token)
 
     def check_workspace_recovery(self, sid, expected_workspace, action, workspace=None):
         return workspace_recovery.check_destination(self, sid, expected_workspace, action, workspace)
@@ -1297,7 +1308,7 @@ class LocalApp:
             'contextUsage': item.get('contextUsage'),
             'pendingRunId': item.get('pendingRunId'),
             'contextNoticeShown': item.get('contextNoticeShown') is True,
-            **({'handoff': {key: item['handoff'][key] for key in ('sourceTaskId', 'sourceTitle', 'summary')}}
+            **({'handoff': {key: item['handoff'][key] for key in ('sourceTaskId', 'sourceTitle', 'summary', 'source') if key in item['handoff']}}
                if item.get('handoff') else {}),
             'runStartedAt': self._run_started_at(item),
             **self._work_title_metadata(item),
@@ -4193,6 +4204,7 @@ class LocalApp:
                 self._picker_cancel.set()
                 for event in self._handoff_jobs.values():
                     event.set()
+                self._recovery_handoff_previews.clear()
                 self.customizations.cancel.set()
         with self._close_lock:
             with self._lifecycle:
@@ -5016,6 +5028,14 @@ class Handler(BaseHTTPRequestHandler):
             if set(data) - {'id', 'expectedWorkspace', 'action', 'workspace'} or not {'id', 'expectedWorkspace', 'action'} <= set(data):
                 raise ValueError('업무 폴더 복구 요청의 항목을 확인해 주세요.')
             return self.reply(app.check_workspace_recovery(sid, data['expectedWorkspace'], data['action'], data.get('workspace')))
+        if route == '/api/session/recovery-handoff-preview':
+            if set(data) != {'id'}:
+                raise ValueError('인계할 업무를 다시 선택해 주세요.')
+            return self.reply(app.preview_recovery_handoff(sid))
+        if route == '/api/session/recovery-handoff':
+            if set(data) != {'id', 'confirmationToken'}:
+                raise ValueError('인계 내용을 확인한 뒤 새 대화를 시작해 주세요.')
+            return self.reply(app.commit_recovery_handoff(sid, data['confirmationToken']))
         if route == '/api/session/workspace-recover':
             if set(data) - {'id', 'expectedWorkspace', 'action', 'workspace', 'confirmationToken', 'trusted'} or not {'id', 'expectedWorkspace', 'action'} <= set(data):
                 raise ValueError('업무 폴더 복구 요청의 항목을 확인해 주세요.')

@@ -75,7 +75,10 @@ globalThis.WorkspaceProductivityActions = (() => {
       introOwner = active.id;
       const body = $("handoff-summary");
       body.replaceChildren();
-      renderText(body, info.summary);
+      const recovered = info.source === "app-history";
+      renderText(body, info.summary, {workspaceDetached:recovered});
+      if($("handoff-origin-label"))$("handoff-origin-label").textContent = recovered
+        ? "앱에 남은 기록에서 이어받은 내용" : "이전 업무에서 가져온 요약 (handoff)";
       intro.open = !active.messages?.length;
       $("handoff-source-open").textContent = info.sourceTitle ? `이전 업무 보기 · ${info.sourceTitle}` : "이전 업무 보기";
     }

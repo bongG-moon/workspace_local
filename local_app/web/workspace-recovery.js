@@ -6,6 +6,8 @@ globalThis.WorkspaceRecovery = (() => {
   let services, nodes, owner = null, value = null, dialogOwner = null;
   let checkTicket = 0, dialogTicket = 0, checking = false, working = false, pickerOwner = null, controller = null;
   let review = null, reviewTicket = 0, reviewing = false, reviewController = null, trustedSelection = null;
+  let handoffOwner = null, handoffTicket = 0, handoffPreviewing = false, handoffWorking = false;
+  let handoffController = null, handoffNote = null;
   const current = context => {
     const now = services?.context();
     return !!context && !services.isClosed() && now?.id === context.id &&
@@ -37,17 +39,48 @@ globalThis.WorkspaceRecovery = (() => {
     reviewTicket++;reviewController?.abort();reviewController = null;reviewing = false;review = null;
   }
 
+  function clearHandoff() {
+    handoffTicket++;handoffController?.abort();handoffController = null;
+    handoffPreviewing = false;handoffOwner = handoffNote = null;
+    if (nodes) {
+      nodes.handoffSummary.textContent = nodes.handoffMessage.textContent = nodes.handoffStatus.textContent = "";
+      nodes.handoffPath.textContent = nodes.handoffSource.textContent = "";
+    }
+  }
+
+  const sameHandoff = (item, ticket) => current(item) && handoffOwner === item &&
+    ticket === handoffTicket && nodes.handoffDialog.open;
+
+  function paintHandoff() {
+    if (!nodes.handoffDialog.open) return;
+    const busy = handoffPreviewing || handoffWorking;
+    nodes.handoffDialog.setAttribute("aria-busy", String(busy));
+    nodes.handoffClose.disabled = nodes.handoffCancel.disabled = handoffWorking;
+    nodes.handoffRetry.disabled = busy || !current(handoffOwner) || services.isBlocked();
+    nodes.handoffApply.disabled = busy || !handoffNote || !current(handoffOwner) || services.isBlocked();
+    nodes.handoffApply.textContent = handoffWorking ? "새 대화 준비 중…" : "확인하고 새 대화 시작";
+    nodes.handoffSummary.hidden = !handoffNote;
+    nodes.handoffStatus.textContent = handoffPreviewing ? "앱에 남은 대화 내용을 정리하고 있어요…" : "";
+  }
+
   function paint() {
     if (!nodes) return;
-    const visible = current(owner) && value && (value.status !== "available" || value.pendingTrust);
+    const handoffBlocked = value?.status === "available" && value.hasHandoffHistory === true &&
+      typeof value.handoffReason === "string" && !!value.handoffReason;
+    const visible = current(owner) && value && (value.status !== "available" || value.pendingTrust || value.canHandoff === true || handoffBlocked);
     nodes.notice.hidden = !visible;
     if (visible) {
       nodes.noticeText.textContent = value.pendingTrust ? "업무 폴더를 다시 연결했어요. 새 위치의 신뢰를 확인해 주세요."
         : value.status === "missing" ? "업무 폴더를 찾을 수 없어요. 대화 기록은 그대로 보관되어 있습니다."
+        : value.canHandoff === true ? "이전 대화를 불러오기 어렵다면, 앱에 남은 기록으로 새 대화를 시작할 수 있어요."
+        : handoffBlocked ? value.handoffReason
         : value.reason || "업무 폴더에 접근할 수 없어요. 드라이브 연결과 접근 권한을 확인해 주세요.";
-      nodes.noticeAction.textContent = value.pendingTrust ? "폴더 신뢰 확인" : value.status === "missing" ? "폴더 다시 연결" : "다시 확인";
-      nodes.noticeAction.disabled = checking || working || services.isBlocked();
+      nodes.noticeAction.textContent = value.pendingTrust ? "폴더 신뢰 확인" : value.status === "missing" ? "폴더 다시 연결" : value.canHandoff === true ? "기록으로 새 대화" : "다시 확인";
+      nodes.noticeAction.setAttribute("aria-controls",value.status === "available" && !value.pendingTrust && value.canHandoff === true
+        ? "workspace-recovery-handoff-dialog" : "workspace-recovery-dialog");
+      nodes.noticeAction.disabled = checking || working || handoffPreviewing || handoffWorking || services.isBlocked();
     }
+    paintHandoff();
     if (!nodes.dialog.open) return;
     if (nodes.trust.checked && !hasTrust()) clearTrust();
     const recreate = nodes.recreate.checked;
@@ -57,6 +90,7 @@ globalThis.WorkspaceRecovery = (() => {
     nodes.reason.hidden = !nodes.reason.textContent;
     nodes.recreate.disabled = working || !value?.canRecreate;
     nodes.connect.disabled = nodes.path.disabled = working;
+    nodes.handoffChoice.disabled = working || dialogOwner?.hasHistory !== true;
     nodes.browse.disabled = working || !!pickerOwner;
     nodes.close.disabled = nodes.cancel.disabled = working;
     nodes.refresh.disabled = checking || working || reviewing;
@@ -113,14 +147,16 @@ globalThis.WorkspaceRecovery = (() => {
 
   function reset() {
     clearReview();clearTrust();
+    clearHandoff();
     checkTicket++;dialogTicket++;controller?.abort();controller = null;checking = false;owner = value = dialogOwner = pickerOwner = null;
     if (nodes?.dialog.open) nodes.dialog.close();
+    if (nodes?.handoffDialog.open) nodes.handoffDialog.close();
     paint();
   }
 
   async function open({fallback=false}={}) {
     const item = context();
-    if (!item || working || services.isBlocked()) return;
+    if (!item || working || handoffWorking || services.isBlocked()) return;
     const data = await check();
     if (!data || !current(item)) return;
     if (data.status === "available") {
@@ -131,8 +167,80 @@ globalThis.WorkspaceRecovery = (() => {
     clearReview();clearTrust();dialogOwner = item;dialogTicket++;pickerOwner = null;
     nodes.oldPath.textContent = item.workspace;
     nodes.path.value = "";nodes.connect.checked = true;nodes.recreate.checked = false;
+    nodes.handoffChoice.checked = item.hasHistory === true;
+    nodes.handoffOption.hidden = item.hasHistory !== true;
     nodes.message.textContent = "";
     services.showDialog("workspace-recovery-dialog");paint();nodes.path.focus();
+  }
+
+  async function previewHandoff() {
+    const item = handoffOwner;
+    if (!item || !current(item) || !nodes.handoffDialog.open || handoffPreviewing || handoffWorking || services.isBlocked()) return;
+    const ticket = ++handoffTicket;
+    handoffController?.abort();handoffController = new AbortController();
+    const signal = handoffController.signal;
+    handoffPreviewing = true;handoffNote = null;
+    nodes.handoffSummary.textContent = nodes.handoffMessage.textContent = "";paint();
+    try {
+      const data = await services.api("/api/session/recovery-handoff-preview",{id:item.id},signal);
+      if (!sameHandoff(item,ticket)) return;
+      if (!data || data.workspace !== item.workspace || typeof data.summary !== "string" ||
+          !data.summary.trim() || data.summary.length > 5000 || typeof data.sourceTitle !== "string" ||
+          !data.sourceTitle.trim() || data.sourceTitle.length > 200 ||
+          typeof data.confirmationToken !== "string" || !data.confirmationToken || data.confirmationToken.length > 2048)
+        throw Error("이어갈 내용을 확인하지 못했어요. 다시 정리해 주세요.");
+      handoffNote = data;
+      nodes.handoffSource.textContent = data.sourceTitle;
+      nodes.handoffSummary.textContent = data.summary;
+    } catch (error) {
+      if (sameHandoff(item,ticket)) nodes.handoffMessage.textContent = error.message || "인계 내용을 정리하지 못했어요. 다시 시도해 주세요.";
+    } finally {
+      if (sameHandoff(item,ticket)) {
+        handoffPreviewing = false;handoffController = null;paint();
+        if (handoffNote) nodes.handoffApply.focus();
+      }
+    }
+  }
+
+  async function openHandoff() {
+    const item = context();
+    if (!item || working || handoffWorking || handoffPreviewing || services.isBlocked()) return;
+    const data = await check();
+    if (!data || !current(item)) return;
+    if (data.status !== "available" || data.pendingTrust || data.canHandoff !== true) {
+      services.toast(data.handoffReason || "폴더 연결과 신뢰를 확인한 뒤 다시 시도해 주세요.");return;
+    }
+    clearHandoff();handoffOwner = item;
+    nodes.handoffPath.textContent = item.workspace;
+    nodes.handoffSource.textContent = item.title || "이전 업무";
+    services.saveDraft();services.showDialog("workspace-recovery-handoff-dialog");paint();
+    await previewHandoff();
+  }
+
+  async function confirmHandoff(event) {
+    event.preventDefault();
+    const item = handoffOwner,ticket = handoffTicket,note = handoffNote;
+    if (!sameHandoff(item,ticket) || !note || nodes.handoffApply.disabled || handoffPreviewing || handoffWorking || services.isBlocked()) return;
+    handoffWorking = true;nodes.handoffMessage.textContent = "";services.saveDraft();paint();
+    let created = false;
+    try {
+      const reply = await services.api("/api/session/recovery-handoff",{id:item.id,confirmationToken:note.confirmationToken});
+      if (!reply?.ok || typeof reply.session?.id !== "string" || !reply.session.id || reply.session.id === item.id ||
+          reply.session.workspace !== item.workspace || reply.session.trusted !== true || reply.session.handoff?.sourceTaskId !== item.id)
+        throw Error("새 대화를 확인하지 못했어요. 다시 정리한 뒤 시도해 주세요.");
+      if (!sameHandoff(item,ticket)) return;
+      created = true;
+      nodes.handoffDialog.close();
+      await services.applyHandoff(reply.session);
+      services.toast("이전 업무는 보관했어요. 새 대화에서 이어서 할 내용을 보내 주세요.");
+    } catch (error) {
+      if (created) {
+        services.toast("새 대화는 만들었지만 화면을 열지 못했어요. 업무 목록에서 다시 선택해 주세요.");
+      } else if (sameHandoff(item,ticket)) {
+        handoffNote = null;nodes.handoffSummary.textContent = "";
+        nodes.handoffMessage.textContent = error.message || "새 대화를 만들지 못했어요. 다시 정리한 뒤 시도해 주세요.";
+      }
+    } finally { handoffWorking = false;paint(); }
   }
 
   async function browse() {
@@ -181,6 +289,8 @@ globalThis.WorkspaceRecovery = (() => {
     const targetWorkspace = review.data.workspace;
     body.trusted = true;
     body.confirmationToken = review.data.confirmationToken;
+    const wantHandoff = item.hasHistory === true && nodes.handoffChoice.checked;
+    let handoffContext = null;
     working = true;nodes.message.textContent = "";services.saveDraft();paint();
     try {
       const reply = await services.api("/api/session/workspace-recover",body);
@@ -190,10 +300,12 @@ globalThis.WorkspaceRecovery = (() => {
       nodes.dialog.close();
       services.apply(reply.session);
       owner = context();value = {workspace:reply.session.workspace,status:"available",canRecover:false,canRecreate:false,pendingTrust:false};
-      services.toast(reply.message || "업무 폴더 연결과 신뢰 확인을 마쳤어요. 작성한 요청을 직접 보내 주세요.");
+      if (wantHandoff) handoffContext = context();
+      else services.toast(reply.message || "업무 폴더 연결과 신뢰 확인을 마쳤어요. 작성한 요청을 직접 보내 주세요.");
     } catch (error) {
       if (sameDialog(item,ticket)) { clearReview();clearTrust();nodes.message.textContent = error.message || "업무 폴더를 연결하지 못했어요."; }
     } finally { working = false;paint(); }
+    if (current(handoffContext)) await openHandoff();
   }
 
   function mount(options) {
@@ -205,10 +317,15 @@ globalThis.WorkspaceRecovery = (() => {
       newFields:node("new-fields"),path:node("path"),browse:node("browse"),reason:node("reason"),trust:node("trust"),
       message:node("message"),apply:node("apply"),close:node("close"),cancel:node("cancel"),refresh:node("refresh"),
       review:node("review"),reviewTitle:node("review-title"),reviewPath:node("review-path"),reviewSummary:node("review-summary"),reviewOwners:node("review-owners")};
+    Object.assign(nodes,{handoffOption:node("handoff-option"),handoffChoice:node("handoff-choice"),
+      handoffDialog:node("handoff-dialog"),handoffForm:node("handoff-form"),handoffSource:node("handoff-source"),handoffPath:node("handoff-path"),
+      handoffSummary:node("handoff-summary"),handoffStatus:node("handoff-status"),handoffMessage:node("handoff-message"),
+      handoffClose:node("handoff-close"),handoffCancel:node("handoff-cancel"),handoffRetry:node("handoff-retry"),handoffApply:node("handoff-apply")});
     nodes.noticeAction.onclick = () => {
       if (checking || working || services.isBlocked() || !current(owner)) return;
       if (value?.pendingTrust) { nodes.notice.hidden = true;services.confirmTrust(); }
       else if (value?.status === "missing") void open();
+      else if (value?.canHandoff === true) void openHandoff();
       else void check();
     };
     nodes.close.onclick = nodes.cancel.onclick = () => { if (!working) nodes.dialog.close(); };
@@ -221,10 +338,15 @@ globalThis.WorkspaceRecovery = (() => {
       paint();
     };
     nodes.refresh.onclick = () => { clearReview();clearTrust();nodes.message.textContent = "";void check(); };nodes.browse.onclick = () => void browse();nodes.form.onsubmit = recover;
+    nodes.handoffClose.onclick = nodes.handoffCancel.onclick = () => { if (!handoffWorking) nodes.handoffDialog.close(); };
+    nodes.handoffDialog.oncancel = event => { if (handoffWorking) event.preventDefault(); };
+    nodes.handoffDialog.onclose = () => { clearHandoff();paint(); };
+    nodes.handoffRetry.onclick = () => void previewHandoff();
+    nodes.handoffForm.onsubmit = confirmHandoff;
   }
 
-  return {mount,reset,selected:()=>void check(),open,changed:paint,
+  return {mount,reset,selected:()=>void check(),open,openHandoff,changed:paint,
     needsRecovery:()=>current(owner)&&value?.status==="missing",
     awaitingTrust:()=>current(owner)&&value?.pendingTrust===true,
-    failure:(error,id)=>{ if (error?.code === "workspace_missing" && context()?.id === id) void check(); }};
+    failure:(error,id)=>{ if (["workspace_missing","resume_session_not_found","cli_recovery_failed"].includes(error?.code) && context()?.id === id) void check(); }};
 })();

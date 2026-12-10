@@ -19,7 +19,7 @@ const context={console,assert,URLSearchParams,encodeURIComponent,AbortController
 vm.createContext(context);vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context);
 const setup=`
 let active={id:'A',kind:'work',workspace:'C:/old',title:'이전 업무',generation:1};
-let closed=false,blocked=false,saved=0,original=0,trust=0,applied=[],requests=[],messages=[];
+let closed=false,blocked=false,saved=0,original=0,trust=0,applied=[],handed=[],requests=[],messages=[];
 const missing={workspace:'C:/old',status:'missing',canRecover:true,canRecreate:true,reason:''};
 let handler=async()=>({...missing}),picker=async()=>({paths:['C:/new']});
 const checked=body=>({workspace:body.workspace||body.expectedWorkspace,action:body.action,canRecover:true,
@@ -27,11 +27,13 @@ const checked=body=>({workspace:body.workspace||body.expectedWorkspace,action:bo
 let inspect=async body=>checked(body);
 const $=id=>document.getElementById('workspace-recovery-'+id);
 const ui=WorkspaceRecovery;
+let navigateHandoff=async item=>{handed.push(item);active={...item,generation:active.generation+1};ui.reset();};
 ui.mount({context:()=>active,isClosed:()=>closed,isBlocked:()=>blocked,
   api:(path,body,signal)=>{requests.push({path,body,signal});return path==='/api/session/workspace-recovery-check'?inspect(body,signal):handler(path,body,signal);},
   toast:m=>messages.push(m),showDialog:id=>document.getElementById(id).open=true,
   saveDraft:()=>saved++,originalFolder:()=>original++,confirmTrust:()=>trust++,
-  pick:options=>picker(options),apply:item=>{applied.push(item);active={...active,...item};}});
+  pick:options=>picker(options),apply:item=>{applied.push(item);active={...active,...item};},
+  applyHandoff:item=>navigateHandoff(item)});
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
 const submit=()=> $('form').onsubmit({preventDefault(){}});
 const acceptTrust=()=>{$('trust').checked=true;$('trust').onchange();};
