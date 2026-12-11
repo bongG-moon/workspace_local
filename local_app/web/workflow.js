@@ -5,6 +5,10 @@ globalThis.WorkspaceWorkflow = (() => {
   let dispatchRead = null, dispatchReadAgain = false;
   let overview = null, overviewController = null, overviewGeneration = 0, overviewPage = 0, overviewFocus = null, overviewNavigating = false;
   let overviewFingerprint = "", queueFingerprint = "", scheduleFingerprint = "", queueDrag = null;
+  // Register the actual handle and its current row/context, never CSS classes,
+  // draggable attributes or a claimed MIME type from arbitrary page content.
+  // Weak keys release old handles naturally when queue rows are replaced.
+  const queueDragSources = new WeakMap();
   const overviewPageSize = 15;
   const overviewDateFormatter = new Intl.DateTimeFormat("ko-KR",{year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"});
   const overviewDateLabel = value => value ? overviewDateFormatter.format(new Date(value*1000)) : "미정";
@@ -19,6 +23,12 @@ globalThis.WorkspaceWorkflow = (() => {
   const pending = () => (snapshot?.queue || []).filter(item => ["queued","needs_review","dispatching"].includes(item.state));
   const locked = () => mutations.has(active?.id) || cancellingCurrent();
   const cancelBlocked = () => mutations.has(active?.id) || !!snapshot?.applyingId || !!globalThis.WorkspaceConnectionRestart?.isCurrent() || appClosed;
+  function isDragSource(source) {
+    const owner = source && queueDragSources.get(source);
+    return !!owner && source.isConnected && owner.row.isConnected && !source.disabled && source.draggable === true &&
+      current(owner.context) && !locked() && owner.row.contains(source) && $("inline-queue-list").contains(owner.row) &&
+      pending().some(item => item.id === owner.requestId && item.state === "queued");
+  }
   const pausedByUser = item => typeof item?.pausedByUser === "boolean" ? item.pausedByUser
     : item?.enabled === false && !(item.kind === "once" && item.nextRunAt == null && ["queued","submitted","done","missed","queue_full","needs_review","previous_pending"].includes(item.lastRun?.status || item.lastStatus));
   const dateLabel = value => value ? new Date(value*1000).toLocaleString("ko-KR") : "미정";
@@ -188,6 +198,7 @@ globalThis.WorkspaceWorkflow = (() => {
         handle.onkeydown=event=>{if(!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key)||!current(context)||handle.disabled||locked())return;event.preventDefault();return reorder(position,position+(event.key==='ArrowUp'?-1:1));};
         // Only the handle starts a native drag; button jitter must remain a click.
         compact.draggable=false;handle.draggable=!handle.disabled;
+        queueDragSources.set(handle,{row:compact,context,requestId:item.id});
         compact.ondragstart=event=>{if(event.target!==handle||handle.disabled||!current(context)||locked()){event.preventDefault();return;}queueDrag={...context,requestId:item.id,order:JSON.stringify(pending().filter(row=>row.state==='queued').map(row=>row.id))};event.dataTransfer?.setData('text/plain',item.id);if(event.dataTransfer)event.dataTransfer.effectAllowed='move';compact.classList.add('dragging');};
         compact.ondragover=event=>{if(queueDrag&&current(queueDrag)&&!handle.disabled){event.preventDefault();compact.classList.add('drop-target');}};
         compact.ondragleave=()=>compact.classList.remove('drop-target');
@@ -533,5 +544,5 @@ globalThis.WorkspaceWorkflow = (() => {
   $("prompt").addEventListener("input",()=>{ $("followup-now").hidden = !active || !busy() || !!globalThis.WorkspaceModes?.isChat() || !$("prompt").value.trim() && !globalThis.WorkspaceRowDrafts?.hasSelection?.(); });
   setInterval(refresh,4000);
   render();
-  return {render,refresh,send,mutate,openEditor,saveEditor,contextChanged,requestResume,resumeAfterTrust,openOverview,isSubmitting:locked};
+  return {render,refresh,send,mutate,openEditor,saveEditor,contextChanged,requestResume,resumeAfterTrust,openOverview,isSubmitting:locked,isDragSource};
 })();

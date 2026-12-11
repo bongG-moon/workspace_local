@@ -5264,8 +5264,8 @@ def quit_from_native_tray(app, window, server, serving, *, confirm=None, notice=
     revokes the challenge; it never becomes permission to force a process exit.
     """
     from .tray import confirm_native_exit, notify_native_exit_failure
-    confirm = confirm or confirm_native_exit
-    notice = notice or notify_native_exit_failure
+    confirm = confirm or (lambda: confirm_native_exit(appearance=app.appearance.snapshot()['theme']))
+    notice = notice or (lambda message: notify_native_exit_failure(message, appearance=app.appearance.snapshot()['theme']))
     if not app._native_quit_lock.acquire(blocking=False):
         return None
     try:

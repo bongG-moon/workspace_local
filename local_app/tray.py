@@ -1,6 +1,6 @@
 """Windows notification-area host for the existing Workspace server.
 
-No browser hooks, subprocesses, startup registration or extra dependencies.
+No browser hooks, startup registration or extra dependencies.
 The server owns opening its window and graceful shutdown; this module never
 terminates a process. Only counts are shown, never task text or credentials.
 """
@@ -11,6 +11,8 @@ from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
+import json
+import subprocess
 import threading
 import unicodedata
 
@@ -34,7 +36,7 @@ def _notification_text(value, units):
     return value.encode('utf-16-le')[:units * 2].decode('utf-16-le', errors='ignore').strip()
 
 
-def _native_exit_message(message, *, confirm=False):
+def _native_exit_message(message, *, confirm=False, appearance='light'):
     """Run only on the exit callback worker, independently of WebView input.
 
     No owner HWND crosses into the WebView thread. The Windows dialog owns its
@@ -42,6 +44,41 @@ def _native_exit_message(message, *, confirm=False):
     """
     if os.name != 'nt':
         return False
+    if appearance not in {'light', 'dark', 'system'}:
+        appearance = 'light'
+    # The same bundled host has a tiny, dedicated dialog mode. It starts
+    # no WebView and receives no app URL, credentials or HWND. A separate input
+    # thread/process stays usable even when the conversation's OLE loop stalls.
+    from .native_window import desktop_executable
+    executable = desktop_executable()
+    process = None
+    if executable.is_file():
+        try:
+            process = subprocess.Popen(
+                [str(executable), '--exit-dialog', 'confirm' if confirm else 'notice', appearance],
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            payload = json.dumps({'parentPid': os.getpid(), 'message': str(message)[:2048]},
+                                 ensure_ascii=True).encode('utf-8') + b'\n'
+            process.communicate(payload, timeout=330)
+            if process.returncode in (0, 10):
+                return confirm and process.returncode == 10
+            # Initialization errors alone use the Windows fallback. Any other
+            # exit is a cancel, never consent or a second confirmation prompt.
+            if process.returncode != 47:
+                return False
+        except subprocess.TimeoutExpired:
+            # This is only our standalone confirmation helper, never the app.
+            process.kill()
+            process.wait(timeout=5)
+            return False
+        except (OSError, ValueError):
+            if process is not None and process.poll() is None:
+                return False
+    return _fallback_exit_message(message, confirm=confirm)
+
+
+def _fallback_exit_message(message, *, confirm=False):
     from ctypes import wintypes as wt
     show = ctypes.WinDLL('user32', use_last_error=True).MessageBoxW
     show.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
@@ -51,16 +88,16 @@ def _native_exit_message(message, *, confirm=False):
     return show(None, message, 'AX Workspace', flags) == 1
 
 
-def confirm_native_exit():
+def confirm_native_exit(*, appearance='light'):
     return _native_exit_message(
         '앱을 완전히 종료할까요?\n\n'
         '작성 중인 초안을 저장한 뒤 이 앱의 진행 중인 작업과 연결을 종료합니다. '
         '이미 저장된 대화와 파일은 유지되며, 앱이 꺼져 있는 동안 예약은 실행되지 않습니다.',
-        confirm=True)
+        confirm=True, appearance=appearance)
 
 
-def notify_native_exit_failure(message):
-    _native_exit_message(message)
+def notify_native_exit_failure(message, *, appearance='light'):
+    _native_exit_message(message, appearance=appearance)
 
 
 class WorkspaceTray:

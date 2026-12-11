@@ -20,6 +20,10 @@ internal sealed class DesktopWindow : Form
     }
 }
 internal static class WorkspaceTaskbar { internal static void SetProcessIdentity() { } }
+// The dedicated confirmation process is outside this IPC fixture. Main's
+// ordinary no-dialog branch must not invoke it during backpressure checks.
+internal static class WorkspaceExitDialog
+{ internal static int Run(string[] args) { throw new InvalidOperationException("Unexpected exit dialog"); } }
 
 internal static class DesktopOutputTests
 {

@@ -121,7 +121,9 @@ class NativeTrayExitTests(unittest.TestCase):
 class NativeExitDialogTests(unittest.TestCase):
     def test_cancel_is_default_and_dialog_has_no_webview_owner(self):
         dialog = Mock(return_value=2)
-        with patch('local_app.tray.os.name', 'nt'), patch.object(ctypes, 'WinDLL', create=True) as load:
+        with patch('local_app.tray.os.name', 'nt'), patch.object(ctypes, 'WinDLL', create=True) as load, \
+                patch('local_app.native_window.desktop_executable') as executable:
+            executable.return_value.is_file.return_value = False
             load.return_value.MessageBoxW = dialog
             self.assertFalse(confirm_native_exit())
             owner, message, title, flags = dialog.call_args.args

@@ -127,8 +127,8 @@
     },
     {
       "path": "deploy/Workspace.Desktop.cs",
-      "sha256": "3c742ba4c2da753ad1eae79896391602fc7ffb21e78c1412005ae8262f19e993",
-      "size": 82801
+      "sha256": "22c66a211cef03fe208362d83728329c2f26afb4d6b45b891cdc2d45c411c5b5",
+      "size": 94058
     },
     {
       "path": "deploy/Workspace.InstallerSupport.cs",
@@ -172,8 +172,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "99e2d2d6179dac2663435cf39e958764203f05a3eef3c32f5c4a57589b11d341",
-      "size": 128843
+      "sha256": "917ea6efac0139cea6b58bc9504312217f1a7d9ba69480c646db320c2d8fbf3f",
+      "size": 131230
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -387,8 +387,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.52.md",
-      "sha256": "494220f34bc39d2e8c7a26e0d848a4c3d9d0e956d93259d927085e1929def1d1",
-      "size": 7317
+      "sha256": "5101ab7b380464b1182f5b614bbafb5d3c09f86eeeb22cf13d88772315ec0047",
+      "size": 9594
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -966,6 +966,11 @@
       "size": 2583
     },
     {
+      "path": "docs/WORKSPACE_DRAG_AB_2026-12-11.md",
+      "sha256": "3560815518653960a26178b771a29dc5dcb6064144ff67b6614c918bcb71ac70",
+      "size": 10674
+    },
+    {
       "path": "docs/WORKSPACE_EXECUTION_MODE.md",
       "sha256": "deeb2032d3a2f6bb32a539620cce670d554189ab1a2e76e82b704a5202eb3535",
       "size": 7908
@@ -1074,6 +1079,11 @@
       "path": "docs/WORKSPACE_RESULT_READ_STATE.md",
       "sha256": "e4371b9d08af2cc756a565c3359d7dc645b820c521e5feae2c31c9f3567d4cb4",
       "size": 3470
+    },
+    {
+      "path": "docs/WORKSPACE_SELECTION_FREEZE_2026-12-11.md",
+      "sha256": "797cf494400d3a2925d7d287fbea6aa2255f37c46e359addfcb88465daf29ce1",
+      "size": 14331
     },
     {
       "path": "docs/WORKSPACE_SHELL_HELP_0.23.22.md",
@@ -1587,8 +1597,8 @@
     },
     {
       "path": "local_app/server.py",
-      "sha256": "508a9e198be648d8c287822bbb9785643460fe8346eb15bd83bd27259f56ac24",
-      "size": 334395
+      "sha256": "b317e7b3c8df2871463b1867aea506b12747824a4c6616d42587851b4d2db621",
+      "size": 334526
     },
     {
       "path": "local_app/session_groups.py",
@@ -1637,8 +1647,8 @@
     },
     {
       "path": "local_app/tray.py",
-      "sha256": "4729cae7b206b923e0d1a9099d5818ff2766a9b20488b43995a1c9ab15f55312",
-      "size": 23646
+      "sha256": "853f5f7cbc7e92ba1db31b62d3ff8fec5f1d9ac67b515b53c11a6a94e018d572",
+      "size": 25555
     },
     {
       "path": "local_app/ui_health.py",
@@ -1972,8 +1982,8 @@
     },
     {
       "path": "local_app/web/rendering.js",
-      "sha256": "71e368913c507b40097878dabc61ca150a5b286f2b6ae10291aa5492d6ea5732",
-      "size": 12341
+      "sha256": "a2e106ab5ae627747ece867849ecb38363b618fccee6751d14ae014de48c1e2d",
+      "size": 15419
     },
     {
       "path": "local_app/web/request-timing.css",
@@ -2072,8 +2082,8 @@
     },
     {
       "path": "local_app/web/workflow.js",
-      "sha256": "a8f5ee173c5f24eac6bad5b9b7f725c867f22cebb11e64b06b727aa9df849abb",
-      "size": 49846
+      "sha256": "fe73a2cf250a3cd7c4ca96ca872e39903e4c8520107921642caa374d9bc00a8b",
+      "size": 50633
     },
     {
       "path": "local_app/web/workspace-recovery.css",
@@ -2539,6 +2549,46 @@
       "path": "scripts/test-lab/diagnostic-app/browser-extra.js",
       "sha256": "bfca3ec594c5d170ddc2756e904c0f93a55ac5558f20f108480b4b19ff590482",
       "size": 3341
+    },
+    {
+      "path": "scripts/test-lab/freeze-stream-app.md",
+      "sha256": "d1f8823c358ce52c93a8fd054787d1fa84ef91223d7d930230926be2cc201856",
+      "size": 6974
+    },
+    {
+      "path": "scripts/test-lab/freeze-stream-app.py",
+      "sha256": "9d564179c570b9aa410a6fa70c91f9e43670394f2179204b53eb2150b41962cf",
+      "size": 17728
+    },
+    {
+      "path": "scripts/test-lab/freeze-stream-build.ps1",
+      "sha256": "9cacf16b2ad98638aca525b3afe9413fbdaf8a821152efa93bd6d5921c44e66e",
+      "size": 4919
+    },
+    {
+      "path": "scripts/test-lab/freeze-stream-host.cs",
+      "sha256": "c1eded96e6d3b3bc305d1101faaa2c20dba37939239a3a92ba1ae929eb30ec98",
+      "size": 2691
+    },
+    {
+      "path": "scripts/test-lab/freeze-stream-observer.js",
+      "sha256": "7bbd8a76684c383fb1b254c3345fff479800c3a9060bb241ea6f93a13b6475ad",
+      "size": 3010
+    },
+    {
+      "path": "scripts/test-lab/freeze-stream-observer.test.js",
+      "sha256": "ac68fa0b3352079652e6f7f27067bf0af7e8be1f883a633828e852e7f96bc9b7",
+      "size": 2289
+    },
+    {
+      "path": "scripts/test-lab/freeze-stream-product-root.test.py",
+      "sha256": "c44460e05291991279bb2db3ca2d97acc80205728bb7a4e92a33bfc8c8a4a82b",
+      "size": 5194
+    },
+    {
+      "path": "scripts/test-lab/freeze-stream-storage.test.py",
+      "sha256": "132fe9f522d0adfcbde200e05697392fb65dd70c5bf798c7ca15ac12803c1118",
+      "size": 2673
     },
     {
       "path": "scripts/test-lab/input-compatibility-startup.md",
@@ -3122,8 +3172,8 @@
     },
     {
       "path": "tests/fixtures/desktop_output_backpressure.cs",
-      "sha256": "4a33aba542feebfa861e1a97d590f770051d1438aee59f4343309daa8f57b1bb",
-      "size": 10252
+      "sha256": "f4eaece8f3a3c4cede3229d93be969eba9be04ab23e96d3bf7f48fde2d7b354e",
+      "size": 10554
     },
     {
       "path": "tests/fixtures/npm_claude_shims/native.cmd.txt",
@@ -3726,6 +3776,11 @@
       "size": 11566
     },
     {
+      "path": "tests/test_workspace_exit_dialog.py",
+      "sha256": "5b64149ebc355790e4a59cab1998c0ee3b18ac0ff868fa6b4612dcb43eb878e4",
+      "size": 3631
+    },
+    {
       "path": "tests/test_workspace_experience_results.py",
       "sha256": "fdd99fd47ae002ee93a830c768723599673c84d5b3230516c5bc4c5709fefc0b",
       "size": 6587
@@ -3977,8 +4032,8 @@
     },
     {
       "path": "tests/test_workspace_native_tray_exit.py",
-      "sha256": "e39bb46eb2f092c8627867ba4c5ad0090d1283ced8a68ddbdac24a9bf4263b77",
-      "size": 6281
+      "sha256": "9f9d8f910fad421cca684a0f22ff5b73e6525fe56fe5587cc120dfd7a047de54",
+      "size": 6431
     },
     {
       "path": "tests/test_workspace_native_window.py",
@@ -4392,8 +4447,8 @@
     },
     {
       "path": "tests/test_workspace_response_input_protection.py",
-      "sha256": "319970ad23438d5ff85de52cd831126d539543b60deb2f956db036d0ee3c1aa4",
-      "size": 13349
+      "sha256": "0facf52acf84c436f08b1c0f69f18ce7f41c3db529b147627f40d7fed375d1a3",
+      "size": 40187
     },
     {
       "path": "tests/test_workspace_response_order.py",

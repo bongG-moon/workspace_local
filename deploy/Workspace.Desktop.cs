@@ -57,6 +57,9 @@ internal static class DesktopProgram
     [STAThread]
     private static int Main()
     {
+        var arguments = Environment.GetCommandLineArgs();
+        if (arguments.Length > 1 && arguments[1] == "--exit-dialog")
+            return WorkspaceExitDialog.Run(arguments);
         int exitCode = 0;
         try
         {
@@ -262,6 +265,168 @@ internal static class WorkspaceAppearance
         catch { return false; }
     }
     internal static int ColorRef(Color color) { return color.R | color.G << 8 | color.B << 16; }
+}
+
+// A standalone native confirmation surface. No owner window, WebView controller,
+// app URL, input replay or app shutdown API is available in this process.
+internal sealed class WorkspaceExitDialog : Form
+{
+    private readonly List<Font> fonts = new List<Font>();
+    private readonly Color surface, outline;
+    private readonly float scale;
+    private readonly Process parent;
+    private readonly Stopwatch elapsed = Stopwatch.StartNew();
+    private readonly System.Windows.Forms.Timer lifetime = new System.Windows.Forms.Timer { Interval = 1000 };
+    private bool accepted;
+    internal const int ApprovedExitCode = 10;
+    internal const int MaximumLifetimeSeconds = 300;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
+
+    internal static int Run(string[] args)
+    {
+        try
+        {
+            if (args.Length != 4 || (args[2] != "confirm" && args[2] != "notice") || !WorkspaceAppearance.Valid(args[3]))
+                return 47;
+            Console.SetIn(new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)));
+            var config = DesktopProgram.Json.Deserialize<Dictionary<string, object>>(DesktopProgram.ReadLine());
+            object pidValue, messageValue;
+            if (!config.TryGetValue("parentPid", out pidValue) || !(pidValue is int) || (int)pidValue <= 0)
+                return 47;
+            if (!config.TryGetValue("message", out messageValue) || !(messageValue is string) || ((string)messageValue).Length > 2048)
+                return 47;
+            using (var parent = Process.GetProcessById((int)pidValue))
+            {
+                if (parent.HasExited) return 0;
+                WorkspaceTaskbar.SetProcessIdentity();
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                float scale = 1;
+                try { scale = Math.Max(1, Math.Min(4, GetDpiForSystem() / 96f)); } catch { }
+                using (var dialog = new WorkspaceExitDialog(args[2] == "confirm", args[3], (string)messageValue, parent, scale))
+                {
+                    // ShowDialog has its own message loop in this separate process.
+                    // It is deliberately ownerless; a stalled WebView cannot disable it.
+                    dialog.ShowDialog();
+                    return dialog.accepted ? ApprovedExitCode : 0;
+                }
+            }
+        }
+        catch { return 47; }
+    }
+
+    internal WorkspaceExitDialog(bool confirm, string theme, string message, Process parent, float scale)
+    {
+        this.parent = parent; this.scale = scale;
+        var dark = WorkspaceAppearance.IsDark(theme);
+        var contrast = SystemInformation.HighContrast;
+        surface = contrast ? SystemColors.Window : dark ? Color.FromArgb(39, 44, 59) : Color.White;
+        outline = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(58, 67, 88) : Color.FromArgb(222, 224, 232);
+        var primary = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(232, 235, 243) : Color.FromArgb(35, 39, 51);
+        var secondary = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(195, 202, 218) : Color.FromArgb(96, 103, 119);
+        var muted = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(164, 175, 195) : Color.FromArgb(125, 132, 146);
+        var accent = contrast ? SystemColors.Highlight : Color.FromArgb(112, 102, 195);
+        Text = confirm ? "AX Workspace 완전 종료" : "AX Workspace 종료 안내";
+        AccessibleName = Text; BackColor = surface; ForeColor = primary;
+        FormBorderStyle = FormBorderStyle.None; AutoScaleMode = AutoScaleMode.None;
+        ClientSize = new Size(S(460), S(confirm ? 292 : 308));
+        StartPosition = FormStartPosition.Manual;
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Location = new Point(area.Left + Math.Max(0, (area.Width - Width) / 2), area.Top + Math.Max(0, (area.Height - Height) / 2));
+        ShowInTaskbar = true; MinimizeBox = MaximizeBox = false; KeyPreview = true;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        DoubleBuffered = true;
+        var brand = LabelAt("AX Workspace", 28, 24, 365, 25, 12, false, muted);
+        brand.MouseDown += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0x00A1, new IntPtr(2), IntPtr.Zero); } };
+        LabelAt(confirm ? "앱을 완전히 종료할까요?" : "아직 종료하지 못했어요", 28, 66, 404, 36, 21, true, primary);
+        string body = confirm ? "작성 중인 초안을 저장한 뒤\n진행 중인 작업과 연결을 종료합니다." : message;
+        var details = LabelAt(body, 28, 114, 404, confirm ? 58 : 100, 14, false, secondary);
+        details.AutoEllipsis = !confirm;
+        if (confirm) LabelAt("저장된 대화와 파일은 유지됩니다.\n앱이 꺼져 있는 동안 예약은 실행되지 않습니다.", 28, 179, 404, 43, 12, false, muted);
+        var close = new ExitButton(false, surface, outline, muted, accent) { Text = "×", AccessibleName = "닫기", TabIndex = 2, TabStop = false };
+        close.SetBounds(S(399), S(16), S(40), S(36)); close.Borderless = true; close.Font = CreateFont(21, false);
+        close.Click += delegate { Close(); }; Controls.Add(close);
+        var cancel = new ExitButton(false, surface, outline, primary, accent) { Text = confirm ? "취소" : "확인", AccessibleName = confirm ? "종료 취소" : "안내 닫기", TabIndex = 0 };
+        cancel.SetBounds(S(confirm ? 216 : 322), Height - S(62), S(110), S(38)); cancel.Font = CreateFont(13, true);
+        cancel.DialogResult = DialogResult.Cancel; Controls.Add(cancel);
+        CancelButton = cancel; AcceptButton = cancel; ActiveControl = cancel;
+        if (confirm)
+        {
+            var approve = new ExitButton(true, surface, outline, Color.White, accent) { Text = "완전 종료", AccessibleName = "AX Workspace 완전 종료", TabIndex = 1 };
+            approve.SetBounds(S(336), Height - S(62), S(96), S(38)); approve.Font = CreateFont(13, true);
+            approve.Click += delegate { accepted = true; Close(); }; Controls.Add(approve);
+        }
+        lifetime.Tick += delegate { try { if (parent.HasExited || elapsed.Elapsed.TotalSeconds >= MaximumLifetimeSeconds) Close(); } catch { Close(); } };
+        Shown += delegate { cancel.Focus(); lifetime.Start(); Activate(); };
+        FormClosing += delegate(object sender, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing) accepted = false; };
+    }
+    private int S(float value) { return (int)Math.Round(value * scale); }
+    private Font CreateFont(float size, bool bold)
+    { var font = WorkspaceNotificationFonts.CreateFont(size * scale, bold); fonts.Add(font); return font; }
+    private Label LabelAt(string text, int x, int y, int width, int height, float size, bool bold, Color color)
+    {
+        var label = new Label { Text = text, UseCompatibleTextRendering = true, Font = CreateFont(size, bold),
+            ForeColor = color, BackColor = surface, AutoSize = false, AccessibleName = text, TabStop = false };
+        label.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(label); return label;
+    }
+    protected override CreateParams CreateParams
+    { get { var value = base.CreateParams; value.ClassStyle |= 0x00020000; return value; } }
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        using (var path = Rounded(new RectangleF(0, 0, Width, Height), S(14))) Region = new Region(path);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e); e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var path = Rounded(new RectangleF(.5f, .5f, Width - 1, Height - 1), S(14)))
+        using (var pen = new Pen(outline)) e.Graphics.DrawPath(pen, path);
+    }
+    internal static System.Drawing.Drawing2D.GraphicsPath Rounded(RectangleF rect, float radius)
+    {
+        var path = new System.Drawing.Drawing2D.GraphicsPath(); float d = Math.Min(radius * 2, Math.Min(rect.Width, rect.Height));
+        path.AddArc(rect.X, rect.Y, d, d, 180, 90); path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90); path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90); path.CloseFigure(); return path;
+    }
+    protected override void Dispose(bool disposing)
+    { if (disposing) { lifetime.Dispose(); foreach (var font in fonts) font.Dispose(); fonts.Clear(); } base.Dispose(disposing); }
+
+    private sealed class ExitButton : Button
+    {
+        private readonly bool primary;
+        private readonly Color surface, line, text, accent;
+        private bool hover;
+        internal bool Borderless;
+        internal ExitButton(bool primary, Color surface, Color line, Color text, Color accent)
+        {
+            this.primary = primary; this.surface = surface; this.line = line; this.text = text; this.accent = accent;
+            FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; UseVisualStyleBackColor = false;
+            Cursor = Cursors.Hand; AccessibleRole = AccessibleRole.PushButton;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(surface); e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var fill = primary ? accent : surface;
+            if (hover) fill = ControlPaint.Light(fill, .09f);
+            using (var path = Rounded(new RectangleF(.5f, .5f, Width - 1, Height - 1), Height / 4f))
+            {
+                using (var brush = new SolidBrush(fill)) e.Graphics.FillPath(brush, path);
+                if (!Borderless && !primary) using (var pen = new Pen(line)) e.Graphics.DrawPath(pen, path);
+            }
+            using (var brush = new SolidBrush(text))
+            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                e.Graphics.DrawString(Text, Font, brush, ClientRectangle, format);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -5, -5), text, fill);
+        }
+    }
 }
 
 internal static class WorkspaceInputEnvironment

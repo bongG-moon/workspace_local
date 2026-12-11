@@ -10,6 +10,7 @@ globalThis.WorkspaceStream = (() => {
   // limits match the transcript bounds; selection never grows a second history.
   const selectedBodies = new Map(), SELECTED_TEXT_LIMIT = 500000, SELECTED_BODY_LIMIT = 150;
   let selectedCharacters = 0, selectionObserver = null;
+  let selectionGesture = null, selectionReleaseTimer = null;
   let timer = null, scrollFrame = null, epoch = 0, following = true, pendingCharacters = 0;
   let observer = null, observing = false, suspended = false, readingTop = 0;
   let intentUntil = 0, direction = 0, dragging = false, touchY = null;
@@ -21,6 +22,9 @@ globalThis.WorkspaceStream = (() => {
       (area.contains?.(selection.anchorNode) || area.contains?.(selection.focusNode));
   };
   function selectedBody(body) {
+    // A native selection is initially collapsed and can collapse again while
+    // the pointer crosses blocks. Do not replace nodes under that held gesture.
+    if (selectionGesture?.sessionId === active?.id && selectionGesture.epoch === epoch) return true;
     const selection = globalThis.getSelection?.();
     if (!selection || selection.isCollapsed) return false;
     if (body.contains?.(selection.anchorNode) || body.contains?.(selection.focusNode)) return true;
@@ -61,16 +65,63 @@ globalThis.WorkspaceStream = (() => {
     }
     return true;
   }
-  // Browser/OLE dragging of selected response text, links or images can retain
-  // native input capture on some WebView2 host-input runtimes. Selection/copy
-  // itself remains native. File attachment sources are explicitly registered;
-  // their MIME data does not exist yet at this capture-phase boundary.
-  conversation.addEventListener?.("dragstart", event => {
+  // Browser/OLE dragging of selected text, links or images can leave native
+  // input stuck on some WebView2 host-input runtimes. A selection can cross
+  // transcript, header and sidebar, or remain in chrome after a task switch:
+  // the drag source is not necessarily inside the current conversation.
+  // Keep selection/copy and ordinary input native, but only allow application
+  // drag sources registered by their owning module. MIME data is not available
+  // yet in capture phase and draggable markup alone is not ownership.
+  function guardApplicationDrag(event) {
+    if (event.defaultPrevented) return;
     const source = event.target?.nodeType === 3 ? event.target.parentElement : event.target;
-    if (globalThis.WorkspaceAttachments?.isDragSource?.(source)) return;
-    const body = source?.closest?.(".message-body");
-    if (body && conversation.contains?.(body)) event.preventDefault();
-  }, true);
+    if (source?.isConnected &&
+        (globalThis.WorkspaceAttachments?.isDragSource?.(source) ||
+         globalThis.WorkspaceWorkflow?.isDragSource?.(source))) return;
+    event.preventDefault();
+  }
+  conversation.addEventListener?.("dragstart", guardApplicationDrag, true);
+  document.addEventListener?.("dragstart", guardApplicationDrag, true);
+  function cancelSelectionRelease() {
+    if (selectionReleaseTimer !== null) clearTimeout(selectionReleaseTimer);
+    selectionReleaseTimer = null;
+  }
+  function endSelectionGesture(event, afterDispatch = false) {
+    if (!selectionGesture || (event?.pointerId !== undefined && selectionGesture.pointerId !== undefined &&
+        event.pointerId !== selectionGesture.pointerId)) return;
+    if (afterDispatch) {
+      // Keep the original target through the browser's pointerup/mouseup/click
+      // dispatch. Replacing it in capture phase can swallow a normal link click.
+      if (selectionReleaseTimer !== null) return;
+      const gesture = selectionGesture;
+      selectionReleaseTimer = setTimeout(() => {
+        if (selectionGesture !== gesture) return;
+        selectionReleaseTimer = null;selectionGesture = null;flushSelected();
+      }, 0);
+      return;
+    }
+    cancelSelectionRelease();
+    selectionGesture = null;flushSelected();
+  }
+  document.addEventListener?.("pointerdown", event => {
+    if (event.isPrimary === false) return;
+    // Retire a missed release before accepting another gesture. No native or
+    // DOM capture is acquired and no click/up event is invented.
+    cancelSelectionRelease();selectionGesture = null;
+    const source = event.target?.nodeType === 3 ? event.target.parentElement : event.target;
+    if (event.button === 0 && event.isPrimary !== false && conversation.contains?.(source) &&
+        !globalThis.WorkspaceAttachments?.isDragSource?.(source) &&
+        !source?.closest?.('button,input,textarea,select,summary,[contenteditable="true"]')) {
+      selectionGesture = {pointerId:event.pointerId, sessionId:active?.id, epoch};pause();
+    }
+    flushSelected();
+  }, {capture:true, passive:true});
+  document.addEventListener?.("pointerup", event => endSelectionGesture(event, true), {capture:true, passive:true});
+  document.addEventListener?.("pointercancel", endSelectionGesture, {capture:true, passive:true});
+  document.addEventListener?.("pointermove", event => {
+    if (event.buttons === 0 && selectionReleaseTimer === null) endSelectionGesture(event);
+  }, {capture:true, passive:true});
+  globalThis.addEventListener?.("blur", () => endSelectionGesture());
   function badge() { latest.hidden = !visible() || following; }
   function cancelScroll() {
     if (scrollFrame !== null) globalThis.cancelAnimationFrame?.(scrollFrame);
@@ -91,13 +142,13 @@ globalThis.WorkspaceStream = (() => {
   function changed() {
     badge();
     observeLayout();
-    if (document.hidden || !visible() || !following || dragging || touchY !== null || scrollFrame !== null) return;
+    if (document.hidden || !visible() || !following || selectionGesture || dragging || touchY !== null || scrollFrame !== null) return;
     const ticket = epoch, sid = active?.id;
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = null;
       if (ticket !== epoch || sid !== active?.id || document.hidden || !visible()) return;
       // Selection change events can arrive after an already queued RAF.
-      if (readingSelection()) { pause(); return; }
+      if (selectionGesture || readingSelection()) { pause(); return; }
       if (following && !dragging && touchY === null) area.scrollTop = area.scrollHeight;
       badge();
     });
@@ -142,6 +193,7 @@ globalThis.WorkspaceStream = (() => {
   }
   function reset() {
     epoch++; pending.clear(); pendingCharacters = 0; clearTimeout(timer); timer = null;
+    cancelSelectionRelease();selectionGesture = null;
     selectedBodies.clear();selectedCharacters = 0;selectionObserver?.disconnect();selectionObserver = null;
     cancelScroll(); observer?.disconnect(); observing = false; clearIntent();
     suspended = false; readingTop = 0; following = true; latest.hidden = true;
@@ -228,6 +280,7 @@ globalThis.WorkspaceStream = (() => {
   area.addEventListener?.("touchcancel", endTouch, {passive:true});
   globalThis.addEventListener?.("resize", changed, {passive:true});
   document.addEventListener?.("visibilitychange", () => {
+    if (document.hidden) endSelectionGesture();
     cancelScroll(); clearIntent();
     if (pending.size) flush(); else changed();
   });
