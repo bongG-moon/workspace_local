@@ -6,9 +6,15 @@ globalThis.WorkspaceProductivityActions = (() => {
   const changes = $("changes-dialog"), branch = $("branch-dialog");
   let closeExplorer = null, comparison = null, mode = "unified", selectedHunk = 0, candidateContext = null;
   const current = ticket => ticket === generation && context === active?.id && !appClosed;
-  const canBranch = () => !!active?.sessionId && active?.branch?.status !== "pending" && ["idle", "done"].includes(active.state) && !boot.demo && !sending;
+  const compacting = () => typeof contextCompacting === "function" && contextCompacting();
+  const canBranch = () => !compacting() && !!active?.sessionId && active?.branch?.status !== "pending" && ["idle", "done"].includes(active.state) && !boot.demo && !sending;
   const pendingContinuations = new Set(), noticeClaims = new Map(), noticeAttempts = new WeakMap();
-  let noticeOwner = null, introOwner = null;
+  const meter = $("context-meter"), panel = $("context-panel"), notice = $("context-notice");
+  const control = $("context-control");
+  let meterOwner = null, noticeOwner = null, introOwner = null;
+  let expanded = false, pinned = false, leaveTimer;
+  const switching = () => typeof pendingSelection !== "undefined" && !!pendingSelection;
+  const isContinuing = sid => pendingContinuations.has(sid);
   function workView() {
     return !!active && active.kind !== "chat" && !appClosed && !boot.demo &&
       !globalThis.WorkspaceModes?.isChat() && !globalThis.WorkspaceCapabilities?.isOpen() &&
@@ -21,42 +27,197 @@ globalThis.WorkspaceProductivityActions = (() => {
     return workView() && (canBranch() || retained) && active.trusted !== false &&
       !active.choice && !$("requests").children.length && !!(active.lastRunId || active.messages?.length >= 2);
   }
-  function hideNotice() {
-    noticeOwner = null;
-    $("context-notice").hidden = true;
+  function sameTurn(a,b) {
+    return !!a && !!b && a.id === b.id && a.sessionId === b.sessionId && a.runId === b.runId;
   }
+  function sameReading(a,b) {
+    return sameTurn(a,b) && a.used === b.used && a.capacity === b.capacity && a.modelCapacity === b.modelCapacity;
+  }
+  // Only use the most recent root model's measured input. Missing readings
+  // (e.g. immediately after /compact) must never look like an empty window.
+  function reading() {
+    if (!active?.contextUsage || !active.sessionId || !workView()) return null;
+    const {usedTokens:used,windowTokens:capacity,modelWindowTokens} = active.contextUsage;
+    if (!Number.isSafeInteger(used) || !Number.isSafeInteger(capacity) ||
+        capacity <= 0 || used < 0 || used > capacity) return null;
+    const modelCapacity = Number.isSafeInteger(modelWindowTokens) && modelWindowTokens > capacity ? modelWindowTokens : null;
+    return {id:active.id, sessionId:active.sessionId, runId:active.lastRunId || null, modelCapacity,
+      used, capacity, percent:Math.round(100 * used / capacity), critical:100 * used >= 90 * capacity};
+  }
+  function closeContextPanel() {
+    if (!expanded) return;
+    clearTimeout(leaveTimer);
+    expanded = pinned = false;
+    panel.hidden = true;
+    delete notice.dataset.detail;
+    meter.setAttribute("aria-expanded","false");
+  }
+  function hideNotice() {
+    if (noticeOwner) closeContextPanel();
+    noticeOwner = null;
+    notice.hidden = true;
+    meter.setAttribute("aria-controls","context-panel");
+  }
+  function resetContextNotices() {
+    // A claim sent before /clear or compaction may arrive after the next turn.
+    noticeClaims.delete(active.id);
+    noticeAttempts.delete(active);
+    hideNotice();
+  }
+  function canCompress() {
+    return !switching() && !isContinuing(active?.id) && typeof canCompactContext === "function" && canCompactContext();
+  }
+  function updateContextButtons() {
+    const compactDisabled = !canCompress();
+    const handoffDisabled = switching() || !canContinue() || isContinuing(active.id);
+    $("context-compact").disabled = $("context-notice-compact").disabled = compactDisabled;
+    $("context-handoff").disabled = $("context-continue").disabled = handoffDisabled;
+  }
+  function setNoticeReading(sample) {
+    noticeOwner = sample;
+    notice.dataset.critical = String(sample.critical);
+    $("context-notice-title").textContent = sample.critical
+      ? "컨텍스트가 " + (100 - sample.percent) + "% 남았어요" : "컨텍스트를 " + sample.percent + "% 사용했어요";
+  }
+  function updateMeter(sample) {
+    const compressing = compacting() && workView();
+    if (meterOwner && (!sameReading(meterOwner,sample) || compressing)) {
+      // The session window may refine the first reading after this response.
+      // Keep an open panel or an already claimed warning at the same level.
+      if (compressing || !sameTurn(meterOwner,sample)) closeContextPanel();
+      if (noticeOwner) {
+        if (!compressing && sameTurn(noticeOwner,sample) && noticeOwner.critical === sample.critical &&
+            sample.used * 100 > sample.capacity * 60) setNoticeReading(sample);
+        else hideNotice();
+      }
+      meterOwner = null;
+    }
+    const hidden = !sample && !compressing;
+    if (control.hidden !== hidden) control.hidden = meter.hidden = hidden;
+    if (hidden) return;
+    if (compressing) {
+      if (!meter.disabled) {
+        meter.disabled = true;
+        control.dataset.level = "normal";
+        $("context-ring").setAttribute("stroke-dasharray","68 100");
+        $("context-percent").textContent = "압축 중";
+        meter.setAttribute("aria-label","대화 압축 중");
+      }
+      return;
+    }
+    if (expanded || noticeOwner) updateContextButtons();
+    if (meterOwner) return;
+    meterOwner = sample;
+    meter.disabled = false;
+    const {used,capacity,percent,modelCapacity} = sample;
+    const counts = used.toLocaleString("ko-KR") + " / " + capacity.toLocaleString("ko-KR") + " 토큰";
+    const ratio = used * 100 / capacity;
+    control.dataset.level = ratio >= 80 ? "high" : "normal";
+    $("context-percent").textContent = $("context-value").textContent = percent + "%";
+    meter.setAttribute("aria-label","컨텍스트 사용량 " + percent + (modelCapacity ? "%, 자동 압축 기준, 상세 보기" : "%, 상세 보기"));
+    $("context-ring").setAttribute("stroke-dasharray",ratio + " 100");
+    $("context-count").textContent = $("context-notice-count").textContent = counts;
+    $("context-basis").hidden = $("context-notice-basis").hidden = !modelCapacity;
+    $("context-model").hidden = $("context-notice-model").hidden = !modelCapacity;
+    $("context-model").textContent = $("context-notice-model").textContent =
+      modelCapacity ? "모델 최대 용량 " + modelCapacity.toLocaleString("ko-KR") + " 토큰" : "";
+    $("context-remaining").textContent = (100 - percent) + "% 남음";
+    $("context-fill").style.width = $("context-notice-fill").style.width = ratio + "%";
+  }
+  function showContextPanel() {
+    if (switching() || meter.disabled || !sameReading(meterOwner,reading())) return;
+    clearTimeout(leaveTimer);
+    updateContextButtons();
+    expanded = true;
+    meter.setAttribute("aria-expanded","true");
+    // When the banner already exposes both actions, show the numbers in
+    // place so the popover cannot obscure the controls underneath.
+    if (noticeOwner) notice.dataset.detail = "true";
+    else panel.hidden = false;
+  }
+  function leaveContextPanel() {
+    if (!expanded || pinned) return;
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => {
+      if (!pinned && !panel.contains(document.activeElement)) closeContextPanel();
+    },160);
+  }
+  meter.addEventListener("pointerenter", e => { if (e.pointerType !== "touch" && !e.buttons) showContextPanel(); });
+  meter.addEventListener("pointerleave",leaveContextPanel);
+  for (const box of [panel,notice]) {
+    box.addEventListener("pointerenter", () => { if (expanded) clearTimeout(leaveTimer); });
+    box.addEventListener("pointerleave",leaveContextPanel);
+  }
+  meter.onclick = () => {
+    if (pinned) return closeContextPanel();
+    showContextPanel();
+    pinned = expanded;
+  };
+  function outsidePanel(e) {
+    if (expanded && !control.contains(e.target) && !notice.contains(e.target)) closeContextPanel();
+  }
+  document.addEventListener?.("pointerdown",outsidePanel,true);
+  document.addEventListener?.("focusin",outsidePanel,true);
+  document.addEventListener?.("keydown", e => {
+    if (!expanded || e.key !== "Escape" || e.isComposing) return;
+    const restore = panel.contains(document.activeElement);
+    closeContextPanel();
+    if (restore) meter.focus({preventScroll:true});
+    if (restore || document.activeElement === meter) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  },true);
+  globalThis.addEventListener?.("blur",closeContextPanel);
+
   function updateNotice() {
-    const usage = active?.contextUsage, sid = active?.id;
-    if (!usage || !Number.isFinite(usage.usedTokens) || !(usage.windowTokens > 0) ||
-        usage.usedTokens * 100 <= usage.windowTokens * 60 || !canContinue()) {
+    const sample = reading();
+    updateMeter(sample);
+    if (!sample || !meterOwner || sample.used * 100 <= sample.capacity * 60 || !canContinue() ||
+        isContinuing(sample.id)) {
       if (noticeOwner) hideNotice();
       return;
     }
-    if (noticeOwner && noticeOwner !== sid) hideNotice();
-    if (noticeOwner === sid) return;
-    const claim = noticeClaims.get(sid);
-    if (claim === "pending" || (claim !== "ready" && active.contextNoticeShown)) return;
-    if (document.hidden || (typeof pendingSelection !== "undefined" && pendingSelection) ||
-        document.querySelector?.("dialog[open]")) return;
-    if (claim === "ready") {
-      noticeClaims.delete(sid);
-      noticeOwner = sid;
-      active.contextNoticeShown = true;
-      const percent = Math.round(100 * usage.usedTokens / usage.windowTokens);
-      $("context-notice-title").textContent = `이 대화의 컨텍스트를 약 ${percent}% 사용했어요.`;
-      $("context-notice").hidden = false;
-      return;
+    if (noticeOwner || document.hidden || switching() || document.querySelector?.("dialog[open]")) return;
+    const {id,critical,runId} = sample;
+    const claim = noticeClaims.get(id);
+    if (claim?.pending) return;
+    if (claim) {
+      noticeClaims.delete(id);
+      if (sameTurn(claim,sample) && claim.critical === critical) {
+        closeContextPanel();
+        setNoticeReading(sample);
+        active.contextNoticeShown = true;
+        if (critical) active.contextCriticalNoticeShown = true;
+        meter.setAttribute("aria-controls","context-notice");
+        updateContextButtons();
+        notice.hidden = false;
+        return;
+      }
     }
-    const owner = active, run = active.lastRunId || usage;
-    if (noticeAttempts.get(owner) === run) return;
-    noticeAttempts.set(owner, run);
-    noticeClaims.set(sid, "pending");
-    api("/api/session/context-notice", {id:sid}).then(response => {
-      if (response.show) noticeClaims.set(sid, "ready");
-      else noticeClaims.delete(sid);
-      owner.contextNoticeShown = response.contextNoticeShown;
-      if (active?.id === sid) updateNotice();
-    }).catch(() => { noticeClaims.delete(sid); });
+    if ((critical ? active.contextCriticalNoticeShown : active.contextNoticeShown) ||
+        sameReading(noticeAttempts.get(active),sample)) return;
+    const owner = active;
+    noticeAttempts.set(owner,sample);
+    const pending = {pending:true};
+    noticeClaims.set(id,pending);
+    api("/api/session/context-notice",{id,critical,runId}).then(response => {
+      if (noticeClaims.get(id) !== pending) return;
+      noticeClaims.delete(id);
+      if (response.show) {
+        // A switch can finish before the acknowledgement. Retain only the
+        // small reading, never the old conversation or any of its nodes.
+        noticeClaims.set(id,sample);
+        if (noticeClaims.size > 32) {
+          for (const [key,item] of noticeClaims) if (!item.pending) { noticeClaims.delete(key); break; }
+        }
+      }
+      if (owner.sessionId === sample.sessionId && owner.lastRunId === runId) {
+        if (response.contextNoticeShown) owner.contextNoticeShown = true;
+        if (response.contextCriticalNoticeShown) owner.contextCriticalNoticeShown = true;
+      }
+      if (active?.id === id) updateNotice();
+    }).catch(() => { if (noticeClaims.get(id) === pending) noticeClaims.delete(id); });
   }
   function renderHandoffIntro() {
     const info = active?.handoff;
@@ -76,9 +237,11 @@ globalThis.WorkspaceProductivityActions = (() => {
       const body = $("handoff-summary");
       body.replaceChildren();
       const recovered = info.source === "app-history";
-      renderText(body, info.summary, {workspaceDetached:recovered});
+      const fromHistory = info.summaryMethod === "history-summary";
+      renderText(body, info.summary, {workspaceDetached:recovered || fromHistory});
       if($("handoff-origin-label"))$("handoff-origin-label").textContent = recovered
-        ? "앱에 남은 기록에서 이어받은 내용" : "이전 업무에서 가져온 요약 (handoff)";
+        ? "앱에 남은 기록에서 이어받은 내용" : fromHistory
+        ? "이전 업무의 앱 대화 기록으로 만든 요약" : "이전 업무에서 가져온 요약 (handoff)";
       intro.open = !active.messages?.length;
       $("handoff-source-open").textContent = info.sourceTitle ? `이전 업무 보기 · ${info.sourceTitle}` : "이전 업무 보기";
     }
@@ -97,7 +260,9 @@ globalThis.WorkspaceProductivityActions = (() => {
       $("handoff-create").disabled = !canContinue() || busy;
       $("branch-create").disabled = !canBranch() || busy;
     }
-    renderHandoffIntro(); if (checkNotice) updateNotice();
+    renderHandoffIntro();
+    if (checkNotice) updateNotice();
+    else updateMeter(reading());
     $("changes-open").disabled = !active;
   }
   function release() {
@@ -106,7 +271,7 @@ globalThis.WorkspaceProductivityActions = (() => {
     $("changes-run").replaceChildren(); $("changes-file-name").textContent = "";
     $("changes-run").onchange = null;
   }
-  function close() { closeExplorer?.(); if(changes.open) changes.close(); if(branch.open) branch.close(); release(); }
+  function close() { closeContextPanel(); closeExplorer?.(); if(changes.open) changes.close(); if(branch.open) branch.close(); release(); }
   function contextChanged() { hideNotice(); close(); update(false); }
   function resetComparison() {
     comparison = null; selectedHunk = 0;
@@ -333,17 +498,25 @@ globalThis.WorkspaceProductivityActions = (() => {
       if(response.errors) $("changes-summary").textContent += " · 일부 기록을 읽지 못했어요";
     } catch(e) { if(current(ticket)) $("changes-empty").textContent = e.message; }
   }
-  function openContinuationMenu() {
+  function setContinuationStatus(id, message = "", error = false) {
+    for (const key of ["handoff-status", "branch-status"]) {
+      const node = $(key);
+      node.dataset.error = String(key === id && error);
+      node.textContent = key === id ? message : "";
+    }
+    $("branch-shared-note").hidden = error;
+    if (error) $(id).scrollIntoView({block:"nearest"});
+  }
+  function openContinuationMenu(summaryOnly = false) {
     if(globalThis.WorkspaceModes?.isChat())return;
     if(!(canBranch() || canContinue()) || appClosed || pendingContinuations.has(active.id)) return;
-    close(); priorFocus = document.activeElement; context = active.id; const ticket = ++generation;
+    close(); priorFocus = summaryOnly ? meter : document.activeElement; context = active.id; const ticket = ++generation;
     $("branch-source-title").textContent = active.title;
     $("branch-source-path").textContent = active.workspace;
     $("handoff-create").disabled = !canContinue();
-    $("handoff-status").hidden = true;
-    $("branch-title").textContent = "새 업무에 무엇을 가져갈까요?";
-    $("branch-choice").hidden = false;
-    $("branch-status").textContent = "";
+    setContinuationStatus();
+    $("branch-title").textContent = summaryOnly ? "새 업무로 이어가기" : "새 업무에 무엇을 가져갈까요?";
+    $("continuation-choices").hidden = $("branch-choice").hidden = summaryOnly;
     $("branch-create").disabled = !canBranch();
     showDialog("branch-dialog");
     return ticket;
@@ -351,39 +524,43 @@ globalThis.WorkspaceProductivityActions = (() => {
   function openBranch() {
     if (openContinuationMenu() !== undefined) $(canBranch() ? "branch-create" : "handoff-create").focus();
   }
-  async function createHandoff(fromNotice = false) {
+  async function createHandoff(direct = false) {
     if (!canContinue() || pendingContinuations.has(active.id) ||
         (typeof pendingSelection !== "undefined" && pendingSelection)) return;
-    const sid = active.id;
-    if (fromNotice) {
-      if (noticeOwner !== sid || openContinuationMenu() === undefined) return;
+    const sid = active.id, workspace = active.workspace;
+    if (direct) {
+      if (openContinuationMenu(true) === undefined) return;
       hideNotice();
-      $("branch-title").textContent = "요약으로 이어가기 (handoff)";
-      $("branch-choice").hidden = true;
     } else if (!branch.open || context !== sid) return;
     const ticket = generation;
     const sameView = () => current(ticket) && branch.open && workView();
     const selection = typeof selectionGeneration !== "undefined" ? selectionGeneration : null;
-    const status = $("handoff-status");
     pendingContinuations.add(sid);
-    status.textContent = "이전 업무의 진행 내용과 남은 일을 정리하고 있어요…";
-    status.hidden = false;
+    setContinuationStatus("handoff-status", "이전 업무의 진행 내용과 남은 일을 정리하고 있어요…");
     update();
     try {
-      const {session} = await api("/api/session/continue", {id:sid});
+      const {session,reused} = await api("/api/session/continue", {id:sid});
       if (!sessions.some(row => row.id === session.id)) {
         sessions.unshift(sessionMetadata(session));
         renderSessions();
       }
       if (sameView() && (selection === null || selection === selectionGeneration) &&
           !(typeof pendingSelection !== "undefined" && pendingSelection)) {
-        if (await selectSession(session.id, {canActivate:sameView}) !== false) {
+        // The destination can be reconnected between the two HTTP replies.
+        const expectedTask = item => {
+          if (!sameView()) return false;
+          if (item?.id === session.id && item.workspace === workspace) return true;
+          setContinuationStatus("handoff-status", "이어갈 업무의 위치가 바뀌었어요. 업무 목록에서 폴더를 확인해 주세요." +
+            `\n원본 폴더  ${workspace}\n연결된 폴더  ${item?.workspace || "확인 불가"}`, true);
+          return false;
+        };
+        if (expectedTask(session) && await selectSession(session.id, {canActivate:expectedTask}) !== false) {
           if (branch.open) branch.close();
-          toast("새 업무에서 이어갈 내용을 정리했어요.");
+          toast(reused ? "이전에 이어간 업무를 열었어요." : "새 업무에서 이어갈 내용을 정리했어요.");
         }
-      } else if (!appClosed && active?.id === sid) toast("업무 목록에 이어갈 새 업무를 추가했어요.");
+      } else if (!appClosed && active?.id === sid) toast(reused ? "업무 목록에서 이전에 이어간 업무를 확인해 주세요." : "업무 목록에 이어갈 새 업무를 추가했어요.");
     } catch (e) {
-      if (sameView()) status.textContent = e.message;
+      if (sameView()) setContinuationStatus("handoff-status", e.message, true);
       else if (!appClosed && active?.id === sid) toast(e.message);
     } finally {
       pendingContinuations.delete(sid);
@@ -399,7 +576,7 @@ globalThis.WorkspaceProductivityActions = (() => {
     const selection = typeof selectionGeneration !== "undefined" ? selectionGeneration : null;
     pendingContinuations.add(sid);
     update(false);
-    $("branch-status").textContent = "이전 대화 기록으로 새 업무를 만들고 있어요…";
+    setContinuationStatus("branch-status", "이전 대화 기록으로 새 업무를 만들고 있어요…");
     let created = false;
     try {
       const {session} = await api("/api/session/branch", {id:sid});
@@ -419,7 +596,7 @@ globalThis.WorkspaceProductivityActions = (() => {
         if (created) {
           branch.close();
           toast("새 업무를 만들었어요. 업무 목록에서 열어 주세요.");
-        } else $("branch-status").textContent = e.message;
+        } else setContinuationStatus("branch-status", e.message, true);
       }
     } finally {
       pendingContinuations.delete(sid);
@@ -429,9 +606,27 @@ globalThis.WorkspaceProductivityActions = (() => {
   for(const dialog of [changes, branch]) dialog.addEventListener("close", () => { if(changes.open || branch.open || closeExplorer) return; release(); if(priorFocus?.isConnected) priorFocus.focus(); });
   $("changes-close").onclick = () => closeExplorer ? closeExplorer() : changes.close();
   $("branch-close").onclick = $("branch-cancel").onclick = () => branch.close();
-  $("changes-open").onclick = openChanges; $("branch-open").onclick = openContinuationMenu;
+  $("changes-open").onclick = openChanges; $("branch-open").onclick = () => openContinuationMenu();
   $("handoff-create").onclick = () => createHandoff();
-  $("context-continue").onclick = () => createHandoff(true);
+  function contextAction(source, handoff) {
+    const fromNotice = source === "notice";
+    const owner = fromNotice ? noticeOwner : meterOwner;
+    if (!sameReading(owner,reading()) || (!fromNotice && panel.hidden) ||
+        switching() || isContinuing(owner.id) || document.querySelector?.("dialog[open]")) return;
+    if (handoff) {
+      if (!canContinue()) return;
+      closeContextPanel();
+      return createHandoff(true);
+    }
+    if (!canCompress()) return;
+    closeContextPanel();
+    hideNotice();
+    return compactContext();
+  }
+  $("context-compact").onclick = () => contextAction("meter",false);
+  $("context-handoff").onclick = () => contextAction("meter",true);
+  $("context-notice-compact").onclick = () => contextAction("notice",false);
+  $("context-continue").onclick = () => contextAction("notice",true);
   $("context-stay").onclick = hideNotice;
   $("handoff-source-open").onclick = () => {
     const id = active?.handoff?.sourceTaskId;
@@ -444,5 +639,5 @@ globalThis.WorkspaceProductivityActions = (() => {
     if(source) selectSession(source).catch(e => toast(e.message));
   };
   update();
-  return {openChanges, openBranch, canBranch, contextChanged, update, close};
+  return {openChanges, openBranch, canBranch, contextChanged, update, close, closeContextPanel, resetContextNotices, isContinuing};
 })();

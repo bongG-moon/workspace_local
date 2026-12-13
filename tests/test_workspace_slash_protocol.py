@@ -68,6 +68,22 @@ class SlashProtocolTests(unittest.TestCase):
                          [row['text'] for row in self.by_kind('assistant')])
         self.assertEqual(1, len(self.by_kind('result')))
         self.assertEqual([], self.by_kind('conversation_reset'))
+        self.assertNotIn('contextCompacted', self.by_kind('result')[0])
+
+    def test_compact_does_not_accept_replayed_other_or_unidentified_boundaries(self):
+        for fields in ({'session_id': str(uuid.uuid4())}, {'session_id': None},
+                       {'isReplay': True}, {'parent_tool_use_id': 'sub'}):
+            self.frame('system', subtype='compact_boundary', **fields)
+        self.frame('system', subtype='status', status='compacting')
+        self.frame('result', subtype='success', result='')
+        self.assertNotIn('contextCompacted', self.by_kind('result')[0])
+
+    def test_background_compaction_does_not_confirm_foreground_command(self):
+        self.bridge._native_reply_background = True
+        self.frame('system', subtype='compact_boundary')
+        self.bridge._native_reply_background = False
+        self.frame('result', subtype='success', result='')
+        self.assertNotIn('contextCompacted', self.by_kind('result')[0])
 
     def test_compact_boundary_clears_only_matching_context_and_waits_for_terminal_result(self):
         usage = object()
@@ -83,6 +99,11 @@ class SlashProtocolTests(unittest.TestCase):
         self.assertEqual([], self.by_kind('result'))
         self.frame('result', subtype='success', result='')
         self.assertEqual(1, len(self.by_kind('result')))
+        self.assertIs(self.by_kind('result')[0]['contextCompacted'], True)
+        with patch('local_app.bridge.threading.Thread'):
+            self.bridge.send('next')
+        self.frame('result', subtype='success', result='')
+        self.assertNotIn('contextCompacted', self.by_kind('result')[1])
 
     def test_commands_changed_replaces_full_list_and_does_not_reconnect(self):
         self.frame('system', subtype='init', slash_commands=['compact', 'old-skill'])

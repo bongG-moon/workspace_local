@@ -15,7 +15,7 @@ class Element {
   close(){this.open=false;this.onclose?.();}
 }
 const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
-const context={console,assert,URLSearchParams,encodeURIComponent,AbortController,document:{getElementById:get}};
+const context={console,assert,URLSearchParams,encodeURIComponent,AbortController,crypto:require('node:crypto').webcrypto,document:{getElementById:get}};
 vm.createContext(context);vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context);
 const setup=`
 let active={id:'A',kind:'work',workspace:'C:/old',title:'이전 업무',generation:1};

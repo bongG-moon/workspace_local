@@ -99,7 +99,7 @@ vm.runInContext(app.slice(start,end),ctx);
 // can finish after navigation, so keep its real per-task operation tracking.
 for(const [from,to] of [
   ['const taskOperations =','const hasTaskOperations ='],
-  ['function composerText(){','function styleQuotedDraft(){']
+  ['function composerText(','function styleQuotedDraft(){']
 ]){
   const first=app.indexOf(from),last=app.indexOf(to,first);
   assert.ok(first>=0&&last>first,'Cannot locate shipped helper: '+from);
@@ -359,6 +359,16 @@ class WorkspaceChatShortcutTests(unittest.TestCase):
           apiDeferred.resolve({});await operation;
           assert.equal(input.value,'B 새 초안');assert.deepEqual(attachments,['C:/b.pdf']);assert.equal(active.messages.length,0);
           assert.equal(owner.messages[0].text,'A 요청');assert.equal(drafts.get('A').text,'A 보관');
+        """)
+
+    def test_forget_stash_discards_only_deleted_owner_without_reloading_composer(self):
+        self.run_case(r"""
+          set('keep',3);attachments=['C:/existing.png'];ctrl('s');
+          WorkspaceShortcuts.restoreStashes([{id:'B',text:'discard',attachments:['C:/b.csv']}]);
+          set('draft');WorkspaceShortcuts.forgetSession('B');
+          assert.deepEqual(WorkspaceShortcuts.exportStashes().map(row=>row.id),['A']);
+          assert.equal(input.value,'draft');assert(!drafts.has('B'));
+          assert.equal(submitted,0);assert.equal(calls.length,0);
         """)
 
     def test_recovery_keeps_existing_stashes_and_rejects_unknown_task_owners(self):

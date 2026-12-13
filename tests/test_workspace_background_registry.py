@@ -211,6 +211,26 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.bridge.busy)
         self.assertEqual('run-old', [v for k,v in self.events if k == 'background_assistant'][0]['runId'])
 
+    def test_uuid_only_on_result_routes_buffered_text_once_and_keeps_new_request_busy(self):
+        old = self.launch()
+        current = self.send('run-new')
+        self.events.clear()
+        for text, fields in [('first', {'user_message_uuid':old}),
+                             ('second', {'user_message_uuids':[old]}),
+                             ('unknown', {'user_message_uuid':'unrecognized'})]:
+            self.assistant({'type':'text','text':text})
+            self.assertIsNotNone(self.bridge._pending_native_reply)
+            self.bridge.handle({'type':'result','result':text, **fields})
+            self.assertTrue(self.bridge.busy)
+            self.assertIsNone(self.bridge._pending_native_reply)
+        self.assertEqual([('run-old','first'), ('run-old','second'), (None,'unknown')],
+            [(row['runId'],row['text']) for kind,row in self.events if kind=='background_assistant'])
+        self.assertFalse(any(kind in {'assistant','assistant_delta'} for kind,_ in self.events))
+        self.assistant({'type':'text','text':'next'})
+        self.bridge.handle({'type':'result','result':'next','user_message_uuids':[old,current]})
+        self.assertFalse(self.bridge.busy)
+        self.assertEqual(['next'], [row['text'] for kind,row in self.events if kind=='assistant'])
+
     def test_legacy_foreground_agent_wait_and_explicit_async_does_not_wait(self):
         self.send('run-old')
         self.bridge.handle(system('task_started', task_type='local_agent'))

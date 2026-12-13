@@ -5,7 +5,7 @@
 globalThis.WorkspaceBackgroundTasks = (() => {
   const LIMIT=256, views=new Map();
   const labels={running:"백그라운드 실행 중",completed:"백그라운드 완료",error:"백그라운드 실패",cancelled:"백그라운드 취소",unknown:"백그라운드 상태 미확인"};
-  let sessionId=null, frame=null, clock=null;
+  let sessionId=null, frame=null, clock=null, earlier=null;
   const text=(value,length)=>typeof value==="string"?value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,"").slice(0,length):"";
   const stamp=value=>typeof value==="number"&&Number.isFinite(value)&&value>0&&value<1e12?value:null;
   const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
@@ -99,6 +99,7 @@ globalThis.WorkspaceBackgroundTasks = (() => {
     if(frame!==null){cancelAnimationFrame(frame);frame=null;}
     if(clock!==null){clearInterval(clock);clock=null;}
     for(const view of views.values())view.card.remove();views.clear();sessionId=id;
+    earlier?.remove();earlier=null;
     globalThis.WorkspaceSessionTooltip?.hide();
   }
   function create(record){
@@ -111,16 +112,20 @@ globalThis.WorkspaceBackgroundTasks = (() => {
   }
   function paint(){
     frame=null;if(!current())return;
-    const conversation=$("conversation"),children=[...conversation.children],eligible=records(active);
+    const conversation=$("conversation"),children=[...conversation.children].filter(node=>node!==earlier),eligible=records(active);
     const retained=new Set();
     for(const record of eligible){
-      // Keep the card with its original request, including a late completion
-      // while a newer request is being answered. Do not revive clipped runs.
+      // Never attach an old result to the newest request. If history clipped
+      // its anchor, keep an unread result accessible without reviving the run.
       const anchors=children.filter(node=>node.dataset.runId===record.runId&&!node.classList.contains("background-task-card")&&!node.classList.contains("request-record-slot")&&!node.classList.contains("request-timing"));
       const anchor=record.runId?anchors.at(-1):children.filter(node=>!node.classList.contains("background-task-card")).at(-1);
-      if(record.runId&&!anchor)continue;
-      const key=recordKey(record);retained.add(key);
-      let view=views.get(key);if(!view){view=create(record);views.set(key,view);}view.record=record;
+      const clipped=record.runId&&!anchor,receipt=record.completionReceipt,key=recordKey(record);
+      let view=views.get(key);
+      // Acknowledging an earlier result must not close an expanded card or
+      // move the reader. Drop seen results when this conversation is reopened.
+      if(clipped&&(!receipt||receipt.seen&&view?.earlierReceipt!==receipt.id))continue;
+      retained.add(key);
+      if(!view){view=create(record);views.set(key,view);}view.record=record;
       view.card.dataset.backgroundTaskId=record.id;view.card.dataset.runId=record.runId;view.card.dataset.state=record.state;view.card.dataset.connectionGeneration=record.connectionGeneration;
       if(record.completionReceipt){view.card.dataset.backgroundReceiptId=record.completionReceipt.id;view.card.dataset.backgroundReceiptSeen=String(record.completionReceipt.seen);}
       else{delete view.card.dataset.backgroundReceiptId;delete view.card.dataset.backgroundReceiptSeen;}
@@ -129,12 +134,24 @@ globalThis.WorkspaceBackgroundTasks = (() => {
       setText(view.explanation,record.state==="unknown"?"현재 실행 상태를 확인하지 못했어요.":record.state==="completed"?"백그라운드 작업의 완료를 확인했어요.":record.state==="error"?"백그라운드 작업이 오류로 끝났어요.":record.state==="cancelled"?"백그라운드 작업이 취소됐어요.":"작업 상태가 도착하면 이 기록에 반영됩니다.");
       const canContinue=record.state==="running"&&["idle","done"].includes(active.state)&&!$("send").disabled;
       setText(view.note,canContinue?"작업이 진행되는 동안에도 이 대화에서 다른 요청을 보낼 수 있어요.":"");view.note.hidden=!canContinue;
+      if(clipped){
+        if(!earlier){
+          earlier=el("section",null,"background-earlier-results");
+          earlier.append(el("h3","이전 요청의 백그라운드 결과"));
+          conversation.append(earlier);
+        }
+        if(!view.earlierReceipt)earlier.append(view.card);
+        view.earlierReceipt=receipt.id;
+        continue;
+      }
+      view.earlierReceipt=null;
       // Multiple tasks in one run stay in receipt order.
       const preceding=[...views.entries()].filter(([other,item])=>other!==key&&retained.has(other)&&item.record.runId===record.runId).at(-1)?.[1].card||anchor;
       if(!preceding)conversation.append(view.card);
       else if(preceding.nextSibling!==view.card)conversation.insertBefore(view.card,preceding.nextSibling);
     }
     for(const [key,view]of views)if(!retained.has(key)){view.card.remove();views.delete(key);}
+    if(earlier&&earlier.children.length===1){earlier.remove();earlier=null;}
     if(views.size)conversation.querySelector(".conversation-empty")?.remove();
     updateClock();syncClock();globalThis.WorkspaceBackgroundReceipts?.changed();
   }

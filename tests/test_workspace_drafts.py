@@ -38,6 +38,36 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(stash, state['entries'][0]['stash'])
         self.assertEqual({'C:/fixture/file.zip', 'C:/fixture/retained.exe'}, reopened.reference_paths())
 
+    def test_delete_work_removes_only_its_draft_stash_and_table_receipt(self):
+        other = str(uuid.uuid4())
+        self.store.update(self.row(id=other))
+        self.store.update(self.row(stash={'text': '보관', 'attachments': [],
+                                          'selectionStart': 0, 'selectionEnd': 2}))
+        one = self.store.record_table_source(self.sid, 'shared.csv', 'v1', 3)
+        two = self.store.record_table_source(other, 'shared.csv', 'v1', 3)
+        for _ in range(2):
+            self.store.delete_session(self.sid, home='home:work')
+        reopened = DraftStore(self.root)
+        state = reopened.snapshot()
+        self.assertEqual('home:work', state['selectedId'])
+        self.assertEqual([other], [row['id'] for row in state['entries']])
+        with self.assertRaises(ValueError):
+            reopened.issued_table_source(self.sid, one)
+        self.assertEqual(('shared.csv', 'v1', 3, None), reopened.issued_table_source(other, two))
+
+    def test_delete_chat_preserves_home_drafts_and_unrelated_selection(self):
+        self.store.update(self.row(id='home:work', selectedId='home:work'))
+        self.store.update(self.row())
+        self.store.delete_session(self.sid)
+        self.assertEqual('home:chat', self.store.snapshot()['selectedId'])
+        self.store.update(self.row(selectedId='home:work'))
+        self.store.delete_session(self.sid, home='home:work')
+        with self.assertRaises(ValueError):
+            self.store.delete_session('home:work')
+        state = self.store.snapshot()
+        self.assertEqual('home:work', state['selectedId'])
+        self.assertEqual(['home:work'], [row['id'] for row in state['entries']])
+
     def test_cleared_draft_tombstone_rejects_old_delayed_write(self):
         first = self.store.update(self.row())
         cleared = self.store.update(self.row(revision=first['revision'], draft=None))
@@ -67,6 +97,7 @@ class DraftTests(unittest.TestCase):
         self.store.path.write_bytes(b'not-a-database')
         with self.assertRaises(ValueError): self.store.snapshot()
         with self.assertRaises(ValueError): self.store.update(self.row())
+        with self.assertRaises(ValueError): self.store.delete_session(self.sid, home='home:work')
         self.assertEqual(b'not-a-database', self.store.path.read_bytes())
 
     def test_only_changed_row_is_written_and_connection_is_closed(self):

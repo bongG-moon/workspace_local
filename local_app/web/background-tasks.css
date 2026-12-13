@@ -1,6 +1,10 @@
 :root{--background-task-ink:#526889;--background-task-border:#a4b0c6}
 :root[data-theme=dark]{--background-task-ink:#b6c3dc;--background-task-border:#7688aa}
 .background-task-card{margin:4px 0 20px;font-size:12px;line-height:1.65}
+.background-earlier-results{margin:22px 0 24px}
+.background-earlier-results>h3{display:flex;align-items:center;gap:12px;margin:0 0 10px;color:var(--muted);font-size:12px;font-weight:550;line-height:1.5}
+.background-earlier-results>h3::after{content:"";height:1px;flex:1;background:var(--line)}
+.background-earlier-results>.background-task-card{margin:8px 0 0}
 .background-task-card details{border:1px solid var(--line);border-radius:12px;background:var(--surface-raised);overflow:hidden}
 .background-task-card summary{display:flex;align-items:center;gap:10px;padding:10px 12px;list-style:none;cursor:pointer}
 .background-task-card summary::-webkit-details-marker{display:none}
@@ -14,6 +18,16 @@
 .background-task-details{border-top:1px solid var(--line);padding:12px 14px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .background-task-details p{margin:0 0 5px;white-space:pre-wrap}
 .background-task-note{font-size:11px;color:var(--muted);margin:6px 2px 0}
+.conversation-jumps{position:relative;display:flex;justify-content:center;gap:6px}
+.conversation-jumps>.latest-response{margin-inline:0}
+.conversation-jumps>#latest-response{flex:none}
+#background-jump:not([hidden]){display:flex;align-items:center;gap:4px;min-width:0;max-width:min(100%,300px)}
+#background-jump>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#background-jump:hover{border-color:var(--background-task-border);color:var(--background-task-ink)}
+/* Reuse the existing return row while reading. With auto-follow on, float
+   above the input so a receipt cannot move the transcript or composer. */
+#background-jump:has(+#latest-response[hidden]){position:absolute;bottom:100%;z-index:1}
+#work-area:has(+.composer-wrap .conversation-jumps>#background-jump:not([hidden])+#latest-response[hidden])>#task-view{padding-bottom:38px}
 .session-background-badge{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;margin-left:auto;color:var(--background-task-ink);font-size:10px;font-weight:600;line-height:1;height:22px;min-width:35px;padding:0 6px;border:1px solid var(--background-task-border);border-radius:6px;background:transparent}
 .session-background-badge svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round}
 @media(max-width:560px){.background-task-card summary{flex-wrap:wrap;gap:7px}.background-task-name{flex-basis:40%}.background-task-time{margin-left:auto}}

@@ -50,7 +50,7 @@ class LayoutPreferencesTests(unittest.TestCase):
             for key in ('sidebarCollapsed', 'inspectorCollapsed', 'miniMode'):
                 invalid.extend({**LAYOUT, key: value} for value in (None, 0, 1, 'true', [], {}))
             invalid.extend({**LAYOUT, 'inspectorWidth': value} for value in
-                           (True, False, 259, 561, 440.0, '440', None, float('nan'), float('inf')))
+                           (True, False, 259, 16385, 440.0, '440', None, float('nan'), float('inf')))
             invalid.extend({**LAYOUT, 'promptHeight': value} for value in
                            (True, 39, 561, 100.5, '100', None))
             for value in invalid:
@@ -58,8 +58,9 @@ class LayoutPreferencesTests(unittest.TestCase):
                     layout.configure(value)
                 self.assertIsNone(layout.snapshot())
                 self.assertFalse(layout.path.exists())
-            for width in (260, 560):
+            for width in (260, 560, 561, 988, 1152, 16384):
                 self.assertEqual(width, layout.configure({**LAYOUT, 'inspectorWidth': width})['inspectorWidth'])
+                self.assertEqual(width, LayoutPreferences(directory).snapshot()['inspectorWidth'])
             for height in (40, 560):
                 value = {**LAYOUT, 'promptHeight': height}
                 self.assertEqual(value, layout.configure(value))

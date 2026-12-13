@@ -11,9 +11,15 @@ class GuideLinks(HTMLParser):
         super().__init__()
         self.dialog = None
         self.links = []
+        self.anchors = []
+        self.ids = []
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
+        if values.get('id'):
+            self.ids.append(values['id'])
+        if tag == 'a' and values.get('href', '').startswith('#'):
+            self.anchors.append(values['href'][1:])
         if tag == 'dialog':
             self.dialog = values.get('id')
         if tag == 'a' and values.get('href', '').startswith('/manual/'):
@@ -43,21 +49,29 @@ class ManualRoutingTests(unittest.TestCase):
     def test_help_section_links_resolve_in_shipped_guide(self):
         parser = GuideLinks()
         parser.feed((ROOT / 'local_app/web/index.html').read_text(encoding='utf-8'))
-        class AnchorIds(HTMLParser):
-            def __init__(self):
-                super().__init__()
-                self.ids = set()
-            def handle_starttag(self, tag, attrs):
-                value = dict(attrs).get('id')
-                if value:
-                    self.ids.add(value)
-        guide = AnchorIds()
+        guide = GuideLinks()
         guide.feed((ROOT / 'docs/WORKSPACE_USER_GUIDE.html').read_text(encoding='utf-8'))
+        help_sections = {v['href'].partition('#')[2] for dialog, v in parser.links if dialog == 'help-dialog'}
+        for anchor in ('saved-work', 'input-compatibility', 'claude-settings-commands', 'background'):
+            self.assertIn(anchor, help_sections)
+            self.assertIn(anchor, guide.anchors)
+        self.assertIn('guide-nav', guide.anchors)
+        for anchor in set(guide.anchors):
+            with self.subTest(anchor=anchor):
+                self.assertEqual(1, guide.ids.count(anchor))
         for _, values in parser.links:
             path, _, anchor = values['href'].partition('#')
             if path == '/manual/guide' and anchor:
                 with self.subTest(anchor=anchor):
                     self.assertIn(anchor, guide.ids)
+
+    def test_public_documents_support_dark_mode_without_scripts_or_print_changes(self):
+        for filename in ('WORKSPACE_USER_GUIDE.html', 'AX_WORKSPACE_STORY.html'):
+            with self.subTest(document=filename):
+                body = (ROOT / 'docs' / filename).read_text(encoding='utf-8').lower()
+                self.assertNotIn('<script', body)
+                self.assertRegex(body, r'@media\s+screen\s+and\s*\(prefers-color-scheme:\s*dark\)')
+                self.assertIn('@media print', body)
 
     def test_claude_error_guide_has_findable_cases_and_recovery_guidance(self):
         class ErrorGuide(HTMLParser):

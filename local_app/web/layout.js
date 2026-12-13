@@ -8,11 +8,12 @@ globalThis.WorkspaceLayout = (() => {
   const inspectorButton = document.getElementById("materials-button"), closeButton = document.getElementById("close-materials");
   const miniButton = document.getElementById("mini-mode-toggle");
   const resizer = document.getElementById("inspector-resizer");
+  const widthReset = document.getElementById("inspector-width-reset");
   const backdrop = document.getElementById("layout-backdrop"), main = document.querySelector("main");
   if (!app || !sidebar || !inspector || !sidebarButton || !inspectorButton || !backdrop) return null;
 
   const storageKey = "workspace.layout.v1";
-  const defaultInspectorWidth = 292, minInspectorWidth = 260, maxInspectorWidth = 560, minChatWidth = 420;
+  const defaultInspectorWidth = 292, minInspectorWidth = 260, maxInspectorWidth = 16384, minChatWidth = 420;
   const clampWidth = (width, maximum = maxInspectorWidth) => Math.max(minInspectorWidth, Math.min(maximum, Math.round(width)));
   const preferences = {sidebarCollapsed:false, inspectorCollapsed:false, inspectorWidth:defaultInspectorWidth, inspectorWidthMode:"auto", miniMode:false};
   function readPreferences(saved) {
@@ -36,6 +37,9 @@ globalThis.WorkspaceLayout = (() => {
   // Mini mode starts with the desktop list visible and keeps its temporary
   // collapse state separate from the user's full-screen arrangement.
   let miniSidebarCollapsed = false;
+  // A chart or file comparison may initially request the widest view. This
+  // temporary choice must not overwrite the saved size of the file list.
+  let previewWide = false;
   let resizeDrag = null, sizeFrame = 0, windowFrame = 0;
   let revision = 0, hydrated = false, saving = false, pendingSave = null, saveWarningShown = false;
   const backgroundInert = new Map(), overlayAttributes = new Map();
@@ -78,7 +82,7 @@ globalThis.WorkspaceLayout = (() => {
     const miniMode = preferences.miniMode;
     const sidebarCollapsed = sidebarNarrow ? !sidebarOpen : miniMode ? miniSidebarCollapsed : preferences.sidebarCollapsed;
     const inspectorCollapsed = miniMode || (inspectorNarrow ? !inspectorOpen : preferences.inspectorCollapsed);
-    return {miniMode, sidebarCollapsed, inspectorCollapsed, sidebarOverlay:sidebarNarrow && !sidebarCollapsed,
+    return {miniMode, previewWide, sidebarCollapsed, inspectorCollapsed, sidebarOverlay:sidebarNarrow && !sidebarCollapsed,
       inspectorOverlay:inspectorNarrow && !inspectorCollapsed && !catalogOpen,
       inspectorVisible:!inspectorCollapsed && !catalogOpen, sidebarNarrow, inspectorNarrow,
       preferences:{...preferences}};
@@ -89,13 +93,20 @@ globalThis.WorkspaceLayout = (() => {
   function inspectorMaximum() {
     // Measure the current rail, including its collapsed width, rather than
     // duplicating responsive CSS dimensions in JavaScript.
-    return Math.max(minInspectorWidth, Math.min(maxInspectorWidth,
-      Math.floor(app.clientWidth - sidebar.getBoundingClientRect().width - minChatWidth)));
+    const width = app.clientWidth, rail = sidebar.getBoundingClientRect().width;
+    return Math.max(minInspectorWidth, Math.floor(Math.min(maxInspectorWidth, width * .6, width - rail - minChatWidth)));
   }
   function inspectorResizable(state = snapshot()) {
     return !!resizer && !state.inspectorNarrow && state.inspectorVisible && !state.inspectorOverlay && !state.sidebarOverlay;
   }
+  function setPreviewWide(value) {
+    if (previewWide === value) return;
+    finishResize();
+    previewWide = value;
+    renderInspectorSize();
+  }
   function requestedInspectorWidth() {
+    if (previewWide) return maxInspectorWidth;
     return preferences.inspectorWidthMode === "auto"
       ? Math.max(320, Math.min(480, Math.round(app.clientWidth * .232)))
       : preferences.inspectorWidth;
@@ -106,6 +117,7 @@ globalThis.WorkspaceLayout = (() => {
     if (app.style.getPropertyValue("--inspector-resized-width") !== value) app.style.setProperty("--inspector-resized-width", value);
     if (!resizer) return;
     const enabled = inspectorResizable(state);
+    if (widthReset) widthReset.hidden = !enabled;
     if (!enabled && document.activeElement === resizer) restoreFocus(state.miniMode ? miniButton : inspectorButton);
     resizer.hidden = !enabled; resizer.inert = !enabled; resizer.tabIndex = enabled ? 0 : -1;
     const attributes = {"role":"separator", "aria-orientation":"vertical", "aria-controls":"inspector-panel",
@@ -126,12 +138,14 @@ globalThis.WorkspaceLayout = (() => {
     // Clear the drag before releasing capture: lostpointercapture can fire
     // synchronously, and a completed drag must not be cancelled a second time.
     try { if (resizer.hasPointerCapture(finished.pointerId)) resizer.releasePointerCapture(finished.pointerId); } catch (_) { /* Capture may already be gone. */ }
-    if (commit && finished.width !== finished.startWidth &&
-        (preferences.inspectorWidthMode !== "manual" || preferences.inspectorWidth !== finished.width)) {
-      preferences.inspectorWidth = finished.width; preferences.inspectorWidthMode = "manual"; save();
-    }
+    if (commit && finished.width !== finished.startWidth) setManualWidth(finished.width);
     renderInspectorSize();
     return true;
+  }
+  function setManualWidth(width) {
+    previewWide = false;
+    if (preferences.inspectorWidthMode === "manual" && preferences.inspectorWidth === width) return;
+    preferences.inspectorWidth = width; preferences.inspectorWidthMode = "manual"; save();
   }
   function moveResize(event) {
     if (!resizeDrag || event.pointerId !== resizeDrag.pointerId || !Number.isFinite(event.clientX)) return;
@@ -159,14 +173,13 @@ globalThis.WorkspaceLayout = (() => {
       default: return;
     }
     event.preventDefault(); event.stopPropagation(); finishResize();
-    if (next !== width && (preferences.inspectorWidthMode !== "manual" || next !== preferences.inspectorWidth)) {
-      preferences.inspectorWidth = next; preferences.inspectorWidthMode = "manual"; save();
-    }
+    if (next !== width) setManualWidth(next);
     renderInspectorSize();
   }
   function resetInspectorWidth(event) {
     if (!inspectorResizable()) return;
     event.preventDefault(); event.stopPropagation(); finishResize();
+    previewWide = false;
     if (preferences.inspectorWidthMode !== "auto") {
       preferences.inspectorWidth = defaultInspectorWidth; preferences.inspectorWidthMode = "auto"; save();
     }
@@ -341,6 +354,7 @@ globalThis.WorkspaceLayout = (() => {
     });
     resizer.addEventListener("keydown", resizeKey);
     resizer.addEventListener("dblclick", resetInspectorWidth);
+    widthReset?.addEventListener("click", resetInspectorWidth);
   }
   const refreshPromptHeight = bindPromptResizer();
   function bindPromptResizer() {
@@ -444,5 +458,5 @@ globalThis.WorkspaceLayout = (() => {
   render();
   // Deferred scripts can finish after a fast local bootstrap response.
   if (typeof boot === "object" && boot && Array.isArray(boot.sessions)) hydrate(boot.layout);
-  return {snapshot, hydrate, setMiniMode, toggleMiniMode, toggleSidebar, toggleInspector, openInspector, closeInspector, closeSidebar, dismissOverlays, refresh};
+  return {snapshot, hydrate, setPreviewWide, setMiniMode, toggleMiniMode, toggleSidebar, toggleInspector, openInspector, closeInspector, closeSidebar, dismissOverlays, refresh};
 })();

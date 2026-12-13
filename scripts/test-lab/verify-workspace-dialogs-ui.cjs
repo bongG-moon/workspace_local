@@ -66,14 +66,14 @@ let updateState={currentVersion:'0.23.26',status:'available',autoCheck:false,las
     const info=await page.locator('#'+id).evaluate(d=>({width:d.getBoundingClientRect().width,overflow:d.scrollWidth-d.clientWidth,closeSvg:!!d.querySelector('.icon-button svg'),titleSize:getComputedStyle(d.querySelector('h2')).fontSize}));
     assert.ok(info.width<=width&&info.overflow<=2,`${id} narrow overflow`);assert.equal(info.closeSvg,true);if(id==='path-picker-dialog'&&width===480)assert.ok((await page.locator('.path-picker-shortcuts').boundingBox()).height<=72,'narrow picker shortcuts must remain a compact row');dynamicChecks.push({id,width,theme,...info});
     await page.evaluate(()=>document.activeElement.blur());if(output)await page.locator('#'+id).screenshot({path:path.join(output,`${id}-${width}-${theme}.png`)});
-    await page.locator('#'+id+' .icon-button').click();assert.equal(await page.locator('#'+id).isVisible(),false);
+    await page.locator('#'+id+' .icon-button[aria-label$="닫기"]').click();await page.locator('#'+id).waitFor({state:'hidden',timeout:2000});
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    }
   }
   // Exercise real close listeners and browser modal focus restoration, not only geometry.
   await page.setViewportSize({width:1440,height:1000});
-  await page.locator('#settings-open').click();await page.locator('#settings-close').click();assert.equal(await page.locator('#settings-dialog').isVisible(),false);
-  await page.locator('#new-chat').click();await page.keyboard.press('Escape');assert.equal(await page.locator('#folder-dialog').isVisible(),false);
+  await page.locator('#settings-open').click();await page.locator('#settings-close').click();await page.locator('#settings-dialog').waitFor({state:'hidden',timeout:2000});
+  await page.locator('#new-chat').click();await page.keyboard.press('Escape');await page.locator('#folder-dialog').waitFor({state:'hidden',timeout:2000});
   await page.locator('#app-update-sidebar-badge').click();
   await page.locator('#app-update-install').click();
   await page.waitForFunction(()=>document.getElementById('app-update-dialog-progress').value===56);

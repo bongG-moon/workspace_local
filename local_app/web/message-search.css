@@ -1,0 +1,52 @@
+/* Keep the full-list shortcut inside the existing search field. Do not move
+   session rows on focus or blur, especially between pointerdown and click. */
+.message-search-wrap{position:relative;flex:none;min-width:0}
+.sidebar-collapsed .message-search-wrap{display:none}
+#message-search-all{position:absolute;right:5px;top:50%;transform:translateY(-50%);display:none;min-height:25px;padding:2px 6px;gap:4px;border-radius:6px;font-size:11px}
+#message-search-all .icon{width:14px;height:14px}
+.message-search-wrap:focus-within:has(input:placeholder-shown) #message-search-all{display:flex}
+.message-search-wrap:focus-within:has(input:placeholder-shown) input{padding-right:76px}
+#message-search-all:is(:hover,:focus-visible),#message-search-open:hover{background:var(--theme-surface-hover);color:var(--accent-ink)}
+#message-search-open{width:100%;justify-content:space-between;margin-top:4px;padding:5px 9px;border-radius:7px;color:var(--accent-ink)}
+#message-search-open kbd,#message-search-submit kbd{font:inherit;font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+#tasks-dialog{width:min(645px,calc(100vw - 32px));padding:24px 28px}
+/* Keep search and tabs in view while scrolling the task list. */
+@media(min-height:380px){
+  #tasks-dialog[open][data-search-scope=sessions]{display:flex;flex-direction:column;overflow:hidden}
+  #tasks-dialog :is(.dialog-head,#task-search,.message-scopes){flex:none}
+}
+#tasks-dialog .dialog-head{margin-bottom:14px}
+#tasks-dialog .dialog-head h2{font-size:21px;margin:0}
+#tasks-dialog .eyebrow,#tasks-dialog .dialog-head+p{display:none}
+#tasks-dialog #task-search{font-size:14px;margin:0;padding:9px 12px}
+.message-scopes{display:flex;gap:22px;margin-top:10px;border-bottom:1px solid var(--line)}
+.message-scopes button{border:0;border-bottom:2px solid transparent;color:var(--muted);padding:8px 2px;font-size:13px;line-height:1.6;border-radius:0}
+.message-scopes button[aria-pressed=true]{color:var(--accent-ink);border-bottom-color:var(--accent-ink);font-weight:650}
+.message-search-panel{min-height:0}
+.message-search-status:not(:empty){margin:18px 0 8px;color:var(--muted);font-size:13px;line-height:1.7;text-align:center}
+#message-search-submit{display:flex;gap:10px;margin:14px auto 0;color:var(--accent-ink)}
+.message-search-list{max-height:max(120px,calc(100dvh - 306px));overflow:auto;overscroll-behavior:contain}
+.message-search-row{display:flex;align-items:flex-start;border-bottom:1px solid var(--line)}
+.message-search-row:last-child{border-bottom:none}
+.message-search-hit{display:block;flex:1;min-width:0;background:transparent;font-size:14px;line-height:1.6;padding:16px 8px;text-align:left;border:0;border-radius:7px;color:var(--ink)}
+.message-search-hit:focus-visible{outline-offset:-2px}
+.message-search-hit:hover:not(:disabled){background:var(--theme-surface-hover)}
+.message-search-hit:disabled{opacity:1;cursor:default}
+.message-search-meta{display:flex;gap:9px;float:right;margin:2px 0 0 8px;color:var(--muted);font-weight:400;font-size:12px}
+.message-search-hit strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}
+.message-search-snippet{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;color:var(--theme-text-secondary,var(--muted));margin-top:4px;font-size:13px;font-weight:400}
+.message-search-snippet mark{background:var(--accent-tint);color:var(--accent-ink);font-weight:600;padding:1px;border-radius:3px}
+.remove-message-bookmark{width:30px;height:30px;margin-top:12px;color:var(--accent-ink)}
+.remove-message-bookmark .icon{width:17px;height:17px;fill:currentColor}
+.remove-message-bookmark+.message-search-hit{padding-left:0}
+.message-search-pages{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+#message-search-next{margin-left:auto;color:var(--accent-ink)}
+@media(max-width:540px),(max-height:490px){
+  #tasks-dialog{padding:16px;max-height:calc(100dvh - 24px)}
+  .message-scopes{gap:14px;margin-top:8px}
+  .message-search-list{max-height:max(95px,calc(100dvh - 248px))}
+}
+@media(forced-colors:active){
+  .message-scopes button[aria-pressed=true]{border-bottom-color:Highlight}
+  .message-search-snippet mark{color:HighlightText;background:Highlight}
+}

@@ -100,6 +100,10 @@ class WorkspaceBundleCheckTests(unittest.TestCase):
         self.assertIn('local_app/web/background-receipts.js', self.entries)
         self.assertIn('local_app/web/conversation-nav.js', self.entries)
         self.assertIn('local_app/web/conversation-nav.css', self.entries)
+        self.assertIn('local_app/message_library.py', self.entries)
+        for stem in ('message-search', 'message-targets', 'bookmark-picker', 'bookmark-references'):
+            for ext in ('js', 'css'):
+                self.assertIn(f'local_app/web/{stem}.{ext}', self.entries)
         for relative in ('local_app/extension_tasks.py', 'local_app/llm_usage.py',
                          'local_app/web/llm-usage.js', 'local_app/web/llm-usage.css', 'docs/LLM_USAGE.md'):
             self.assertIn(relative, self.entries)

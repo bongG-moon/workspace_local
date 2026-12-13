@@ -42,6 +42,40 @@ class RecoveryHandoffRouteTests(unittest.TestCase):
         with response:
             return response.status, json.load(response)
 
+    def test_only_matching_authenticated_cancel_stops_preview_then_retry_can_run(self):
+        preview = '/api/session/recovery-handoff-preview'
+        cancel = '/api/session/recovery-handoff-cancel'
+        payload = {'id': self.sid, 'requestId': 'a' * 32}
+        self.app.trust_workspace(self.sid)
+        started = threading.Event()
+        results = []
+        def slow(command, info, folder, text, model, stop, config):
+            started.set()
+            stop.wait(4)
+            return '취소한 결과'
+        for invalid in [dict(payload, refresh='true'), dict(payload, requestId=None), dict(payload, requestId='bad')]:
+            self.assertEqual(400, self.request(preview, invalid)[0])
+        with patch('local_app.task_handoff.summarize_history', side_effect=slow):
+            thread = threading.Thread(target=lambda: results.append(self.request(preview, payload)))
+            thread.start()
+            self.assertTrue(started.wait(2))
+            self.assertEqual(403, self.request(cancel, payload, auth=False)[0])
+            self.assertEqual(400, self.request(cancel, dict(payload, requestId=None))[0])
+            self.assertFalse(self.request(cancel, dict(payload, requestId='b' * 32))[1]['cancelled'])
+            self.assertFalse(self.app._handoff_jobs[self.sid].is_set())
+            self.assertTrue(self.request(cancel, payload)[1]['cancelled'])
+            thread.join(5)
+            self.assertEqual(400, self.request(preview, payload)[0])
+        self.assertEqual(400, results[0][0])
+        self.assertIn('취소', results[0][1]['error'])
+        self.assertEqual({}, self.app._handoff_jobs)
+        self.assertEqual({}, self.app._recovery_handoff_previews)
+        with patch('local_app.task_handoff.summarize_history', side_effect=['새 요약', '수정한 요약']):
+            self.assertEqual('새 요약', self.request(preview, dict(payload, requestId='c' * 32))[1]['summary'])
+            retry = self.request(preview, dict(payload, refresh=True, requestId='d' * 32))
+            self.assertEqual('수정한 요약', retry[1]['summary'])
+        self.assertEqual([self.sid], list(self.app.sessions))
+
     def test_review_requires_auth_trust_and_exact_body_then_commit_is_idempotent(self):
         preview = '/api/session/recovery-handoff-preview'
         commit = '/api/session/recovery-handoff'

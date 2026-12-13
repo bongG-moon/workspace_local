@@ -3,6 +3,7 @@
 Legacy history is retained, and migrated only on the next normal save. No auth,
 permissions, requests, events or trust decision is persisted here.
 """
+import hashlib
 import json
 import math
 import os
@@ -117,6 +118,37 @@ def retain_run_timings(messages, removed):
             same_run[-1]['runTiming'] = timing
 
 
+def entry_id(sid, index, message):
+    """Keep old UI mirrors addressable without migrating every file on startup.
+
+    For legacy rows only, the session, original position and displayed content
+    identify the entry until the next normal save persists its ID. Never use
+    the CLI's stream ID: several final responses can share that ID.
+    """
+    identifier = message.get('entryId')
+    if (isinstance(identifier, str) and len(identifier) == 32
+            and all(c in '0123456789abcdef' for c in identifier)):
+        return identifier
+    digest = hashlib.sha256(f"{sid}/{index}/{message['role']}/".encode())
+    digest.update(message['text'][:100000].encode('utf-8'))
+    return digest.hexdigest()[:32]
+
+
+def current_compaction(item, marker=None):
+    """Display evidence belongs to one completed run of one native work session."""
+    if marker is None:
+        marker = item.get('contextCompaction')
+    if not isinstance(marker, dict) or item.get('kind', 'work') != 'work':
+        return None
+    session = item.get('sessionId')
+    run = safe_run_id(item.get('lastRunId'))
+    if (not run or not isinstance(session, str) or not 0 < len(session) <= 160
+            or item.get('state') not in {None, 'idle', 'done'} or item.get('pendingRunId')
+            or marker.get('runId') != run or marker.get('sessionId') != session):
+        return None
+    return {'runId': run, 'sessionId': session}
+
+
 def row(item):
     sid = str(uuid.UUID(item['id']))
     if sid != item['id']:
@@ -152,10 +184,15 @@ def row(item):
     if not isinstance(item.get('messages'), list):
         raise ValueError('대화 기록 형식을 확인하지 못했습니다.')
     messages = []
-    for message in item['messages'][-150:]:
+    identities = set()
+    for index, message in enumerate(item['messages'][-150:], max(0, len(item['messages']) - 150)):
         if not isinstance(message, dict) or message.get('role') not in {'user','assistant'} or not isinstance(message.get('text'),str):
             raise ValueError('대화 메시지를 확인하지 못했습니다.')
-        clean = {'role':message['role'], 'text':message['text'][:100000]}
+        identifier = entry_id(sid, index, message)
+        if identifier in identities:
+            raise ValueError('대화 메시지 위치를 확인하지 못했습니다.')
+        identities.add(identifier)
+        clean = {'role':message['role'], 'text':message['text'][:100000], 'entryId':identifier}
         if message.get('workspaceDetached') is True:
             clean['workspaceDetached'] = True
         if message['role'] == 'assistant' and message.get('backgroundReply') is True:
@@ -201,8 +238,11 @@ def row(item):
     if 'handoff' in item and result['kind'] == 'work':
         from .task_handoff import normalize_handoff
         result['handoff'] = normalize_handoff(item['handoff'])
-    if item.get('kind', 'work') == 'work' and item.get('contextNoticeShown') is True:
-        result['contextNoticeShown'] = True
+    if result['kind'] == 'work':
+        if item.get('contextCriticalNoticeShown') is True:
+            result['contextCriticalNoticeShown'] = result['contextNoticeShown'] = True
+        elif item.get('contextNoticeShown') is True:
+            result['contextNoticeShown'] = True
     artifacts = []
     for artifact in (item.get('artifacts') or [])[-MAX_ARTIFACTS:]:
         if (not isinstance(artifact, dict) or artifact.get('change') not in {'created', 'modified', 'deleted'}
@@ -255,6 +295,9 @@ def row(item):
     context = normalize_snapshot(item.get('contextUsage'))
     if context is not None and result['kind'] == 'work' and result['sessionId']:
         result['contextUsage'] = context
+    compaction = current_compaction(item)
+    if compaction:
+        result['contextCompaction'] = compaction
     if 'branch' in item:
         from .conversation_fork import normalize_branch
         result['branch'] = normalize_branch(item['branch'])
@@ -300,32 +343,39 @@ class HistoryStore:
         item['_historyUnloaded'] = True
         return item
 
+    def read_body(self, item):
+        """Validate one detached body. No cache insert, warning or LRU mutation."""
+        sid = str(uuid.UUID(item['id']))
+        value = row(read(self.root/'history-sessions'/(sid+'.json'), 8*1024*1024))
+        if value['id'] != sid:
+            raise ValueError('대화 파일과 목록이 다릅니다.')
+        if (value['kind'] != item.get('kind', 'work')
+                or value['runtimeProfile'] != item.get('runtimeProfile', 'work')):
+            raise ValueError('대화 종류가 저장 목록과 달라 연결하지 않았습니다.')
+        return value
+
     def hydrate(self, item):
         if not item.get('_historyUnloaded'):
             return
         try:
-            sid = str(uuid.UUID(item['id']))
-            value = row(read(self.root/'history-sessions'/(sid+'.json'), 8*1024*1024))
-            if value['id'] != sid:
-                raise ValueError('대화 파일과 목록이 다릅니다.')
-            if (value['kind'] != item.get('kind', 'work')
-                    or value['runtimeProfile'] != item.get('runtimeProfile', 'work')):
-                raise ValueError('대화 종류가 저장 목록과 달라 연결하지 않았습니다.')
+            value = self.read_body(item)
             if item.pop('_historyIndexOnly', False):
                 # Bodies are authoritative if a crash happened between the body
                 # and index atomic writes. Do not override live metadata on LRU
                 # reloads, which never carry this startup-only marker.
                 item.update({key: value[key] for key in KEYS})
-                if 'contextUsage' in value:
-                    item['contextUsage'] = value['contextUsage']
+                for key in ('contextUsage', 'contextCompaction'):
+                    if key in value:
+                        item[key] = value[key]
                 for key in INDEX_METADATA:
                     if key in value:
                         item[key] = value[key]
                     else:
                         item.pop(key, None)
             item.pop('_historyMetadataPending', None)
-            if value.get('contextNoticeShown'):
-                item['contextNoticeShown'] = True
+            for key in ('contextNoticeShown', 'contextCriticalNoticeShown'):
+                if value.get(key):
+                    item[key] = True
             item['messages'] = value['messages']
             if 'handoff' in value:
                 item['handoff'] = value['handoff']

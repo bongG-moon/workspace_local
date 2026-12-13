@@ -1,10 +1,101 @@
-:root{--session-tooltip-surface:#fff;--session-tooltip-text:#283143;--session-tooltip-muted:#6b7484;--session-tooltip-border:#dce1e9;--session-tooltip-shadow:0 5px 18px #1e293b17,0 1px 3px #1e293b0a}
-:root[data-theme=dark]{--session-tooltip-surface:#2b303c;--session-tooltip-text:#edf0f6;--session-tooltip-muted:#abb4c5;--session-tooltip-border:#485161;--session-tooltip-shadow:0 8px 24px #0004,0 2px 5px #0002}
-.workspace-session-tooltip{position:fixed;z-index:1000;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 24px));padding:12px 14px;border:1px solid var(--session-tooltip-border);border-radius:10px;background:var(--session-tooltip-surface);box-shadow:var(--session-tooltip-shadow);color:var(--session-tooltip-text);font:13px/1.6 "Noto Sans KR","Segoe UI",sans-serif;overflow-wrap:anywhere;pointer-events:none;animation:none;transition:none}
-.workspace-session-tooltip[hidden]{display:none!important}
-.session-tooltip-heading{font-weight:550;line-height:1.65;white-space:pre-wrap}
-.session-tooltip-sub{margin-top:5px;color:var(--session-tooltip-muted);font-size:11px;line-height:1.65;font-weight:400;white-space:pre-wrap}
-.session-tooltip-status{margin-top:8px;color:var(--background-task-ink,var(--session-tooltip-muted));font-size:11px}
-.workspace-session-tooltip[data-kind=background]{padding:10px 12px;max-width:min(280px,calc(100vw - 24px))}
-.workspace-session-tooltip[data-kind=background] .session-tooltip-heading{font-size:12px;font-weight:500}
-@media(forced-colors:active){.workspace-session-tooltip{background:Canvas;color:CanvasText;border-color:CanvasText}.session-tooltip-sub,.session-tooltip-status{color:CanvasText}}
+:root {
+  --session-tooltip-surface: #fff;
+  --session-tooltip-text: #252637;
+  --session-tooltip-muted: #586074;
+  --session-tooltip-border: #dedfe9;
+  --session-tooltip-shadow: 0 6px 24px #23254416, 0 2px 5px #2325440a;
+  --tooltip-accent: #6957bd;
+}
+:root[data-theme=dark] {
+  --session-tooltip-surface: #2b2d3b;
+  --session-tooltip-text: #f4f4fc;
+  --session-tooltip-muted: #c5c7d9;
+  --session-tooltip-border: #484b60;
+  --session-tooltip-shadow: 0 8px 24px #08091552, 0 2px 6px #0809152b;
+  --tooltip-accent: #b9afff;
+}
+.workspace-session-tooltip {
+  position: fixed;
+  inset: auto;
+  z-index: 1000;
+  box-sizing: border-box;
+  margin: 0;
+  width: max-content;
+  max-width: min(304px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+  padding: 12px 15px;
+  border: 1px solid var(--session-tooltip-border);
+  border-radius: 12px;
+  background: var(--session-tooltip-surface);
+  box-shadow: var(--session-tooltip-shadow);
+  color: var(--session-tooltip-text);
+  font: 13px/1.55 "Noto Sans KR","Segoe UI",sans-serif;
+  white-space: pre-wrap;
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  user-select: none;
+  animation: none;
+  transition: none;
+}
+.workspace-session-tooltip[hidden] { display: none !important; }
+.workspace-session-tooltip::backdrop { background: transparent; pointer-events: none; }
+.session-tooltip-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-weight: 650;
+}
+.session-tooltip-heading .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--tooltip-accent);
+}
+.session-tooltip-key {
+  margin: 0 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--session-tooltip-border);
+  border-radius: 5px;
+  color: var(--session-tooltip-muted);
+  font: 500 11px/18px "Segoe UI",sans-serif;
+}
+.session-tooltip-sub {
+  margin-top: 5px;
+  color: var(--session-tooltip-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.workspace-session-tooltip[data-kind=title] { max-width: min(340px, calc(100vw - 24px)); }
+.workspace-session-tooltip[data-kind=title] .session-tooltip-sub {
+  font-size: 11.5px;
+  word-break: normal;
+}
+.session-tooltip-meta, .session-tooltip-status {
+  margin-top: 7px;
+  font-size: 11.5px;
+  color: var(--tooltip-accent);
+}
+.session-tooltip-status { color: var(--background-task-ink, var(--tooltip-accent)); }
+.workspace-session-tooltip[data-kind=bookmark] { max-width: min(288px, calc(100vw - 24px)); }
+.workspace-session-tooltip[data-compact=true] {
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.workspace-session-tooltip[data-compact=true] .session-tooltip-heading {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+@media (forced-colors: active) {
+  .workspace-session-tooltip { background: Canvas; color: CanvasText; border-color: CanvasText; }
+  .session-tooltip-heading .icon, .session-tooltip-sub, .session-tooltip-meta,
+  .session-tooltip-status, .session-tooltip-key { color: CanvasText; }
+}

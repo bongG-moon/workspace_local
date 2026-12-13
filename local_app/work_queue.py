@@ -35,6 +35,12 @@ def _sid(value):
     return value
 
 
+def _receipt(sid, identifier, digest):
+    # Cancelled schedules and older finished requests lose their parent row.
+    # Keep only a hash for matching those receipts during permanent deletion.
+    return {'id': identifier, 'digest': digest, 'owner': hashlib.sha256(sid.encode()).hexdigest()}
+
+
 def _prompt(text, attachments):
     if not isinstance(text, str) or not text.strip() or len(text) > 32000:
         raise ValueError('요청은 1~32,000자로 입력해 주세요.')
@@ -201,7 +207,9 @@ class WorkQueue:
         for key, receipt in value.get('receipts', {}).items():
             if not isinstance(key, str) or len(key) != 64 or not isinstance(receipt, dict):
                 raise ValueError('Invalid receipt')
-            for field, length in (('id', 32), ('digest', 64)):
+            for field, length in (('id', 32), ('digest', 64), ('owner', 64)):
+                if field == 'owner' and field not in receipt:
+                    continue  # Older receipts can still be matched by row ID.
                 if not isinstance(receipt.get(field), str) or len(receipt[field]) != length:
                     raise ValueError('Invalid receipt')
                 int(receipt[field], 16)
@@ -211,14 +219,45 @@ class WorkQueue:
         if self.warning:
             raise ValueError(self.warning)
 
+    def require_deletable(self, sid):
+        with self.lock:
+            self._check()
+            _sid(sid)
+            if any(row['sessionId'] == sid and row['status'] not in {'done', 'cancelled'}
+                   for row in self.data['queue']):
+                raise ValueError('업무를 복원한 뒤 이어 할 일에 남은 요청을 완료하거나 취소해 주세요.')
+            if any(row['sessionId'] == sid and (row['enabled'] or _paused_by_user(row) or row['nextAt'] is not None)
+                   for row in self.data['schedules']):
+                raise ValueError('업무를 복원한 뒤 일시 정지한 예약을 포함해 실행 예약을 취소해 주세요.')
+
+    def delete_session(self, sid):
+        """Purge only exhausted work. A hold alone can outlive a stopped turn."""
+        with self.lock:
+            self.require_deletable(sid)
+            ids = {row['id'] for key in ('queue', 'schedules') for row in self.data[key] if row['sessionId'] == sid}
+            owner = hashlib.sha256(sid.encode()).hexdigest()
+            receipts = {key: value for key, value in self.data['receipts'].items()
+                        if value['id'] not in ids and value.get('owner') != owner}
+            if ids or sid in self.data['holds'] or len(receipts) != len(self.data['receipts']):
+                updated = dict(self.data, revision=self.data['revision'] + 1, receipts=receipts,
+                               holds={key: value for key, value in self.data['holds'].items() if key != sid})
+                for key in ('queue', 'schedules'):
+                    updated[key] = [row for row in self.data[key] if row['sessionId'] != sid]
+                self._persist(updated)
+                self.data = updated
+            self._early_results.pop(sid, None)
+
     def _save(self):
         self._check()
         terminal = [row for row in self.data['queue'] if row['status'] not in ACTIVE][-100:]
         keep = {row['id'] for row in terminal}
         self.data['queue'] = [row for row in self.data['queue'] if row['status'] in ACTIVE or row['id'] in keep]
         self.data['revision'] += 1
+        self._persist(self.data)
+
+    def _persist(self, data):
         try:
-            payload = json.dumps(self.data, ensure_ascii=False, allow_nan=False).encode('utf-8')
+            payload = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
             if len(payload) > 32 * 1024 * 1024:
                 raise ValueError('대기·예약 기록의 확인 범위를 초과했습니다.')
             HistoryStore(self.root)._write(self.path, payload)
@@ -292,7 +331,7 @@ class WorkQueue:
                 self.data['holds'].pop(sid, None)
             if receipt_key is not None:
                 row['clientRequestId'] = client_id
-                self.data['receipts'][receipt_key] = {'id': row['id'], 'digest': digest}
+                self.data['receipts'][receipt_key] = _receipt(sid, row['id'], digest)
             self.data['queue'].append(row)
             self._save()
             return deepcopy(row)
@@ -358,7 +397,7 @@ class WorkQueue:
                 ordered = [row] + [self.data['queue'][i] for i in slots if self.data['queue'][i]['id'] != identifier]
                 for index, value in zip(slots, ordered):
                     self.data['queue'][index] = value
-                self.data['receipts'][key] = {'id': identifier, 'digest': digest}
+                self.data['receipts'][key] = _receipt(sid, identifier, digest)
                 self._save()
             return deepcopy(row), False
 
@@ -466,7 +505,7 @@ class WorkQueue:
                    'lastDueAt': None, 'lastStatus': None}
             self.data['schedules'].append(row)
             if receipt_key is not None:
-                self.data['receipts'][receipt_key] = {'id': row['id'], 'digest': digest}
+                self.data['receipts'][receipt_key] = _receipt(sid, row['id'], digest)
             self._save()
             return deepcopy(row)
 

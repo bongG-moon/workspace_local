@@ -145,7 +145,8 @@ globalThis.WorkspaceRowDrafts = (() => {
       if (!isCurrent() || !review.valid() || input.disabled || input.readOnly || result.replaces !== number || !result.text) return false;
       const before = inputText(input), block = quoteBlock(before, number);
       if (!block || block.text !== review.old) return false;
-      if (before.length - block.text.length + result.text.length > 32000) {
+      const total = input === $("prompt") ? globalThis.WorkspaceBookmarkReferences?.compose(before) ?? before : before;
+      if (total.length - block.text.length + result.text.length > 32000) {
         status.textContent = "요청이 길어서 교체할 수 없어요. 내용을 줄여 주세요."; return false;
       }
       if (input === $("prompt") && chips.some(c=>c.number===number)) {
@@ -179,7 +180,7 @@ globalThis.WorkspaceRowDrafts = (() => {
       if(!chip)throw Error("선택한 범위를 확인하지 못했어요.");
       if(chipOwner!==sessionId){chips=[];chipOwner=sessionId;}
       if(chips.some(item=>item.number===chip.number))return true;
-      const previous=compose(input.value);
+      const base=compose(input.value),previous=globalThis.WorkspaceBookmarkReferences?.compose(base) ?? base;
       const receiptIds=new Set(Array.from(previous.matchAll(/^〔표 인용 (\d+)〕 /gm),m=>m[1]));
       receiptIds.add(String(chip.number));
       if(receiptIds.size>8 || previous.length+chip.raw.length+(previous?2:0)>32000) {

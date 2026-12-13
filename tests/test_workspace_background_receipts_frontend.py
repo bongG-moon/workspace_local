@@ -14,19 +14,25 @@ class FakeDate extends Date {static now(){return clock.now;}}
 class Element {
  constructor(kind=''){this.kind=kind;this.hidden=false;this.isConnected=true;this.children=[];this.dataset={};this.handlers=new Map();this.rect={top:20,bottom:80,left:0,right:400,width:400,height:60};this.classList={contains:value=>value===kind};}
  addEventListener(name,fn){this.handlers.set(name,fn);}
+ replaceChildren(...parts){this.textContent=parts.map(x=>x.textContent??x).join('');}
+ setAttribute(name,value){this[name]=value;}
+ removeAttribute(name){delete this[name];}
+ focus(){view.focusNode=this;}
  getBoundingClientRect(){return {...this.rect};}
  contains(node){return node===this||this.children.some(child=>child.contains(node));}
  querySelector(selector){return this.children.find(child=>child.kind===selector)||null;}
 }
 const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element(id));return nodes.get(id);};
 get('work-area').rect={top:0,bottom:400,left:0,right:400,width:400,height:400};
+get('work-area').scrollTop=900;get('background-jump').hidden=true;
 const context={assert,console,Date:FakeDate,clock,view,requests:[],nodes,frames,timers,
  $:get,sessions:[],active:null,pendingSelection:null,selectionGeneration:1,appClosed:false,innerHeight:600,innerWidth:500,
  secondaryViewOpen:()=>view.secondary,WorkspaceUpgrade:{isLocked:()=>view.locked},
+ WorkspaceStream:{pause(){view.paused=true;}},
  requestAnimationFrame:fn=>{const id=++clock.id;frames.set(id,fn);return id;},cancelAnimationFrame:id=>frames.delete(id),
  setTimeout:(fn,delay)=>{const id=++clock.id;timers.set(id,{fn,at:clock.now+delay});return id;},clearTimeout:id=>timers.delete(id),
  addEventListener:(name,fn)=>windows.set(name,fn),
- document:{visibilityState:'visible',hasFocus:()=>view.focused,querySelector:()=>view.modal?{}:null,
+ document:{createElement:name=>new Element(name),visibilityState:'visible',hasFocus:()=>view.focused,querySelector:()=>view.modal?{}:null,
   addEventListener:(name,fn)=>documents.set(name,fn),elementFromPoint:(x,y)=>view.occluded?{}:get('conversation').children.map(card=>card.children[0]).find(node=>node.isConnected&&y>=node.rect.top&&y<=node.rect.bottom)},
 };
 context.api=async(path,body)=>{context.requests.push({path,body});const task=context.sessions.find(row=>row.id===body.id);return {id:body.id,backgroundTasks:task.backgroundTasks.map(row=>({...row,completionReceipt:{...row.completionReceipt,seen:body.receiptIds.includes(row.completionReceipt.id)||row.completionReceipt.seen}}))};};
@@ -65,6 +71,58 @@ class BackgroundReadFrontendTests(unittest.TestCase):
           reads.changed();advance(600);assert.equal(requests.length,1);
         ''')
 
+    def test_jump_chooses_nearest_then_above_on_tie_and_requires_real_dwell(self):
+        self.run_case(r'''
+          const jump=$('background-jump'),area=$('work-area');
+          const below=card(one,520).children[0],above=card(two,-180).children[0];
+          reads.changed();advance(300);assert.equal(requests.length,0);assert.equal(timers.size,0);
+          assert.equal(jump.hidden,false);assert.equal(jump.textContent,'↑ 백그라운드 결과 2건');
+          assert.equal(area.scrollTop,900);assert.equal(view.paused,undefined);
+          jump.onclick({detail:0});assert.equal(view.paused,true);assert.equal(view.focusNode,above);
+          assert.equal(area.scrollTop,550);assert.equal(requests.length,0);
+          above.rect.top=170;above.rect.bottom=230;
+          advance(299);assert.equal(requests.length,0);assert.equal(jump.textContent,'↓ 백그라운드 작업 완료');
+          advance(1);await settle();flush();assert.deepEqual(requests[0].body.receiptIds,[two.completionReceipt.id]);
+          assert.equal(one.completionReceipt.seen,false);
+          jump.onclick({detail:1});assert.equal(area.scrollTop,900);assert.equal(view.focusNode,above);
+          reads.reset();assert.equal(jump.hidden,true);assert.equal(frames.size,0);assert.equal(timers.size,0);
+        ''')
+
+    def test_jump_tracks_nearest_direction_without_sending_reads_or_polling(self):
+        self.run_case(r'''
+          const jump=$('background-jump'),area=$('work-area');
+          const first=card(one,-560).children[0],second=card(two,420).children[0];
+          for(let i=0;i<200;i++)area.handlers.get('scroll')();
+          assert.equal(frames.size,1);advance(2000);assert.equal(jump.textContent,'↓ 백그라운드 결과 2건');
+          active.backgroundTasks=[two];two.description='문서 점검';reads.changed();flush();
+          assert.equal(jump.textContent,'↓ 문서 점검 실패');
+          two.state='cancelled';$('conversation').children[1].dataset.state='cancelled';
+          reads.changed();flush();assert.equal(jump.textContent,'↓ 문서 점검 취소');
+          view.modal=true;reads.changed();flush();assert.equal(jump.hidden,true);
+          view.modal=false;reads.changed();flush();assert.equal(jump.hidden,false);
+          second.rect.top=50;second.rect.bottom=110;view.occluded=true;reads.changed();flush();
+          assert.equal(jump.hidden,true);assert.equal(requests.length,0);assert.equal(timers.size,0);
+        ''')
+
+    def test_jump_revalidates_capture_and_selection_before_moving(self):
+        self.run_case(r'''
+          const jump=$('background-jump'),area=$('work-area'),node=card(two,720);
+          reads.changed();flush();assert.equal(jump.hidden,false);
+          for(const [invalidate,restore] of [
+            [()=>pendingSelection={id:'B'},()=>pendingSelection=null],
+            [()=>view.modal=true,()=>view.modal=false],
+            [()=>selectionGeneration++,()=>selectionGeneration--],
+            [()=>active.id='B',()=>active.id='A'],
+            [()=>two.completionReceipt.seen=true,()=>two.completionReceipt.seen=false],
+            [()=>node.children[0].isConnected=false,()=>node.children[0].isConnected=true]
+          ]){
+            invalidate();jump.onclick({detail:1});restore();
+            assert.equal(view.paused,undefined);assert.equal(area.scrollTop,900);
+          }
+          $('conversation').children=[];card(two,810);jump.onclick({detail:1});
+          assert.equal(view.paused,undefined);assert.equal(requests.length,0);assert.equal(area.scrollTop,900);
+        ''')
+
     def test_hidden_modal_pending_and_unfocused_context_never_reads(self):
         self.run_case(r'''
           card(one);
@@ -93,6 +151,22 @@ class BackgroundReadFrontendTests(unittest.TestCase):
           const node=card(two,600);reads.changed();advance(300);assert.equal(requests.length,0);
           node.children[0].rect.top=20;node.children[0].rect.bottom=80;view.occluded=true;reads.changed();advance(300);assert.equal(requests.length,0);
           view.occluded=false;reads.changed();advance(300);await settle();assert.equal(two.completionReceipt.seen,true);
+        ''')
+
+    def test_earlier_section_reads_visible_summary_only_and_ignores_other_descendants(self):
+        self.run_case(r'''
+          const first=card(one),other=card(two),conversation=$('conversation');
+          const group={classList:{contains:name=>name==='background-earlier-results'},children:[first]};
+          const message={classList:{contains:name=>name==='message'},children:[other]};
+          conversation.children=[message,group];
+          document.elementFromPoint=()=>first.children[0];
+          reads.changed();advance(299);assert.equal(requests.length,0);
+          advance(1);await settle();flush();
+          assert.deepEqual(requests[0].body,{id:'A',receiptIds:[one.completionReceipt.id]});
+          document.elementFromPoint=()=>other.children[0];
+          reads.changed();advance(500);await settle();flush();
+          assert.equal(requests.length,1);assert.equal(two.completionReceipt.seen,false);
+          assert.equal(active.lastRunId,'new-run');
         ''')
 
     def test_blur_and_new_selection_restart_visibility_dwell(self):

@@ -56,6 +56,45 @@ class AttachmentStorageTests(unittest.TestCase):
         self.assertTrue(Path(sent).exists())
         self.assertEqual(4, result['protectedBytes'])
 
+    def test_delete_session_respects_other_owners_and_shared_references(self):
+        original = self.root / 'copy.zip'
+        original.write_bytes(b'original')
+        self.assertFalse(self.store.has_session_copies(self.sid))
+        shared = Path(self.upload())
+        private = Path(self.upload())
+        other = str(uuid.uuid4())
+        sibling = Path(self.store.save(other, original.name, io.BytesIO(b'keep'), 4)['path'])
+        self.store.mark_used([shared, private])
+        unknown = private.parent / 'untracked.zip'
+        unknown.write_bytes(b'legacy')
+        for _ in range(2):
+            self.store = AttachmentStore(self.store.root.parent)
+            self.assertTrue(self.store.has_session_copies(self.sid))
+            self.store.delete_session(self.sid, protected_paths=[shared.as_posix()])
+            self.assertFalse(private.exists())
+            self.assertEqual(b'1234', shared.read_bytes())
+            self.assertEqual(b'keep', sibling.read_bytes())
+            self.assertEqual(b'original', original.read_bytes())
+            self.assertEqual(b'legacy', unknown.read_bytes())
+            self.assertEqual(other, self.store.owner(sibling))
+            self.assertEqual(self.sid, self.store.owner(shared))
+            self.assertIsNone(self.store.owner(private))
+            self.assertEqual(14, self.store.status()['usedBytes'])
+
+    def test_delete_session_rejects_changed_ownership_and_damaged_index(self):
+        changed = Path(self.upload())
+        changed.write_bytes(b'replaced')
+        with self.assertRaises(ValueError):
+            self.store.delete_session(self.sid)
+        self.store.index.write_bytes(b'corrupt')
+        self.store = AttachmentStore(self.store.root.parent)
+        with self.assertRaises(ValueError):
+            self.store.has_session_copies(self.sid)
+        with self.assertRaises(ValueError):
+            self.store.delete_session(self.sid)
+        self.assertEqual(b'replaced', changed.read_bytes())
+        self.assertEqual(b'corrupt', self.store.index.read_bytes())
+
     def test_legacy_untracked_file_is_counted_but_never_reclaimed(self):
         legacy = self.store.root / self.sid / uuid.uuid4().hex / 'old.zip'
         legacy.parent.mkdir(parents=True)
@@ -114,6 +153,10 @@ class AttachmentStorageTests(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(2))
                 self.assertEqual(4, self.store.status()['uploadingBytes'])
+                with self.assertRaises(ValueError):
+                    self.store.has_session_copies(self.sid)
+                with self.assertRaises(ValueError):
+                    self.store.delete_session(self.sid)
                 with self.assertRaises(ValueError):
                     self.upload('other.zip')
                 self.assertEqual(0, self.store.cleanup(now=self.future)['removedCount'])

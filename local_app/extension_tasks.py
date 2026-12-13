@@ -1,4 +1,5 @@
 """User-requested installations use an existing work's trust and normal queue."""
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ import sqlite3
 import threading
 
 from .extensions import no_links
+from .history import HistoryStore
 
 
 class ExtensionTasks:
@@ -42,6 +44,9 @@ class ExtensionTasks:
                         existing = connection.execute('SELECT value FROM requests WHERE id = ?', (key,)).fetchone()
                         if existing:
                             current = json.loads(existing[0])
+                            # A stale backup must never replay a deleted task's result.
+                            if current.get('deleted') is True and current.get('binding') == value['binding']:
+                                continue
                             if current.get('binding') != value['binding'] or current.get('sessionId') != value.get('sessionId'):
                                 raise ValueError('이전 버전의 설치 요청 기록이 달라 복구가 필요합니다.')
                             for field in ('artifact', 'result'):
@@ -60,6 +65,39 @@ class ExtensionTasks:
             connection.close()
             raise
 
+    def delete_session(self, sid):
+        """Retire request IDs without keeping task details or touching downloads."""
+        if not isinstance(sid, str) or not sid:
+            raise ValueError('업무 식별자를 확인해 주세요.')
+        if not self.lock.acquire(blocking=False):
+            raise ValueError('설치 요청을 준비하고 있습니다. 잠시 뒤 다시 시도해 주세요.')
+        try:
+            path = no_links(self.path)
+            if not path.exists() and not no_links(self.database).exists():
+                return
+            # Commit the non-replayable markers first. If the backup is busy,
+            # a retry can finish clearing it even after an app restart.
+            with closing(self._open_records()) as db, db:
+                updates = []
+                for key, raw in db.execute('SELECT id, value FROM requests WHERE instr(value, ?) > 0', (sid,)):
+                    value = json.loads(raw)
+                    if value.get('sessionId') == sid:
+                        updates.append((json.dumps({'binding': value['binding'], 'deleted': True}), key))
+                db.executemany('UPDATE requests SET value = ? WHERE id = ?', updates)
+            if path.exists():
+                legacy = json.loads(no_links(path).read_text(encoding='utf-8'))
+                changed = False
+                for key, value in legacy.items():
+                    if value.get('sessionId') == sid:
+                        legacy[key] = {'binding': value['binding'], 'deleted': True}
+                        changed = True
+                if changed:
+                    HistoryStore(path.parent)._write(path, json.dumps(legacy, ensure_ascii=False).encode('utf-8'))
+        except (sqlite3.Error, KeyError, AttributeError, TypeError) as error:
+            raise ValueError('설치 요청 기록을 정리할 수 없습니다.') from error
+        finally:
+            self.lock.release()
+
     def request(self, extension_id, data):
         allowed = {'requestId', 'scope', 'sessionId', 'action', 'payload', 'confirmed'}
         if (set(data) - allowed or data.get('confirmed') is not True
@@ -77,6 +115,8 @@ class ExtensionTasks:
             key, sid = data['requestId'], data['sessionId']
             stored = connection.execute('SELECT value FROM requests WHERE id = ?', (key,)).fetchone()
             record = json.loads(stored[0]) if stored else None
+            if record and record.get('deleted') is True:
+                raise ValueError('삭제한 업무의 설치 요청입니다. 새 요청으로 진행해 주세요.')
             if record and record['binding'] != binding:
                 raise ValueError('설치 요청 내용이 변경되었습니다. 새 요청으로 진행해 주세요.')
             if record and record.get('result'):

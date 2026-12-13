@@ -329,7 +329,7 @@ internal sealed class WorkspaceExitDialog : Form
         outline = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(58, 67, 88) : Color.FromArgb(222, 224, 232);
         var primary = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(232, 235, 243) : Color.FromArgb(35, 39, 51);
         var secondary = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(195, 202, 218) : Color.FromArgb(96, 103, 119);
-        var muted = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(164, 175, 195) : Color.FromArgb(125, 132, 146);
+        var muted = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(164, 175, 195) : Color.FromArgb(96, 104, 124);
         var accent = contrast ? SystemColors.Highlight : Color.FromArgb(112, 102, 195);
         Text = confirm ? "AX Workspace 완전 종료" : "AX Workspace 종료 안내";
         AccessibleName = Text; BackColor = surface; ForeColor = primary;
@@ -932,7 +932,9 @@ internal sealed class DesktopWindow : Form
             request.Proxy = null;
             request.AllowAutoRedirect = false;
             request.AllowWriteStreamBuffering = false;
-            request.Timeout = request.ReadWriteTimeout = 30000;
+            // The bounded handoff operation may include a format retry and a history summary.
+            request.Timeout = request.ReadWriteTimeout =
+                path == "/api/session/continue" && request.Method == "POST" ? 180000 : 30000;
             // All bounded lanes share this origin. Reserve enough actual HTTP
             // connections as well, otherwise long reads still starve controls.
             request.ServicePoint.ConnectionLimit = 16;
@@ -1432,10 +1434,8 @@ internal sealed class WorkspaceNotificationCard : Form
             : summary.Length > 0 ? summary : message);
         statusLabel = MakeLabel(status, muted);
         titleLabel = MakeLabel(title, ink);
-        titleLabel.AutoEllipsis = true;
         titleLabel.AccessibleName = title;
         summaryLabel = MakeLabel(summary, SummaryInk);
-        summaryLabel.AutoEllipsis = true;
         summaryLabel.TextAlign = ContentAlignment.TopLeft;
         summaryLabel.Visible = summary.Length > 0;
         summaryLabel.AccessibleName = summary;
@@ -1468,7 +1468,7 @@ internal sealed class WorkspaceNotificationCard : Form
         darkAppearance = dark && !highContrast;
         surface = highContrast ? SystemColors.Window : darkAppearance ? Color.FromArgb(37, 39, 53) : Color.FromArgb(248, 249, 253);
         ink = highContrast ? SystemColors.WindowText : darkAppearance ? Color.FromArgb(236, 237, 245) : Color.FromArgb(44, 49, 67);
-        muted = highContrast ? SystemColors.GrayText : darkAppearance ? Color.FromArgb(173, 178, 199) : Color.FromArgb(111, 119, 141);
+        muted = highContrast ? SystemColors.GrayText : darkAppearance ? Color.FromArgb(173, 178, 199) : Color.FromArgb(94, 102, 122);
         accent = highContrast ? SystemColors.Highlight : darkAppearance ? Color.FromArgb(155, 146, 236) : Color.FromArgb(113, 105, 211);
         border = highContrast ? SystemColors.WindowText : darkAppearance ? Color.FromArgb(68, 71, 94) : Color.FromArgb(222, 225, 239);
     }
@@ -1587,6 +1587,7 @@ internal sealed class WorkspaceNotificationCard : Form
             foreach (var font in previousFonts) font.Dispose();
             statusLabel.SetBounds(Px(56), Px(hasSummary ? 13 : 20), Px(232), Px(18));
             titleLabel.SetBounds(Px(56), Px(hasSummary ? 36 : 44), Px(194), Px(26));
+            titleLabel.Text = FitTitle(titleLabel.AccessibleName, titleLabel.Font, titleLabel.ClientSize.Width);
             summaryLabel.SetBounds(Px(56), Px(68), Px(264), Px(36));
             openButton.SetBounds(Px(260), Px(hasSummary ? 35 : 43), Px(64), Px(28));
             closeButton.SetBounds(Px(304), Px(10), Px(20), Px(20));
@@ -1691,12 +1692,42 @@ internal sealed class WorkspaceNotificationCard : Form
         graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
     }
 
+    // A shared prefix often identifies a project while the suffix identifies the
+    // task or branch. Fit both to the actual private font only when laying out
+    // the card. Always start from the full, accessible title on a DPI change.
+    private static string FitTitle(string title, Font font, int width)
+    {
+        using (var graphics = Graphics.FromHwnd(IntPtr.Zero))
+        {
+            PrepareText(graphics);
+            if (graphics.MeasureString(title, font).Width <= width) return title;
+            var starts = System.Globalization.StringInfo.ParseCombiningCharacters(title);
+            int low = 2, high = starts.Length - 1;
+            string best = "…";
+            while (low <= high)
+            {
+                int count = (low + high) / 2;
+                string candidate = title.Substring(0, starts[(count + 1) / 2]).TrimEnd() + "…"
+                    + title.Substring(starts[starts.Length - count / 2]).TrimStart();
+                if (graphics.MeasureString(candidate, font).Width <= width)
+                { best = candidate; low = count + 1; }
+                else high = count - 1;
+            }
+            return best;
+        }
+    }
+
     private sealed class NotificationLabel : Label
     {
         protected override void OnPaint(PaintEventArgs e)
         {
             PrepareText(e.Graphics);
-            base.OnPaint(e);
+            if (TextAlign != ContentAlignment.TopLeft) { base.OnPaint(e); return; }
+            // Draw the two-line summary with an ellipsis but no WinForms
+            // AutoEllipsis tooltip floating over the notification actions.
+            using (var brush = new SolidBrush(ForeColor))
+            using (var format = new StringFormat(StringFormatFlags.LineLimit) { Trimming = StringTrimming.EllipsisCharacter })
+                e.Graphics.DrawString(Text, Font, brush, ClientRectangle, format);
         }
     }
 

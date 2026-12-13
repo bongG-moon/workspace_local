@@ -121,6 +121,7 @@ class HistorySummaryCompatibilityTests(unittest.TestCase):
 
     def test_excerpt_fallback_requires_confirmation_and_survives_restart_and_first_request(self):
         before = copy.deepcopy(self.item)
+        displayed = self.app.public(self.item)['messages']
         with patch.object(task_handoff, 'summarize_history',
                           side_effect=task_handoff.HistorySummaryUnavailable('unsupported')) as summarize:
             draft = self.preview()
@@ -151,7 +152,9 @@ class HistorySummaryCompatibilityTests(unittest.TestCase):
         self.assertIn(draft['summary'], rows[0]['prompt'])
         self.assertEqual('다음 요청입니다.', rows[1]['prompt'])
         self.assertEqual(self.native, self.item['sessionId'])
-        self.assertEqual(before['messages'], self.item['messages'])
+        # Reloading legacy records adds stable IDs, without changing the original content or folder isolation.
+        self.assertEqual([dict(row, entryId=shown['entryId']) for row, shown in
+                          zip(before['messages'], displayed, strict=True)], self.item['messages'])
 
     def test_cancel_without_flag_does_not_become_a_successful_excerpt(self):
         before = copy.deepcopy(self.item)

@@ -27,10 +27,18 @@ main:has(>.conversation-nav:not([hidden]):not(.conversation-nav-narrow))>.compos
 .conversation-nav-narrow .conversation-nav-rail{display:none}
 .conversation-nav-narrow .conversation-nav-compact{display:flex}
 .conversation-nav-preview,.conversation-nav-panel{position:fixed;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:var(--theme-surface-raised,#f8f9fc);color:var(--ink);box-shadow:0 5px 18px var(--theme-shadow-a18,#30354d18)}
-.conversation-nav-preview{padding:12px 14px;overflow:hidden;overflow-wrap:anywhere;line-height:1.6;pointer-events:none;font-size:12px}
-.conversation-nav-preview-meta{display:block;margin-bottom:4px;color:var(--muted);font-size:10px}
+.conversation-nav-preview{
+  border-color:var(--session-tooltip-border);border-radius:12px;
+  background:var(--session-tooltip-surface);color:var(--session-tooltip-text);
+  box-shadow:var(--session-tooltip-shadow);
+  padding:12px 14px;overflow:hidden;overflow-wrap:anywhere;line-height:1.6;pointer-events:none;font-size:12px}
+.conversation-nav-preview-meta{display:block;margin-bottom:4px;color:var(--tooltip-accent);font-size:11.5px;font-weight:600}
 .conversation-nav-preview-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:650}
-.conversation-nav-preview-answer{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.6}
+.conversation-nav-preview-answer{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin:5px 0 0;color:var(--session-tooltip-muted);font-size:12px;line-height:1.6}
+@media(forced-colors:active){
+  .conversation-nav-preview{background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none}
+  .conversation-nav-preview-meta,.conversation-nav-preview-answer{color:CanvasText}
+}
 .conversation-nav-panel{display:flex;flex-direction:column;overflow:hidden;pointer-events:auto;padding:11px;gap:6px}
 .conversation-nav-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}
 .conversation-nav-close{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer}

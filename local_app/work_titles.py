@@ -8,6 +8,7 @@ import subprocess
 import threading
 from collections import deque
 
+from .bridge import cli_option, restricted_cli_options
 from .owned_process import run_owned
 
 
@@ -72,12 +73,14 @@ def generate_title(command, info, workspace, model, question, cancel, *, effort=
     if not command or not valid_model(model) or not question or cancel.is_set():
         return None
     help_text = info.get('help', '')
-    if not isinstance(help_text, str) or not all(flag in help_text for flag in REQUIRED_FLAGS):
+    if not restricted_cli_options(help_text, REQUIRED_FLAGS):
         return None
-    args = [*command, '--print', '--output-format', 'json', '--model', model, '--safe-mode',
-            '--no-session-persistence', '--strict-mcp-config', '--tools=', '--disallowedTools=*',
+    deny = cli_option(help_text, '--disallowedTools', '--disallowed-tools')
+    args = [*command, cli_option(help_text, '--print', '-p') or '--print',
+            '--output-format', 'json', '--model', model, '--safe-mode',
+            '--no-session-persistence', '--strict-mcp-config', '--tools=', deny + '=*',
             '--disable-slash-commands', '--no-chrome', '--max-turns', '1', '--system-prompt', TITLE_PROMPT]
-    if effort in ('low', 'medium', 'high', 'xhigh', 'max') and '--effort' in help_text:
+    if effort in ('low', 'medium', 'high', 'xhigh', 'max') and cli_option(help_text, '--effort'):
         args.extend(['--effort', effort])
     env = {**os.environ, 'PYTHONUTF8':'1', 'PYTHONIOENCODING':'utf-8',
            'COMPANY_WORKSPACE_UI':'1', 'CLAUDE_CODE_SAFE_MODE':'1'}

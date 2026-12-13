@@ -304,6 +304,26 @@ class FileDiffStore:
         finally:
             temporary.unlink(missing_ok=True)
 
+    def delete_session(self, sid):
+        """Remove only our verified captures, even if the workspace has moved."""
+        if not isinstance(sid, str) or not sid:
+            raise ValueError('변경 비교 기록의 업무를 확인해 주세요.')
+        with self.lock:
+            # _ensure_store also clears temporary files unrelated to this task.
+            if not self.directory.exists():
+                return
+            _safe_path(self.directory, directory=True)
+            for path, _ in self._entries():
+                try:
+                    data = self._read(path)
+                    if (data.get('sessionId') != sid
+                            or self._target(data['workspace'], data['runId']) != path):
+                        continue
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    # A damaged or legacy record cannot establish ownership.
+                    continue
+                path.unlink(missing_ok=True)
+
     def _reserve(self, target):
         entries = [(path, stamp) for path, stamp in self._entries() if path != target]
         if len(entries) < self.max_runs:

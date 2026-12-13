@@ -70,7 +70,12 @@ async function run(){
     for(let count=0;count<5;count++)await page.locator('#preview-web').click();
     assert.equal(await webFrame.evaluate(()=>window.fixtureDocumentIdentity),marker);
     assert.equal((await status()).resourceRequests.length,before.resourceRequests.length);
-    await page.locator('#explorer-expand').click();
+    const divider=page.locator('#inspector-resizer');
+    await divider.focus();await page.keyboard.press('End');
+    assert.equal(await divider.getAttribute('aria-valuenow'),'1228');
+    await page.locator('#inspector-width-reset').click();
+    assert.equal(await divider.getAttribute('aria-valuenow'),'475');
+    await divider.focus();await page.keyboard.press('End');
     assert.equal(await webFrame.evaluate(()=>window.fixtureDocumentIdentity),marker);
     await page.locator('#explorer-popup').click();await page.locator('#explorer-dialog[open]').waitFor();
     assert.equal(await webFrame.evaluate(()=>window.fixtureDocumentIdentity),marker);
@@ -80,7 +85,7 @@ async function run(){
     // Wait for that actual transition instead of capturing a blurred midway frame.
     await page.waitForFunction(()=>!document.querySelector('#explorer-dialog').open&&
       getComputedStyle(document.querySelector('#explorer-dialog')).display==='none');
-    report.checks.push('Repeated web selection and expand/popup moves preserve one document without repeating asset requests');
+    report.checks.push('Repeated web selection, resize/reset and popup moves preserve one document without repeating asset requests');
     for(const width of [2048,1280]){
       await page.setViewportSize({width,height:width===2048?1152:900});
       for(const theme of ['light','dark']){

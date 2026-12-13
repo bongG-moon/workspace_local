@@ -1,4 +1,7 @@
 /* The detail view shares the inspector's existing width and color preferences. */
+#inspector-width-reset {padding:4px 5px; font-size:12px; line-height:20px; white-space:nowrap; color:var(--muted)}
+#inspector-width-reset:hover {color:var(--accent-ink)}
+#inspector-width-reset[hidden] {display:none}
 .inspector.exploring-result > :is(.inspector-panel,.inspector-tabs,.inspector-foot) {display:none}
 .inspector.exploring-result {overflow:hidden}
 .result-explorer:not([hidden]), .explorer-content, .explorer-content > .preview-body {
@@ -14,12 +17,6 @@
 .explorer-content {overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable}
 .explorer-dialog {width:min(900px,calc(100vw - 24px)); height:min(870px,calc(100dvh - 32px)); padding:18px; overflow:hidden}
 .explorer-dialog[open] {display:flex}
-@media(min-width:1101px) {
-  .app.result-explorer-expanded:not(.inspector-collapsed):not(.catalog-open):not(.chat-mode) {
-    --inspector-width:max(var(--inspector-resized-width,292px),min(60vw,calc(100vw - var(--sidebar-width) - 420px)));
-  }
-  .result-explorer-expanded > .inspector-resizer {display:none}
-}
 .preview-dialog.html-preview-dialog > .preview-body {
   display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden;
 }

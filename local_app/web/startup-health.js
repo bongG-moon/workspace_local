@@ -7,6 +7,10 @@ globalThis.WorkspaceStartupHealth = (() => {
     app:{file:"app.js",buttons:["new-chat","settings-open","shortcuts-open"]},
     stream:{file:"rendering.js",global:"WorkspaceStream"},
     "conversation-nav":{file:"conversation-nav.js",global:"WorkspaceConversationNav"},
+    "message-targets":{file:"message-targets.js",global:"WorkspaceMessageTargets"},
+    "message-search":{file:"message-search.js",global:"WorkspaceMessageSearch"},
+    "bookmark-picker":{file:"bookmark-picker.js",global:"WorkspaceBookmarkPicker"},
+    "bookmark-references":{file:"bookmark-references.js",global:"WorkspaceBookmarkReferences"},
     attachments:{file:"attachments.js",global:"WorkspaceAttachments"},
     drafts:{file:"drafts.js",global:"WorkspaceDraftPersistence"},
     "row-drafts":{file:"row-drafts.js",global:"WorkspaceRowDrafts"},
@@ -109,17 +113,18 @@ globalThis.WorkspaceStartupHealth = (() => {
     if(event.type==="error"){transition(module,"failed","resource-error");show();}
     else {emit("resource",module,"ready","resource-load");check();}
   }
+  const draftOwner=id=>typeof id==="string"&&(/^[A-Za-z0-9_-]{1,128}$/.test(id)||id==="home:chat"||id==="home:work");
   function validSnapshot(value) {
     if(!value||value.version!==1||!Number.isFinite(value.savedAt)||Date.now()-value.savedAt>600000||value.savedAt>Date.now()+10000)return false;
     if(value.sessionId!==null&&(typeof value.sessionId!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(value.sessionId)))return false;
     if(!Array.isArray(value.drafts)||value.drafts.length>50)return false;
     let size=0;const seen=new Set();
-    for(const row of value.drafts){if(!row||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(row.id)||seen.has(row.id)||typeof row.text!=="string"||row.text.length>100000||!Array.isArray(row.attachments)||row.attachments.length>12)return false;seen.add(row.id);size+=row.text.length;for(const path of row.attachments){if(typeof path!=="string"||path.length>4096||/[\u0000-\u001f]/.test(path))return false;size+=path.length;}}
+    for(const row of value.drafts){if(!row||!draftOwner(row.id)||seen.has(row.id)||typeof row.text!=="string"||row.text.length>100000||!Array.isArray(row.attachments)||row.attachments.length>12)return false;seen.add(row.id);size+=row.text.length;for(const path of row.attachments){if(typeof path!=="string"||path.length>4096||/[\u0000-\u001f]/.test(path))return false;size+=path.length;}}
     if(Object.prototype.hasOwnProperty.call(value,"stashes")){
       if(!Array.isArray(value.stashes)||value.stashes.length>50)return false;
       const stashIds=new Set();
       for(const row of value.stashes){
-        if(!row||typeof row!=="object"||Object.keys(row).sort().join(",")!=="attachments,id,selectionEnd,selectionStart,text"||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(row.id)||stashIds.has(row.id)||typeof row.text!=="string"||row.text.length>100000||!Array.isArray(row.attachments)||row.attachments.length>12)return false;
+        if(!row||typeof row!=="object"||Object.keys(row).sort().join(",")!=="attachments,id,selectionEnd,selectionStart,text"||!draftOwner(row.id)||stashIds.has(row.id)||typeof row.text!=="string"||row.text.length>100000||!Array.isArray(row.attachments)||row.attachments.length>12)return false;
         if(!Number.isInteger(row.selectionStart)||!Number.isInteger(row.selectionEnd)||row.selectionStart<0||row.selectionStart>row.selectionEnd||row.selectionEnd>row.text.length)return false;
         stashIds.add(row.id);size+=row.text.length;
         for(const path of row.attachments){if(typeof path!=="string"||!path||path.length>4096||/[\u0000-\u001f]/.test(path))return false;size+=path.length;}
@@ -136,6 +141,7 @@ globalThis.WorkspaceStartupHealth = (() => {
     try{
       emit("recovery","app","pending","reload-requested",{},true);
       await Promise.race([flush(),new Promise(resolve=>setTimeout(resolve,250))]);
+      await hooks.saveBeforeReload?.();
       // The report wait leaves normal input and actions available. Recheck
       // admission and capture the latest draft in the same turn as the reload.
       if(stopped||!hooks.canReload()){recovering=false;notice="요청 전송이나 파일 추가가 끝난 뒤 화면을 다시 열어 주세요.";show();return false;}
@@ -171,6 +177,7 @@ globalThis.WorkspaceStartupHealth = (() => {
       if(raw.length>2500000)throw new Error("invalid snapshot");
       const value=JSON.parse(raw);if(!validSnapshot(value)){if(!value||!Object.prototype.hasOwnProperty.call(value,"stashes"))sessionStorage.removeItem(storageKey);throw new Error("invalid snapshot");}
       const result=await hooks.restore(value);
+      if(result?.conflicts?.length)throw new Error("draft conflict");
       sessionStorage.removeItem(storageKey);restored=true;
       if(result?.missingSession)notice="이전 업무를 찾지 못해 초안을 새 업무 입력창에 복원했어요.";
       emit("recovery","app","restored","",{},true);

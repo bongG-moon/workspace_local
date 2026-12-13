@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from local_app.history import HistoryStore
+from local_app.history import HistoryStore, entry_id
 from local_app.server import LocalApp
 from local_app.session_visibility import SessionVisibility
 
@@ -81,7 +81,9 @@ class ArchivedHistoryTests(unittest.TestCase):
         self.assertTrue(result['restored'])
         self.assertFalse(result['session']['trusted'])
         self.assertIsNone(result['session']['sessionId'])
-        self.assertEqual(rows[0]['messages'], result['session']['messages'])
+        original_message = rows[0]['messages'][0]
+        self.assertEqual([dict(original_message, entryId=entry_id(rows[0]['id'], 0, original_message))],
+                         result['session']['messages'])
         self.assertEqual(before, body.read_bytes())
         self.assertEqual(b'original transcript\n', original.read_bytes())
         self.assertFalse(app.restore_session(rows[0]['id'])['restored'])

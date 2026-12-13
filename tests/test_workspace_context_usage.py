@@ -7,6 +7,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from local_app.bridge import ClaudeSession
+from local_app.context_usage import supports_summary
 from local_app.history import HistoryStore
 
 
@@ -78,6 +79,77 @@ class ContextUsageTests(unittest.TestCase):
         self.frame('assistant', message=self.message(None), context_usage={
             'totalTokens': 751, 'maxTokens': 1000, 'rawMaxTokens': 1000, 'categories': []})
         self.assertEqual(75, self.result({'gateway-model': {'contextWindow': 2000}})['percent'])
+
+    def test_slash_context_native_fields_and_synthetic_message(self):
+        self.bridge._context_summary_enabled = self.bridge._initialized = True
+        self.frame('assistant', message=self.message(None, '<synthetic>'), context_usage={
+            'model': 'sonnet', 'total_tokens': 360000, 'raw_max_tokens': 400000, 'percentage': 13})
+        with patch.object(self.bridge, '_write') as write:
+            self.assertEqual(self.result({'sonnet': {'contextWindow': 1000000}}),
+                             dict(usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000, percent=90))
+            write.assert_not_called()
+
+    def request_summary(self):
+        bridge = self.bridge
+        bridge.busy = bridge._context_summary_enabled = bridge._initialized = True
+        bridge._tool_activity_run_id = 'current-run'
+        self.frame('assistant', message=self.message({'input_tokens': 85000}))
+        with patch.object(bridge, '_write') as write:
+            self.assertEqual(self.result({'gateway-model': {'contextWindow': 1000000}})['percent'], 9)
+            write.assert_called_once()
+            frame = write.call_args.args[0]
+            self.assertEqual(frame['request'], {'subtype': 'get_context_usage', 'detail': 'summary'})
+            self.assertFalse(bridge.busy or bridge._control_active or bridge._control_waiters)
+            return frame['request_id']
+
+    def reply(self, rid, **extra):
+        data = dict(totalTokens=85000, maxTokens=400000, model='gateway-model')
+        self.frame('control_response', response=dict(request_id=rid, subtype='success', response={**data, **extra}))
+
+    def test_async_session_window_once_only_after_result(self):
+        rid = self.request_summary()
+        self.assertEqual(self.events[-1][0], 'result')
+        self.reply(rid)
+        self.reply(rid)
+        self.assertEqual([k for k,d in self.events].count('context_usage'), 1)
+        self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='current-run',
+                         contextUsage=dict(usedTokens=85000, windowTokens=400000, modelWindowTokens=1000000, percent=21))))
+        self.assertIsNone(self.bridge._context_request)
+
+    def test_unknown_old_controllers_and_stale_or_wrong_readings(self):
+        self.assertTrue(supports_summary('2.1.346 (Claude Code)'))
+        for version in ('2.1.290', 'unknown', '', None):
+            self.assertFalse(supports_summary(version))
+        for fields in [dict(model='other'), dict(totalTokens=84000), dict(maxTokens=True),
+                       dict(maxTokens=200), dict(maxTokens=1000000), dict(maxTokens=1400000)]:
+            self.reply(self.request_summary(), **fields)
+        rid = self.request_summary()
+        self.bridge._turn_epoch += 1
+        self.reply(rid)
+        rid = self.request_summary()
+        self.frame('control_response', response=dict(request_id=rid, subtype='error', error='unsupported'))
+        self.assertFalse(self.bridge._context_summary_enabled)
+        self.assertFalse(any(k != 'result' for k, _ in self.events))
+
+    def test_optional_history_failure_does_not_retire_the_reader(self):
+        rid = self.request_summary()
+        with patch.object(self.bridge, 'emit', side_effect=OSError('disk unavailable')):
+            self.reply(rid)
+        self.assertIsNone(self.bridge._context_request)
+        self.assertFalse(self.bridge.closed)
+        self.assertEqual(self.events[-1][0], 'result')
+
+    def test_missing_summary_has_no_blocking_wait_and_failed_transport_keeps_the_reading(self):
+        rid = self.request_summary()
+        with patch.object(self.bridge, '_send_when_ready'):
+            self.bridge.send('another prompt')
+        self.reply(rid)
+        self.assertIsNone(self.bridge._context_request)
+        self.bridge._turn_submitted = True
+        self.frame('assistant', message=self.message({'input_tokens': 110}))
+        with patch.object(self.bridge, '_write', side_effect=BrokenPipeError):
+            self.assertEqual(self.result()['percent'], 11)
+        self.assertIsNone(self.bridge._context_request)
 
     def test_reconnect_and_stale_other_session_result_cannot_publish_previous_usage(self):
         self.frame('assistant', message=self.message({'input_tokens': 800}))

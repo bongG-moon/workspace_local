@@ -151,8 +151,14 @@ class DraftStore:
 
     def reference_paths(self):
         # Called only by explicit storage management, never a keystroke/heartbeat.
-        return {path for row in self.snapshot()['entries'] for kind in ('draft', 'stash')
-                for path in (row.get(kind) or {}).get('attachments', [])}
+        from .bookmark_references import copy_paths
+        paths = set()
+        for row in self.snapshot()['entries']:
+            for kind in ('draft', 'stash'):
+                draft = row.get(kind) or {}
+                paths.update(draft.get('attachments', []))
+                paths.update(copy_paths(draft.get('text')))
+        return paths
 
     @contextmanager
     def _table_db(self):
@@ -236,13 +242,14 @@ class DraftStore:
             raise StaleTableReference('이 업무에서 확인할 수 없는 표 인용이 있어요. 원본 표에서 행을 다시 선택해 주세요.', missing)
         return rows
 
-    def delete_session(self, sid):
-        identifier(sid)
+    def delete_session(self, sid, *, home='home:chat'):
+        if identifier(sid).startswith('home') or home not in ('home:work', 'home:chat'):
+            raise ValueError('초안을 정리할 대화를 확인해 주세요.')
         with self.lock:
             if not safe(self.path).exists():
                 return
-            with self._connect() as db:
+            with self._table_db() as db:
                 db.execute('DELETE FROM drafts WHERE id=?', (sid,))
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='table_sources' AND type='table'").fetchone():
                     db.execute('DELETE FROM table_sources WHERE owner=?', (sid,))
-                db.execute("UPDATE metadata SET value='home:chat' WHERE key='selected' AND value=?", (sid,))
+                db.execute("UPDATE metadata SET value=? WHERE key='selected' AND value=?", (home, sid))

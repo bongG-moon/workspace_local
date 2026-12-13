@@ -4,7 +4,7 @@
 globalThis.WorkspaceResultExplorer = (() => {
   const get = id => document.getElementById(id);
   const shell = get("result-explorer"), dock = get("inspector-panel"), dialog = get("explorer-dialog");
-  const host = get("explorer-content"), title = get("explorer-title"), expand = get("explorer-expand");
+  const host = get("explorer-content"), title = get("explorer-title");
   const back = get("explorer-back"), popup = get("explorer-popup");
   const narrow = globalThis.matchMedia?.("(max-width: 1100px)");
   const button = (label, cls = "quiet-button") => {
@@ -24,7 +24,6 @@ globalThis.WorkspaceResultExplorer = (() => {
       !document.querySelector('dialog[open]:not(#explorer-dialog)');
   }
   function updateViewActions() {
-    expand.hidden = !!current?.modal;
     if (!popup) return;
     popup.hidden = !!current?.modal && !canDock();
     popup.textContent = current?.modal ? "탐색창으로 보기" : "팝업으로 보기";
@@ -50,9 +49,9 @@ globalThis.WorkspaceResultExplorer = (() => {
     const positions = scrollPositions();
     const view = current;
     if (value) {
-      view.expanded = expand.getAttribute("aria-pressed") === "true";
+      view.expanded = !!globalThis.WorkspaceLayout?.snapshot?.().previewWide;
       dock.classList.remove("exploring-result");
-      dock.closest(".app").classList.remove("result-explorer-expanded");
+      globalThis.WorkspaceLayout?.setPreviewWide?.(false);
       view.modal = true;
       view.popup = true;
       moveShell(dialog);
@@ -63,7 +62,7 @@ globalThis.WorkspaceResultExplorer = (() => {
       if (!globalThis.WorkspaceLayout?.snapshot?.().inspectorVisible) globalThis.WorkspaceLayout?.openInspector();
       dock.classList.add("exploring-result");
       moveShell(dock, dock.querySelector(".inspector-foot"));
-      setExpanded(view.expanded);
+      globalThis.WorkspaceLayout?.setPreviewWide?.(view.expanded);
     }
     updateViewActions();
     restorePositions(positions);
@@ -72,12 +71,6 @@ globalThis.WorkspaceResultExplorer = (() => {
   function dismiss() {
     if (current?.modal && current.popup && canDock()) setPopup(false);
     else close({focus:true});
-  }
-  function setExpanded(value) {
-    if (!current || current.modal) return;
-    dock.closest(".app").classList.toggle("result-explorer-expanded", value);
-    expand.setAttribute("aria-pressed", String(value));
-    expand.textContent = value ? "기본 너비" : "넓게 보기";
   }
   function close({focus = false} = {}) {
     const view = current;
@@ -89,7 +82,7 @@ globalThis.WorkspaceResultExplorer = (() => {
     host.replaceChildren();
     shell.hidden = true;
     dock.classList.remove("exploring-result");
-    dock.closest(".app").classList.remove("result-explorer-expanded");
+    globalThis.WorkspaceLayout?.setPreviewWide?.(false);
     if (dialog.open) dialog.close();
     if (shell.parentElement !== dock) moveShell(dock, dock.querySelector(".inspector-foot"));
     if (view.wasDocked) dock.scrollTop = view.scroll;
@@ -118,14 +111,13 @@ globalThis.WorkspaceResultExplorer = (() => {
     directory.textContent = directory.title = location || ""; directory.hidden = !location;
     host.replaceChildren(node); shell.hidden = false;
     updateViewActions();
-    setExpanded(expanded);
+    if (!modal) globalThis.WorkspaceLayout?.setPreviewWide?.(expanded);
     if (modal) showDialog("explorer-dialog");
     title.focus({preventScroll:true});
     return () => { if (current === view) close(); };
   }
   if (shell && dock && dialog) {
     back.onclick = () => close({focus:true});
-    expand.onclick = () => setExpanded(expand.getAttribute("aria-pressed") !== "true");
     if (popup) popup.onclick = () => setPopup(!current?.modal);
     shell.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
@@ -236,7 +228,8 @@ globalThis.WorkspaceResultExplorer = (() => {
       continuing = true;
       const description = `${rows[row][dateColumn]}, ${rows[row][chosen.index]}, 원본 ${row+1}행`;
       const dot = svgNode("circle",{cx:px,cy:py,r:3.8,class:"explorer-dot"});
-      const tip = svgNode("title",{}); tip.textContent = description; dot.append(tip);
+      dot.setAttribute("aria-label",description);
+      dot.setAttribute("data-chart-hint","true");
       dot.setAttribute("data-chart-row",String(row)); dots.push(dot);
       const item = element("li"), link = button(description,"text-button");
       link.setAttribute("data-chart-row",String(row)); item.append(link); list.append(item);

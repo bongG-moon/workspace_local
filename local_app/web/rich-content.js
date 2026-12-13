@@ -330,13 +330,14 @@ globalThis.WorkspaceRichContent = (() => {
     const barWidth = slot * 0.72 / data.series.length;
     for (const [index, series] of data.series.entries()) {
       const group = svg("g", {class:"answer-series-" + index});
+      const hint = (i, value) => ({
+        "data-chart-hint":"true",
+        "aria-label":data.labels[i] + " · " + series.name + " " + value + (data.unit || "")
+      });
       if (bar) {
         for (const [i, value] of series.values.entries()) {
           const mark = svg("rect", {x:x(i) - 0.36 * slot + index * barWidth, y:Math.min(y(0), y(value)),
-            width:barWidth * 0.92, height:Math.abs(y(value) - y(0)), class:"answer-chart-bar"});
-          const hint = svg("title", {});
-          hint.textContent = data.labels[i] + " · " + series.name + " " + value + (data.unit || "");
-          mark.append(hint);
+            width:barWidth * 0.92, height:Math.abs(y(value) - y(0)), class:"answer-chart-bar", ...hint(i, value)});
           group.append(mark);
         }
       } else {
@@ -344,10 +345,8 @@ globalThis.WorkspaceRichContent = (() => {
         group.append(svg("polyline", {points, class:"answer-chart-line"}));
         if (count <= 12) {
           for (const [i, value] of series.values.entries()) {
-            const point = svg("g", {});
-            const hint = svg("title", {});
-            hint.textContent = data.labels[i] + " · " + series.name + " " + value + (data.unit || "");
-            point.append(hint,
+            const point = svg("g", hint(i, value));
+            point.append(
               svg("circle", {cx:x(i), cy:y(value), r:6, fill:"transparent"}),
               svg("circle", {cx:x(i), cy:y(value), r:1.4, class:"answer-chart-dot"}));
             group.append(point);

@@ -404,13 +404,15 @@ globalThis.WorkspaceWorkflow = (() => {
     if (!active || locked() || sending || choiceSubmission || appClosed || stopBlocked() || globalThis.WorkspaceConnectionRestart?.isCurrent() || globalThis.WorkspaceAttachments?.isUploading()) return;
     if(!active.trusted)return chooseFolder(true);
     const text=composerText(),files=[...attachments];if(!text.trim())return $("prompt").focus();
+    if(globalThis.WorkspaceBookmarkReferences?.canSend()===false)return;
+    const draftText=composerText(true);
     if (/^\/effort(?:\s|$)/u.test(text.trim())) return toast("현재 요청이 끝난 뒤 Effort를 변경해 주세요. 입력은 그대로 유지합니다.");
     if(globalThis.WorkspaceComposer?.beforeSubmit()===false)return;
     if(action==="steer"&&snapshot?.steer?.supported!==true)return toast("현재 연결에서 바로 반영을 지원하지 않습니다. 보내기를 누르면 대기 목록에 추가됩니다.");
     const context=capture(),result=await mutate({action,text:text.trim(),attachments:files},context);
     if (!result) return;
     if(sameDraft(context,text,files)){writeComposerText("");attachments=[];renderAttachments();saveDraft();globalThis.WorkspaceInputKeys?.reset();globalThis.WorkspaceShortcuts?.afterSend(context.id);}
-    else if(!current(context)){const draft=drafts.get(context.id);if(draft?.text===text&&JSON.stringify(draft.attachments)===JSON.stringify(files)){drafts.delete(context.id);globalThis.WorkspaceShortcuts?.afterSend(context.id);}}
+    else if(!current(context)){const draft=drafts.get(context.id);if(draft?.text===draftText&&JSON.stringify(draft.attachments)===JSON.stringify(files)){drafts.delete(context.id);globalThis.WorkspaceShortcuts?.afterSend(context.id);}}
     if(current(context)){render();toast(queuedNotice(action,result));}
   }
   async function reorder(from,to) {const items=pending().filter(item=>item.state==="queued");if(from<0||to<0||to>=items.length)return;[items[from],items[to]]=[items[to],items[from]];return mutate({action:"reorder",order:items.map(item=>item.id)});}

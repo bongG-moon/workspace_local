@@ -1,4 +1,5 @@
 """App-history recovery never requires or changes a native transcript."""
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import os
@@ -190,6 +191,59 @@ class RecoveryHandoffTests(unittest.TestCase):
         self.assertEqual('다시 이어갑니다.', rows[2]['prompt'])
         self.assertTrue(all(row['cwd'] == str(self.target) for row in rows))
         self.assertEqual(self.native, self.app.get(self.sid)['sessionId'])
+
+    def test_cancel_stops_owned_summary_process_and_frees_the_next_preview(self):
+        sleeper = self.root / 'slow-summary.py'
+        sleeper.write_text("from pathlib import Path\nimport time\nPath('busy').touch()\ntime.sleep(10)\n")
+        request = 'e' * 32
+        with patch.object(self.app, 'command', [sys.executable, '-B', str(sleeper)]), ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(self.app.preview_recovery_handoff, self.sid, request_id=request)
+            self.wait(lambda: (self.target / 'busy').exists())
+            self.assertTrue(self.app.cancel_recovery_handoff(self.sid, request)['cancelled'])
+            with self.assertRaisesRegex(ValueError, '취소'):
+                pending.result(2)
+        self.assertEqual({}, self.app._handoff_jobs)
+        self.assertEqual({}, self.app._recovery_handoff_previews)
+        self.assertEqual('claude', self.app.preview_recovery_handoff(self.sid, request_id='f' * 32)['summaryMethod'])
+        self.assertEqual([self.sid], list(self.app.sessions))
+
+    def test_explicit_retry_refreshes_excerpt_once_and_preserves_confirmed_child(self):
+        first_id, retry_id = 'a' * 32, 'b' * 32
+        results = [task_handoff.HistorySummaryUnavailable(), '다시 정리한 요약']
+        with patch.object(task_handoff, 'summarize_history', side_effect=results) as summary:
+            first = recovery.preview(self.app, self.sid, request_id=first_id)
+            self.assertEqual('app-excerpt', first['summaryMethod'])
+            self.assertEqual(first, self.preview())
+            retry = recovery.preview(self.app, self.sid, refresh=True, request_id=retry_id)
+            self.assertEqual('claude', retry['summaryMethod'])
+            self.assertEqual('다시 정리한 요약', retry['summary'])
+            self.assertNotEqual(first['confirmationToken'], retry['confirmationToken'])
+            self.assertEqual(retry, recovery.preview(self.app, self.sid, refresh=True, request_id=retry_id))
+            with self.assertRaisesRegex(ValueError, '다시 정리'):
+                recovery.commit(self.app, self.sid, first['confirmationToken'])
+            child = recovery.commit(self.app, self.sid, retry['confirmationToken'])['session']
+            again = recovery.preview(self.app, self.sid, refresh=True, request_id='c' * 32)
+            self.assertTrue(again['reused'])
+            self.assertEqual(retry['summary'], again['summary'])
+            existing = recovery.commit(self.app, self.sid, again['confirmationToken'])
+            self.assertTrue(existing['reused'])
+            self.assertEqual(child['id'], existing['session']['id'])
+            self.assertEqual(2, summary.call_count)
+
+    def test_cancel_before_request_only_rejects_that_preview_and_never_stops_regular_handoff(self):
+        request = 'a' * 32
+        normal = self.app._handoff_jobs[self.sid] = threading.Event()
+        self.assertFalse(recovery.cancel_preview(self.app, self.sid, request)['cancelled'])
+        self.assertFalse(normal.is_set())
+        self.app._handoff_jobs.pop(self.sid)
+        with patch.object(task_handoff, 'summarize_history', return_value='정상 요청') as summary:
+            with self.assertRaisesRegex(ValueError, '취소'):
+                recovery.preview(self.app, self.sid, request_id=request)
+            self.assertEqual('정상 요청', recovery.preview(self.app, self.sid, request_id='b' * 32)['summary'])
+            summary.assert_called_once()
+        for n in range(24):
+            recovery.cancel_preview(self.app, self.sid, f'{n:032x}')
+        self.assertLessEqual(len(self.app._recovery_handoff_cancelled), 16)
 
     def test_existing_preview_is_reused_without_duplicate_summary(self):
         first = self.preview()

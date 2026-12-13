@@ -27,6 +27,21 @@ class DispatchController:
         self._dispatching_sessions = set()
         self._last_scheduled = None
 
+    def require_deletable(self, sid):
+        """Include preparations not yet represented by a durable queue claim."""
+        with self.app.lock:
+            if self.error or self.stopped.is_set() or self.thread is not None and not self.thread.is_alive():
+                raise ValueError('대기와 예약 상태를 확인할 수 없어 업무를 삭제할 수 없습니다.')
+            if sid in self.steering or sid in self._dispatching_sessions:
+                raise ValueError('대기 요청을 처리하고 있습니다. 처리가 끝난 뒤 다시 시도해 주세요.')
+            self.queue.require_deletable(sid)
+
+    def delete_session(self, sid):
+        # The archived ID cannot admit new work. Check again for an earlier
+        # preparation, then let the queue serialize its own disk write.
+        self.require_deletable(sid)
+        self.queue.delete_session(sid)
+
     def request_retention(self):
         with self.app.lock:
             self._retention_pending = True

@@ -78,6 +78,12 @@ class WorkspaceRichContentFrontendTests(unittest.TestCase):
           R.render(parent,'비교 결과\n'+fence(data),options);
           assert.equal(tag(parent,'figure').length,1);
           assert.equal(tag(parent,'rect').length,4);
+          const checkHints=markTag=>{
+            const marks=tag(parent,markTag).filter(n=>n.attributes['data-chart-hint']==='true');
+            assert.equal(marks.map(n=>n.attributes['aria-label']).join('|'),'A · 전주 -14건|B · 전주 7.7건|A · 이번 주 0건|B · 이번 주 21건');
+            assert.equal(tag(parent,'title').length,0);
+          };
+          checkHints('rect');
           const detail=tag(parent,'details')[0];
           assert.equal(tag(parent,'table').length,0);
           detail.open=true;detail.ontoggle();detail.ontoggle();
@@ -94,7 +100,7 @@ class WorkspaceRichContentFrontendTests(unittest.TestCase):
           assert.equal(tag(parent,'figure').length,0);
           R.render(parent,fence({...data,title:'<img onerror=alert()>',type:'line'}),options);
           assert.equal(tag(parent,'polyline').length,2);
-          assert.ok(tag(parent,'title').some(n=>n.textContent==='A · 전주 -14건'));
+          checkHints('g');
           assert.equal(tag(parent,'img').length,0);
           assert.ok(parent.textContent.includes('<img onerror=alert()>'));
           assert.equal(apiCalls.length,0);

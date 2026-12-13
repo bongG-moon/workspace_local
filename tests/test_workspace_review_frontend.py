@@ -18,12 +18,13 @@ const vm = require('node:vm');
 class Element {
   constructor(tag='div') {
     this.tagName=tag.toUpperCase(); this.children=[]; this.dataset={};
-    this.attributes={}; this.textContent=''; this._value=''; this.disabled=false;
+    this.attributes={}; this.style={}; this.textContent=''; this._value=''; this.disabled=false;
     this.hidden=false; this.open=false; this.isConnected=true; this.listeners={};
   }
   get value(){return this.tagName==='SELECT'&&!this._value ? this.children[0]?.value||'' : this._value;}
   set value(value){this._value=value;}
   get firstElementChild(){return this.children[0];}
+  contains(node){return this===node||this.children.some(n=>n.contains(node));}
   querySelectorAll(selector){const found=[];for(const node of this.children){
     if(node.className?.split(' ').includes(selector.slice(1)))found.push(node);
     found.push(...node.querySelectorAll(selector));
@@ -47,7 +48,8 @@ class Element {
 const nodes=new Map();
 const get=id=>{if(!nodes.has(id))nodes.set(id,new Element(id==='changes-run'?'select':id.endsWith('-dialog')?'dialog':'div'));return nodes.get(id);};
 get('context-notice').hidden=true;get('handoff-origin').hidden=true;
-const context={assert,console,encodeURIComponent,Date,Event,
+get('context-meter').hidden=get('context-control').hidden=get('context-panel').hidden=true;
+const context={assert,console,encodeURIComponent,Date,Event,clearTimeout,setTimeout,
   active:{id:'A',title:'업무 A',workspace:'C:/fixture/A',state:'done',sessionId:'native-session-A'},
   boot:{demo:false},sending:false,appClosed:false,sessions:[],selectedSessions:[],toasts:[],renderCount:0,
   document:{activeElement:new Element('button'),createDocumentFragment:()=>new Element('fragment')},
@@ -335,12 +337,172 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal(calls,0);
         })()""")
 
+    def test_meter_uses_root_counts_and_does_not_poll_or_show_unknown_data(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter');
+          const calls=[];api=async path=>calls.push(path);
+          active.lastRunId='turn';
+          for(const [usedTokens,windowTokens] of [[1,0],[-1,200],[201,200],['10',200],[2.2,200]]){
+            active.contextUsage={usedTokens,windowTokens};update();assert.equal(meter.hidden,true);
+          }
+          active.contextUsage={usedTokens:92000,windowTokens:200000,percent:99};
+          for(let i=0;i<500;i++)update();
+          assert.equal(meter.hidden,false);assert.equal($('context-percent').textContent,'46%');
+          assert.equal($('context-count').textContent,'92,000 / 200,000 토큰');
+          assert.equal($('context-remaining').textContent,'54% 남음');
+          assert.equal($('context-control').dataset.level,'normal');
+          meter.dispatchEvent({type:'pointerenter',pointerType:'mouse',buttons:1});
+          assert.equal($('context-panel').hidden,true);
+          meter.dispatchEvent({type:'pointerenter',pointerType:'mouse'});
+          assert.equal($('context-panel').hidden,false);
+          active.kind='chat';update();
+          assert.equal(meter.hidden,true);assert.equal($('context-panel').hidden,true);
+          active.kind='work';active.contextUsage=null;update();
+          assert.equal(meter.hidden,true);assert.deepEqual(calls,[]);
+        })()""")
+
+    def test_meter_explains_the_session_window_only_when_below_model_capacity(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter');
+          const calls=[];api=async path=>calls.push(path);
+          active.lastRunId='one';
+          active.contextUsage={usedTokens:85000,windowTokens:400000,modelWindowTokens:1000000};
+          update();meter.dispatchEvent({type:'pointerenter',pointerType:'mouse'});
+          assert.equal($('context-panel').hidden,false);
+          assert.equal($('context-percent').textContent,'21%');
+          assert.equal($('context-count').textContent,'85,000 / 400,000 토큰');
+          assert.equal($('context-remaining').textContent,'79% 남음');
+          assert.match(meter.attributes['aria-label'],/자동 압축 기준/);
+          assert.equal($('context-basis').hidden,false);
+          assert.equal($('context-model').textContent,'모델 최대 용량 1,000,000 토큰');
+          for(const n of [undefined,400000,200000,'1000000',NaN]){
+            active.contextUsage.modelWindowTokens=n;update();
+            assert.equal($('context-basis').hidden,true);
+            assert.equal($('context-model').hidden,true);
+            assert.equal($('context-model').textContent,'');
+            assert.doesNotMatch(meter.attributes['aria-label'],/자동 압축 기준/);
+          }
+          assert.deepEqual(calls,[]);
+        })()""")
+
+    def test_effective_window_can_trigger_critical_notice_and_show_exact_limits_inline(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update,calls=[];
+          api=async(path,body)=>{
+            calls.push(body.critical);
+            return {show:true,contextNoticeShown:true,contextCriticalNoticeShown:true};
+          };
+          active.lastRunId='one';
+          active.contextUsage={usedTokens:360000,windowTokens:1000000};update();
+          assert.equal($('context-percent').textContent,'36%');assert.deepEqual(calls,[]);
+          active.contextUsage={usedTokens:360000,windowTokens:400000,modelWindowTokens:1000000};
+          update();await flush();$('context-meter').onclick();
+          assert.equal($('context-percent').textContent,'90%');
+          assert.equal($('context-notice').dataset.critical,'true');
+          assert.equal($('context-notice').dataset.detail,'true');
+          assert.equal($('context-notice-basis').hidden,false);
+          assert.equal($('context-notice-model').textContent,'모델 최대 용량 1,000,000 토큰');
+          assert.equal($('context-notice-count').textContent,'360,000 / 400,000 토큰');
+          assert.equal($('context-panel').hidden,true);
+          for(let i=0;i<100;i++)update();
+          assert.deepEqual(calls,[true]);
+        })()""")
+
+    def test_same_turn_usage_refinement_preserves_visible_or_pending_warning(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update,replies=[];
+          api=async()=>new Promise(done=>replies.push(done));
+          active.lastRunId='one';active.contextUsage={usedTokens:61,windowTokens:100};update();
+          active.contextUsage={usedTokens:61,windowTokens:80,modelWindowTokens:100};update();
+          replies[0]({show:true,contextNoticeShown:true});await flush();
+          assert.equal($('context-notice').hidden,false);
+          assert.match($('context-notice-title').textContent,/76%/);
+          active.contextUsage={usedTokens:61,windowTokens:75,modelWindowTokens:100};update();
+          assert.equal($('context-notice').hidden,false);
+          assert.match($('context-notice-title').textContent,/81%/);
+          assert.equal(replies.length,1);
+        })()""")
+
+    def test_late_notice_ack_cannot_suppress_next_compaction_cycle(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, replies=[];
+          api=async()=>new Promise(done=>replies.push(done));
+          active.lastRunId='before';active.contextUsage={usedTokens:95,windowTokens:100};update();
+          WorkspaceProductivityActions.resetContextNotices();
+          active.contextUsage=null;update();
+          active.lastRunId='after';active.contextUsage={usedTokens:95,windowTokens:100};update();
+          assert.equal(replies.length,2);
+          replies[0]({show:true,contextNoticeShown:true,contextCriticalNoticeShown:true});await flush();
+          assert.equal($('context-notice').hidden,true);assert.ok(!active.contextCriticalNoticeShown);
+          replies[1]({show:true,contextNoticeShown:true,contextCriticalNoticeShown:true});await flush();
+          assert.equal($('context-notice').hidden,false);assert.equal(active.contextCriticalNoticeShown,true);
+          WorkspaceProductivityActions.resetContextNotices();
+          assert.equal($('context-notice').hidden,true);
+        })()""")
+
+    def test_compact_menu_checks_owner_and_pending_work_again_before_submit(self):
+        self.run_case(r"""(async()=>{
+          let sends=0;canCompactContext=()=>true;compactContext=()=>sends++;
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter');
+          active.lastRunId='first';active.contextUsage={usedTokens:45,windowTokens:100};
+          update();meter.onclick();assert.equal($('context-compact').disabled,false);
+          pendingSelection='B';$('context-compact').onclick();pendingSelection=null;
+          active.lastRunId='second';$('context-compact').onclick();update();
+          assert.equal(sends,0);assert.equal($('context-panel').hidden,true);
+          meter.onclick();$('context-compact').onclick();$('context-compact').onclick();
+          assert.equal(sends,1);assert.equal($('context-panel').hidden,true);
+          contextCompacting=()=>true;active.contextUsage=null;update();
+          assert.equal(meter.disabled,true);assert.equal($('context-percent').textContent,'압축 중');
+          assert.equal($('branch-open').disabled,true);
+          contextCompacting=()=>false;update();assert.equal(meter.hidden,true);
+        })()""")
+
+    def test_warning_after_advisory_reuses_inline_actions_without_overlay(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter');
+          const calls=[];let sent=0;
+          canCompactContext=()=>true;compactContext=()=>sent++;
+          api=async(path,body)=>{
+            calls.push(body.critical);
+            return {show:true,contextNoticeShown:true,contextCriticalNoticeShown:body.critical};
+          };
+          active.lastRunId='one';active.contextUsage={usedTokens:61,windowTokens:100};
+          update();await flush();$('context-stay').onclick();
+          active.lastRunId='two';active.contextUsage={usedTokens:80,windowTokens:100};update();
+          assert.equal($('context-control').dataset.level,'high');assert.equal($('context-notice').hidden,true);
+          active.lastRunId='three';active.contextUsage={usedTokens:90,windowTokens:100};
+          update();await flush();meter.onclick();
+          assert.equal($('context-notice').dataset.critical,'true');
+          assert.equal($('context-notice').dataset.detail,'true');
+          assert.match($('context-notice-title').textContent,/10%/);
+          assert.equal($('context-panel').hidden,true);
+          $('context-notice-compact').onclick();$('context-notice-compact').onclick();
+          assert.equal(sent,1);assert.equal($('context-notice').hidden,true);
+          active.lastRunId='four';active.contextUsage={usedTokens:98,windowTokens:100};update();
+          assert.deepEqual(calls,[false,true]);
+        })()""")
+
+    def test_meter_handoff_reuses_summary_and_regular_continue_keeps_both_choices(self):
+        self.run_case(r"""(async()=>{
+          const calls=[];active.lastRunId='run';active.contextUsage={usedTokens:45,windowTokens:100};
+          api=async(path,body)=>{calls.push(path);assert.deepEqual(body,{id:'A'});throw Error('summary unavailable');};
+          WorkspaceProductivityActions.update();$('context-meter').onclick();
+          const finish=$('context-handoff').onclick();$('context-handoff').onclick();await finish;
+          assert.deepEqual(calls,['/api/session/continue']);
+          assert.equal($('continuation-choices').hidden,true);
+          assert.match($('handoff-status').textContent,/summary unavailable/);
+          $('branch-dialog').close();$('branch-open').onclick();
+          assert.equal($('continuation-choices').hidden,false);
+          assert.equal($('branch-choice').hidden,false);assert.equal($('branch-create').disabled,false);
+          assert.equal($('handoff-create').disabled,false);
+        })()""")
+
     def test_context_notice_is_claimed_once_only_over_sixty_after_visible_work_completes(self):
         self.run_case(r"""(async()=>{
           let claims=0;
           active.lastRunId='finished';
           api=async(path,body)=>{
-            assert.equal(path,'/api/session/context-notice');assert.deepEqual(body,{id:'A'});
+            assert.equal(path,'/api/session/context-notice');assert.deepEqual(body,{id:'A',critical:false,runId:'finished'});
             claims++;return {show:true,contextNoticeShown:true};
           };
           const update=WorkspaceProductivityActions.update;
@@ -365,8 +527,12 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           active=source;const calls=[];let claim,finish;
           sessionMetadata=item=>({id:item.id,title:item.title,workspace:item.workspace});
           api=async(path,body)=>{
-            calls.push(path);assert.deepEqual(body,{id:'A'});
-            if(path.endsWith('context-notice'))return new Promise(done=>claim=done);
+            calls.push(path);
+            if(path.endsWith('context-notice')){
+              assert.deepEqual(body,{id:'A',critical:false,runId:'finished'});
+              return new Promise(done=>claim=done);
+            }
+            assert.deepEqual(body,{id:'A'});
             assert.equal(path,'/api/session/continue');return new Promise(done=>finish=done);
           };
           WorkspaceProductivityActions.update();active={id:'B',state:'idle'};
@@ -379,6 +545,65 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.deepEqual(calls,['/api/session/context-notice','/api/session/continue']);
           finish({session:child});await pending;assert.deepEqual([...selectedSessions],['child']);
           assert.equal(sessions[0].messages,undefined);
+        })()""")
+
+    def test_handoff_reuse_validates_initial_and_last_destination_before_selecting(self):
+        self.run_case(r"""(async()=>{
+          active.messages=[{role:'user',text:'request'},{role:'assistant',text:'answer'}];
+          sessionMetadata=item=>({...item});
+          let next={...child,workspace:'C:/other'};
+          api=async()=>({session:next,reused:true});
+          $('branch-open').onclick();
+          await $('handoff-create').onclick();
+          assert.equal(active.id,'A');assert.equal(selectedSessions.length,0);
+          assert.match($('handoff-status').textContent,/위치/);
+          assert.ok($('handoff-status').textContent.includes(active.workspace));
+          assert.ok($('handoff-status').textContent.includes(next.workspace));
+          assert.equal($('handoff-status').dataset.error,'true');
+          assert.equal($('branch-shared-note').hidden,true);
+          next=child;
+          selectSession=async(id,{canActivate})=>canActivate({...child,workspace:'C:/reconnected'});
+          await $('handoff-create').onclick();
+          assert.equal(active.id,'A');assert.equal(toasts.length,0);
+          assert.equal($('branch-dialog').open,true);
+          assert.equal($('branch-shared-note').hidden,true);
+          assert.match($('handoff-status').textContent,/reconnected/);
+          selectSession=async(id,{canActivate})=>canActivate(child);
+          await $('handoff-create').onclick();
+          assert.match(toasts.at(-1),/이전에 이어간 업무/);
+        })()""")
+
+    def test_folder_mismatch_replaces_shared_note_until_next_choice_or_reopen(self):
+        self.run_case(r"""(async()=>{
+          active.lastRunId='latest';
+          const mismatch='이전에 이어간 업무의 폴더가 달라요.\n원본 폴더  C:/fixture/A\n연결된 폴더  D:/other';
+          let rejectBranch;
+          api=async path=>{
+            if(path==='/api/session/continue')throw Error(mismatch);
+            return new Promise((_,reject)=>rejectBranch=reject);
+          };
+          $('branch-open').onclick();
+          assert.equal($('branch-shared-note').hidden,false);
+          await $('handoff-create').onclick();
+          assert.equal($('handoff-status').textContent,mismatch);
+          assert.equal($('handoff-status').dataset.error,'true');
+          assert.equal($('branch-shared-note').hidden,true);
+          const pending=$('branch-create').onclick();
+          assert.equal($('handoff-status').textContent,'');
+          assert.equal($('branch-shared-note').hidden,false);
+          assert.match($('branch-status').textContent,/만들고/);
+          rejectBranch(Error('복사할 수 없어요.'));
+          await pending;
+          assert.equal($('branch-status').dataset.error,'true');
+          assert.equal($('branch-shared-note').hidden,true);
+          await $('handoff-create').onclick();
+          assert.equal($('branch-status').textContent,'');
+          assert.equal($('handoff-status').textContent,mismatch);
+          $('branch-close').onclick();$('branch-open').onclick();
+          assert.equal($('branch-shared-note').hidden,false);
+          assert.equal($('handoff-status').textContent,'');
+          assert.equal($('branch-status').textContent,'');
+          assert.equal(active.id,'A');assert.equal(selectedSessions.length,0);
         })()""")
 
     def test_manual_handoff_without_meter_handles_failure_and_navigation(self):
@@ -413,6 +638,11 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal(options.workspaceDetached,true);
           assert.match($('handoff-origin-label').textContent,/앱에 남은 기록/);
           assert.equal($('handoff-origin').open,true);
+          active={...active,id:'history-summary',handoff:{summaryMethod:'history-summary',sourceTaskId:'A',
+            sourceTitle:'이전 업무',summary:'앱에 남은 내용을 요약했습니다.'}};
+          WorkspaceProductivityActions.update(false);
+          assert.equal(options.workspaceDetached,true);
+          assert.match($('handoff-origin-label').textContent,/앱 대화 기록으로 만든 요약/);
           active={...active,id:'native-handoff',handoff:{sourceTaskId:'A',sourceTitle:'이전 업무',summary:'정상 인계'}};
           WorkspaceProductivityActions.update(false);
           assert.equal(options.workspaceDetached,false);

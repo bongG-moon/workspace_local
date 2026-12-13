@@ -46,12 +46,12 @@ function boot({width=1440, appWidth=null, saved=null, failRead=false, failWrite=
     releasePointerCapture(id){this.captured.delete(id);this.emit('lostpointercapture',{pointerId:id});}
   }
   for (const id of ['app','main','sidebar-panel','inspector-panel','sidebar-toggle','materials-button','close-materials',
-    'layout-backdrop','mini-mode-toggle','inspector-resizer','composer-controls-panel','composer-suggestions','prompt','inspector-content','session-button',
+    'layout-backdrop','mini-mode-toggle','inspector-resizer','inspector-width-reset','composer-controls-panel','composer-suggestions','prompt','inspector-content','session-button',
     'home-button','new-chat','import-open','capabilities-open','settings-open','schedule-overview-open','shortcuts-open','help']) nodes.set(id,new Element(id));
   const get = id => nodes.get(id) || null;
   get('composer-controls-panel').hidden=get('composer-suggestions').hidden=true;
   get('inspector-content').parent=get('inspector-panel'); get('session-button').parent=get('sidebar-panel');
-  get('close-materials').parent=get('inspector-panel');get('sidebar-toggle').parent=get('sidebar-panel');
+  get('inspector-width-reset').parent=get('inspector-panel');get('close-materials').parent=get('inspector-panel');get('sidebar-toggle').parent=get('sidebar-panel');
   get('materials-button').parent=get('main');get('prompt').parent=get('main');
   for(const id of ['mini-mode-toggle','composer-controls-panel','composer-suggestions'])get(id).parent=get('main');
   for(const id of ['main','sidebar-panel','inspector-panel','inspector-resizer'])get(id).parent=get('app');
@@ -503,12 +503,12 @@ class WorkspaceLayoutFrontendTests(unittest.TestCase):
 
     def test_inspector_width_validates_saved_values_without_discarding_old_preferences(self):
         self.run_case(r"""
-          for(const [raw,expected] of [['420',420],['421.6',422],['0',260],['900',560],['1e400',292],
+          for(const [raw,expected] of [['420',420],['421.6',422],['0',260],['900',900],['99999',16384],['1e400',292],
             ['"400"',292],['true',292],['null',292],['{}',292]]){
             const {api,get,writes}=boot({saved:`{"sidebarCollapsed":true,"inspectorCollapsed":false,"inspectorWidth":${raw}}`});
             assert.equal(api.snapshot().preferences.inspectorWidth,expected);
             assert.equal(api.snapshot().sidebarCollapsed,true);assert.equal(api.snapshot().inspectorVisible,true);
-            assert.equal(get('app').style.getPropertyValue('--inspector-resized-width'),`${expected === 292 ? 334 : expected}px`);
+            assert.equal(get('app').style.getPropertyValue('--inspector-resized-width'),`${expected === 292 ? 334 : Math.min(expected,864)}px`);
             assert.equal(get('app').style.getPropertyValue('--inspector-width'),'');assert.equal(writes.length,0);
           }
           const old=boot({saved:'{"sidebarCollapsed":false,"inspectorCollapsed":true}'});
@@ -545,7 +545,7 @@ class WorkspaceLayoutFrontendTests(unittest.TestCase):
           assert.equal(handle.getAttribute('aria-valuemax'),'433');assert.equal(api.snapshot().preferences.inspectorWidth,500);
           assert.equal(writes.length,0);api.toggleSidebar();
           assert.equal(get('app').style.getPropertyValue('--inspector-resized-width'),'500px');
-          assert.equal(handle.getAttribute('aria-valuemax'),'560');assert.equal(writes[0].inspectorWidth,500);
+          assert.equal(handle.getAttribute('aria-valuemax'),'613');assert.equal(writes[0].inspectorWidth,500);
           api.toggleSidebar();assert.equal(get('app').style.getPropertyValue('--inspector-resized-width'),'433px');
           resize(1440);assert.equal(get('app').style.getPropertyValue('--inspector-resized-width'),'500px');
           const constrained=boot({width:1440,appWidth:1120,saved:'{"inspectorWidth":560}'});
@@ -553,6 +553,38 @@ class WorkspaceLayoutFrontendTests(unittest.TestCase):
           constrained.get('sidebar-panel').rectWidth=320;constrained.api.refresh();
           assert.equal(constrained.get('inspector-resizer').getAttribute('aria-valuenow'),'380');
           assert.equal(constrained.api.snapshot().preferences.inspectorWidth,560);assert.equal(constrained.writes.length,0);
+        """)
+
+    def test_drag_to_wide_limit_and_reset_to_responsive_installation_width(self):
+        self.run_case(r"""
+          const {api,get,pointer,writes,resize,key}=boot({width:1920});
+          const reset=get('inspector-width-reset'),handle=get('inspector-resizer');
+          assert.equal(handle.getAttribute('aria-valuenow'),'445');
+          assert.equal(handle.getAttribute('aria-valuemax'),'1152');
+          pointer('pointerdown');pointer('pointerup',{clientX:20});
+          assert.equal(writes[0].inspectorWidth,1152);assert.equal(writes[0].inspectorWidthMode,'manual');
+          resize(1280);assert.equal(handle.getAttribute('aria-valuenow'),'612');
+          resize(1920);assert.equal(handle.getAttribute('aria-valuenow'),'1152');assert.equal(writes.length,1);
+          reset.click();reset.click();assert.equal(writes.length,2);assert.equal(writes[1].inspectorWidthMode,'auto');
+          assert.equal(handle.getAttribute('aria-valuenow'),'445');
+          resize(1280);assert.equal(handle.getAttribute('aria-valuenow'),'320');
+          resize(1100);api.openInspector();assert.equal(reset.hidden,true);resize(1440);assert.equal(reset.hidden,false);
+          handle.focus();key({key:'End'});assert.equal(writes.at(-1).inspectorWidth,772);
+          key({key:'Enter'});assert.equal(handle.getAttribute('aria-valuenow'),'334');
+        """)
+
+    def test_temporary_chart_width_allows_drag_cancel_manual_override_and_reset(self):
+        self.run_case(r"""
+          const {api,get,pointer,writes,resize}=boot({width:1920,saved:'{"inspectorWidth":405}'});
+          const handle=get('inspector-resizer'),width=()=>handle.getAttribute('aria-valuenow');
+          api.setPreviewWide(true);assert.equal(width(),'1152');assert.equal(handle.hidden,false);
+          pointer('pointerdown');pointer('pointermove',{clientX:1200});pointer('pointercancel');
+          assert.equal(width(),'1152');api.setPreviewWide(false);assert.equal(width(),'405');assert.equal(writes.length,0);
+          api.setPreviewWide(true);pointer('pointerdown');pointer('pointerup',{clientX:1200});
+          assert.equal(api.snapshot().previewWide,false);assert.equal(width(),'952');assert.equal(writes.length,1);
+          api.setPreviewWide(false);assert.equal(width(),'952');api.setPreviewWide(true);
+          get('inspector-width-reset').click();assert.equal(width(),'445');assert.equal(writes[1].inspectorWidthMode,'auto');
+          api.setPreviewWide(false);resize(1440);assert.equal(width(),'334');
         """)
 
     def test_pointer_moves_coalesce_and_only_completed_change_is_saved(self):

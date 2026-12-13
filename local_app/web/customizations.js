@@ -25,7 +25,14 @@ globalThis.WorkspaceCustomizations = (() => {
   function controls() {
     const scope = view?.scope || "local";
     const mcp = view?.kind === "mcp";
-    for(const id of ["customizations-scope-label", "customizations-scope-hint", "customizations-help", "customizations-settings-path"]) $(id).hidden=mcp;
+    for(const id of ["customizations-scope-label", "customizations-scope-hint", "customizations-help"]) $(id).hidden=mcp;
+    $("customizations-settings-path").hidden=mcp || !view?.data?.settingsPath;
+    $("customizations-path").textContent=view?.data?.settingsPath || "";
+    const skills = view?.kind === "skills";
+    $("customizations-skill-help").hidden=!skills;
+    $("customizations-plugin-help").hidden=view?.kind !== "plugins";
+    $("customizations-help-title").textContent=skills ? "스킬 설정 도움말" : "플러그인 설정 도움말";
+    $("customizations-shared-inherit").hidden=!skills;
     $("customizations-mcp-help").hidden=!mcp;
     $("customizations-connect").hidden=!mcp;
     $("customizations-connect").disabled=changing || !!view?.loading || appClosed;
@@ -38,7 +45,11 @@ globalThis.WorkspaceCustomizations = (() => {
     $("customizations-refresh").disabled = changing;
     $("customizations-apply").hidden = mcp || !view?.pendingApply;
     $("customizations-apply").disabled = changing;
-    for (const kind of kinds) $("customizations-"+kind).disabled = changing;
+    for (const kind of kinds) {
+      const tab = $("customizations-"+kind);
+      tab.disabled = changing;
+      tab.setAttribute("aria-pressed", String(kind === view?.kind));
+    }
   }
   function renderMcp(current) {
     const data=current.mcp, group=data?.runtime?.groups?.mcp, tools=data?.runtime?.groups?.tools;
@@ -79,16 +90,15 @@ globalThis.WorkspaceCustomizations = (() => {
     list.replaceChildren(); controls();
     if (!view) return;
     const current = view, kind = view.kind;
-    for (const type of kinds) {
-      $("customizations-"+type).setAttribute("aria-pressed", String(type === kind));
-    }
     if(kind === "mcp"){renderMcp(current);return;}
     if(!view.data)return;
-    $("customizations-path").textContent = view.data.settingsPath;
     const query = $("customizations-search").value.trim().toLocaleLowerCase();
     const rows = (view.data[kind] || []).filter(row => (row.name+" "+(row.description||"")).toLocaleLowerCase().includes(query));
-    if (!rows.length) list.append(el("p", "현재 범위에서 확인된 항목이 없어요.", "composer-note"));
-    for (const [index, row] of rows.slice(0,limit).entries()) {
+    if (!rows.length) {
+      const empty = kind === "skills" ? "검색 조건에 맞는 스킬이 없어요." : "검색 조건에 맞는 플러그인이 없어요.";
+      list.append(el("p", query ? empty : "현재 범위에서 확인된 항목이 없어요.", "composer-note"));
+    }
+    for (const row of rows.slice(0,limit)) {
       const card = el("article", null, "customization-row"), text = el("div");
       text.append(el("strong", row.name));
       if (row.description) text.append(el("p", row.description, "composer-note"));
@@ -104,10 +114,7 @@ globalThis.WorkspaceCustomizations = (() => {
       globalThis.WorkspaceAppearance?.enhanceSelect?.(select);
       card.append(text, select);
       if (kind === "skills" && select.value === "inherit" && !row.locked) {
-        const hint = el("small", "이 범위의 별도 지정만 해제해요. 스킬은 삭제하지 않습니다.", "customization-state-hint");
-        hint.id = "customization-inherit-" + index;
-        select.setAttribute("aria-describedby", hint.id);
-        card.classList.add("has-state-hint"); card.append(hint);
+        select.setAttribute("aria-describedby", "customizations-shared-inherit");
       }
       list.append(card);
     }
@@ -140,7 +147,11 @@ globalThis.WorkspaceCustomizations = (() => {
     const item = [active, ...sessions].find(row=>row?.id===id);
     $("customizations-context").textContent=`${item?.title || "선택한 업무"} · ${item?.workspace || ""}`;
     globalThis.WorkspaceComposer?.close(); globalThis.WorkspaceInlineControls?.close();
-    showDialog("customizations-dialog"); await refresh();
+    $("customizations-help").open=false;
+    $("customizations-settings-path").open=false;
+    showDialog("customizations-dialog");
+    $("customizations-body").scrollTop=0;
+    await refresh();
   }
   async function change(current, row, value) {
     if (changing || view !== current || !dialog.open) return;
@@ -181,16 +192,18 @@ globalThis.WorkspaceCustomizations = (() => {
     finally{changing=false;render();}
   };
   async function handleCommand(text) {
-    const match=text.trim().match(/^\/(skills?|plugin|mcp)(?:\s+([\s\S]*))?$/u);
+    const match=text.trim().match(/^\/(skills?|plugin|mcp)(?:\s+([\s\S]*))?$/i);
     if(!match)return false;
     if(match[2]){toast(`/${match[1]}로 관리 화면을 열어 항목과 적용 범위를 선택해 주세요. 요청은 전송하지 않았습니다.`);return true;}
-    await open(match[1]==="mcp"?"mcp":match[1]==="plugin"?"plugins":"skills");
+    const command = match[1].toLowerCase();
+    await open(command==="mcp"?"mcp":command==="plugin"?"plugins":"skills");
     if(dialog.open && $("prompt").value===text){$("prompt").value="";saveDraft();}
     return true;
   }
   for(const type of kinds)$("customizations-"+type).onclick=()=>{
     if(!view||changing||view.kind===type)return;
     sequence++;controller?.abort();view={...view,kind:type,loading:false};limit=100;
+    $("customizations-help").open=false;
     render();notice(catalogNotice(view));
     if(type === "mcp" ? !view.mcp : !view.data)void refresh();
   };
@@ -215,7 +228,7 @@ globalThis.WorkspaceCustomizations = (() => {
     }
   };
   $("customizations-scope").onchange=()=>{if(view&&!changing){view={...view,scope:$("customizations-scope").value,data:null};void refresh();}};
-  $("customizations-search").oninput=render;
+  $("customizations-search").oninput=()=>{limit=100;render();};
   $("customizations-refresh").onclick=refresh;
   $("customizations-close").onclick=()=>dialog.close();
   dialog.addEventListener("close",()=>{if(dialog.open)return;sequence++;controller?.abort();view=null;list.replaceChildren();});

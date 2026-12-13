@@ -13,11 +13,16 @@ from local_app.completions import ARCHIVE_FILE_TYPES, REFERENCE_FILE_TYPES
 
 
 class PickerAttachmentPolicyTests(unittest.TestCase):
-    def test_native_filter_has_same_reference_policy_and_archive_group(self):
+    def test_shared_picker_has_reference_files_and_extension_install_packages(self):
         source = (Path(__file__).resolve().parents[1] / 'local_app/WorkspacePicker.cs').read_text(encoding='utf-8')
         filters = dict(re.findall(r'new FilterSpec\("([^"]+)", "([^"]+)"\)', source))
         suffixes = lambda value: {pattern.removeprefix('*') for pattern in value.split(';')}
-        self.assertEqual(REFERENCE_FILE_TYPES, suffixes(filters['지원하는 모든 자료']))
+        # Extension installation uses the same 'files' dialog, but a package
+        # must not become a supported chat attachment just by being visible.
+        packages = suffixes(filters['AX Workspace 확장'])
+        self.assertEqual({'.axextension', '.zip'}, packages)
+        self.assertNotIn('.axextension', REFERENCE_FILE_TYPES)
+        self.assertEqual(REFERENCE_FILE_TYPES | packages, suffixes(filters['지원하는 모든 자료']))
         self.assertTrue({'.md', '.markdown'} <= suffixes(filters['문서']))
         self.assertEqual(ARCHIVE_FILE_TYPES, suffixes(filters['압축 파일']))
         self.assertEqual({'.exe'}, suffixes(filters['실행 파일 (EXE)']))

@@ -32,6 +32,26 @@ class FileDiffTests(unittest.TestCase):
     def compare(self, row, run='run1'):
         return self.store.get(self.workspace, run, row['id'])
 
+    def test_delete_session_requires_matching_owner_and_capture_key(self):
+        original = self.write('report.md', 'important')
+        for run, owner in [('one', 'task-a'), ('two', 'task-b'), ('legacy', None)]:
+            self.assertEqual('captured', self.store.start(self.workspace, run, session_id=owner)['status'])
+            self.store.finish(self.workspace, run)
+        target = self.store._target(self.workspace, 'one')
+        wrong_key = self.store._target(self.workspace, 'wrong')
+        wrong_key.write_bytes(target.read_bytes())
+        broken = self.store._target(self.workspace, 'damaged')
+        broken.write_bytes(b'broken')
+        others = {path: path.read_bytes() for path in self.store.directory.iterdir() if path != target}
+        moved = self.workspace.rename(self.base / 'moved')
+        with self.assertRaises(ValueError):
+            self.store.delete_session(None)
+        for _ in range(2):
+            self.store.delete_session('task-a')
+        self.assertFalse(target.exists())
+        self.assertEqual(others, {path: path.read_bytes() for path in self.store.directory.iterdir()})
+        self.assertEqual('important', (moved / original.name).read_text(encoding='utf-8'))
+
     def test_captured_text_survives_later_edits_without_reading_original(self):
         path = self.write('report.html', 'first\nold\n')
         self.assertEqual(self.store.start(self.workspace, 'run1')['status'], 'captured')

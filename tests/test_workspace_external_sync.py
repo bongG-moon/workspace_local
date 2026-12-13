@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 from local_app.server import LocalApp, Server
+from local_app.history import entry_id
 from local_app.llm_usage import UsageService
 from local_app.chat_attachments import prepare_chat_content
 from local_app.session_import import SessionImporter, SessionImportError
@@ -51,6 +52,9 @@ class ExternalSyncTests(unittest.TestCase):
         text = '\n'.join(json.dumps(row, ensure_ascii=False) for row in rows) + '\n'
         if invalid: text += '{invalid\n'
         self.transcript.write_text(text, encoding='utf-8')
+
+    def original_with_ids(self):
+        return [dict(row, entryId=entry_id(self.task, i, row)) for i, row in enumerate(self.base)]
 
     def test_probe_only_reports_verified_external_additions_and_caches_unchanged_file(self):
         self.write([('user','기존 질문'),('assistant','기존 답변')])
@@ -160,7 +164,7 @@ class ExternalSyncTests(unittest.TestCase):
         self.assertEqual({'available':True},self.app.import_session_updates(self.task,probe=True))
         result=self.app.import_session_updates(self.task)
         self.assertEqual(2,result['added'])
-        self.assertEqual(self.base,result['session']['messages'][:2])
+        self.assertEqual(self.original_with_ids(),result['session']['messages'][:2])
         self.assertEqual(['외부 질문','외부 답변'],[row['text'] for row in result['session']['messages'][-2:]])
         self.assertEqual(str(self.work.resolve()),result['session']['workspace'])
         self.assertTrue(any('업무 폴더는 그대로' in warning for warning in result['warnings']))
@@ -223,7 +227,7 @@ class ExternalSyncTests(unittest.TestCase):
         original = self.transcript.read_bytes()
         result = self.app.import_session_updates(self.task)
         self.assertEqual(2, result['added'])
-        self.assertEqual(self.base, result['session']['messages'][:2])
+        self.assertEqual(self.original_with_ids(), result['session']['messages'][:2])
         self.assertEqual(['claude','claude'], [row['source'] for row in result['session']['messages'][2:]])
         self.assertEqual('history_synced', self.item['events'][-1]['type'])
         self.assertEqual(self.item['events'][-1]['seq'], result['session']['seq'])
@@ -234,7 +238,7 @@ class ExternalSyncTests(unittest.TestCase):
         self.app = LocalApp(self.root / 'state', command=['fixture'], info={'version':'fixture'})
         self.addCleanup(self.app.close)
         restored = self.app.get(self.task)['messages']
-        self.assertEqual(self.base, restored[:2])
+        self.assertEqual(self.original_with_ids(), restored[:2])
         self.assertEqual(['claude','claude'], [row['source'] for row in restored[2:]])
 
     def test_different_workspace_and_unstable_chain_leave_everything_unchanged(self):

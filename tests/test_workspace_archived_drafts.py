@@ -262,10 +262,11 @@ class ArchivedDraftTests(unittest.TestCase):
             with patch('local_app.demo.run'):
                 code, result = self.request(server, {'id': self.other, 'text': '다른 업무 요청',
                     'attachments': [], 'trusted': True}, path='/api/send')
-            self.assertEqual((code, result), (200, {'ok': True}))
+            self.assertEqual((code, result), (200, {'ok': True, 'entryId': self.app.get(self.other)['messages'][-1]['entryId']}))
             code, result = self.request(server, {'id': self.chat, 'text': '다른 대화 요청',
                 'attachments': []}, path='/api/send')
-            self.assertEqual((code, result), (200, {'ok': True}))
+            question = next(row for row in self.app.get(self.chat)['messages'] if row['role'] == 'user')
+            self.assertEqual((code, result), (200, {'ok': True, 'entryId': question['entryId']}))
             self.assertEqual([], self.app.drafts.snapshot()['entries'])
 
 

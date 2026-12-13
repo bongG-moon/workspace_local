@@ -14,7 +14,7 @@ globalThis.WorkspacePathPicker = (() => {
     const title=node("h2");title.id="path-picker-title";heading.append(title);
     const close=button(null,"icon-button",()=>finish([]));close.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>';close.setAttribute("aria-label","선택 창 닫기");head.append(heading,close);
     const layout=node("div",null,"path-picker-layout"),sidebar=node("nav",null,"path-picker-shortcuts");sidebar.setAttribute("aria-label","자주 쓰는 위치");
-    const main=node("section",null,"path-picker-main"),pathForm=node("form",null,"path-picker-location"),up=button("↑","quiet-button",()=>load(view?.parent));up.setAttribute("aria-label","상위 폴더로 이동");
+    const main=node("section",null,"path-picker-main"),pathForm=node("form",null,"path-picker-location"),up=button("↑","quiet-button",()=>load(view?.parent));up.title="상위 폴더로 이동";up.setAttribute("aria-label",up.title);
     const path=node("input");path.type="text";path.autocomplete="off";path.spellcheck=false;path.placeholder="폴더 경로 입력";path.setAttribute("aria-label","폴더 전체 경로");
     const go=button("이동","quiet-button",()=>navigateInput());pathForm.onsubmit=event=>{event.preventDefault();navigateInput();};pathForm.append(up,path,go);
     const crumbs=node("nav",null,"path-picker-crumbs");crumbs.setAttribute("aria-label","현재 폴더 위치");

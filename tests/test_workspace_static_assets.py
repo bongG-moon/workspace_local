@@ -50,6 +50,9 @@ class WorkspaceStaticAssetsTests(unittest.TestCase):
             parser.feed(response.read().decode('utf-8'))
         self.assertIn('/conversation-nav.js', parser.assets)
         self.assertIn('/conversation-nav.css', parser.assets)
+        for stem in ('message-search', 'message-targets', 'bookmark-picker', 'bookmark-references'):
+            for ext in ('js', 'css'):
+                self.assertIn(f'/{stem}.{ext}', parser.assets)
         self.assertGreater(len(parser.assets), 50)
         for url, mime in parser.assets.items():
             with self.subTest(asset=url):

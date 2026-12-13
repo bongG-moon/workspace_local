@@ -68,6 +68,23 @@ class WorkTitleProcessTests(unittest.TestCase):
         self.addCleanup(app.close)
         return app
 
+    def test_tool_denial_alias_preserves_title_isolation(self):
+        info = {'help': INFO['help'].replace('--disallowedTools', '--disallowed-tools')}
+        self.assertTrue(titles.generate_title(COMMAND, info, self.workspace, 'model', 'test', threading.Event()))
+        args = json.loads((self.workspace/'title-process.json').read_bytes())['argv']
+        self.assertIn('--disallowed-tools=*', args)
+        self.assertNotIn('--disallowedTools=*', args)
+        self.assertIn('--tools=', args)
+        self.assertIn('--safe-mode', args)
+        self.assertIn('--strict-mcp-config', args)
+
+    def test_homonymous_longer_title_options_fail_closed(self):
+        for option in ('--system-prompt', '--tools', '--disallowedTools'):
+            info = {'help': INFO['help'].replace(option, option + '-extra')}
+            with self.subTest(option=option), patch.object(titles, 'run_owned') as run:
+                self.assertIsNone(titles.generate_title(COMMAND, info, self.workspace, 'model', 'test', threading.Event()))
+                run.assert_not_called()
+
     def test_cli_result_names_first_work_using_actual_model_and_only_user_prose(self):
         app=self.app()
         sid=app.create(str(self.workspace),True)['id']

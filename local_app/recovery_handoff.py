@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import secrets
 import threading
 import time
@@ -46,6 +47,29 @@ def _message_digest(messages):
         # containing serialized metadata from crossing a message boundary.
         digest.update(text_digest.digest())
     return digest.hexdigest()
+
+
+def current_conversation(item):
+    """Copy only current-folder display text. Never reinstate an earlier /clear."""
+    rows = []
+    for message in reversed(item['messages'][-MAX_MESSAGES:]):
+        role, text = message.get('role'), message.get('text')
+        if role not in ('user', 'assistant') or not isinstance(text, str):
+            raise ValueError('앱에 보관된 대화 기록을 확인하지 못했어요.')
+        if (message.get('workspaceDetached') or role == 'user' and re.match(r'^\s*/clear(?:\s|$)', text, re.I)
+                or role == 'assistant' and 'Claude 대화 문맥을 초기화했습니다. 이전 기록은 앱에 남습니다.' in text):
+            break
+        rows.append({'role': role, 'text': text})
+    rows.reverse()
+    return rows
+
+
+def current_summary_input(rows):
+    text, _, _ = _messages({'messages': rows})
+    if not any(m['role'] == 'user' and not task_handoff.is_command(m['text'].strip())
+               for m in json.loads(text)['messages']):
+        raise ValueError('현재 대화에 요약할 사용자 요청이 남아 있지 않아요. 원래 업무에서 계속해 주세요.')
+    return text
 
 
 def _messages(item):
@@ -170,14 +194,51 @@ def _child_id(sid, key):
     return str(uuid.uuid5(uuid.UUID(sid), 'recovery-app-history:' + key))
 
 
-def preview(app, sid):
+class _PreviewJob(threading.Event):
+    """An owned summary cancellation signal, distinct from normal handoffs."""
+    def __init__(self, request_id):
+        super().__init__()
+        self.request_id = request_id
+        self.finished = threading.Event()
+
+
+def _valid_request_id(value):
+    return isinstance(value, str) and len(value) == 32 and all(c in '0123456789abcdef' for c in value)
+
+
+def cancel_preview(app, sid, request_id):
+    if not _valid_request_id(request_id):
+        raise ValueError('취소할 인계문을 다시 확인해 주세요.')
     with app.lock:
+        if not isinstance(sid, str) or sid not in app.sessions:
+            raise ValueError('취소할 업무를 다시 확인해 주세요.')
+        # A close can race the preview request or a duplicate delivery.
+        # Keep only bounded, short-lived IDs. Never cancel by task alone.
+        cancelled = app._recovery_handoff_cancelled
+        cancelled.pop((sid, request_id), None)
+        if len(cancelled) >= 16:
+            cancelled.pop(next(iter(cancelled)))
+        cancelled[sid, request_id] = time.monotonic() + 30
+        job = app._handoff_jobs.get(sid)
+        if not isinstance(job, _PreviewJob) or job.request_id != request_id:
+            return {'ok': True, 'cancelled': False}
+        job.set()
+    # Keep the reservation until the owning CLI has actually stopped. Give a
+    # quick reopen a chance to proceed, without holding the application lock.
+    return {'ok': True, 'cancelled': job.finished.wait(2)}
+
+
+def preview(app, sid, *, refresh=False, request_id=None):
+    if (not isinstance(sid, str) or type(refresh) is not bool
+            or request_id is not None and not _valid_request_id(request_id)):
+        raise ValueError('인계할 업무를 다시 선택해 주세요.')
+    with app.lock:
+        if request_id is not None and app._recovery_handoff_cancelled.get((sid, request_id), 0) > time.monotonic():
+            raise ValueError('인계문 정리를 취소했습니다. 기존 대화는 유지됩니다.')
         cache = _cache(app)
         item, key, text, count, command, config, model, signature = _source(app, sid, related=False)
-        for token, entry in cache.items():
-            if entry['sourceTaskId'] == sid and entry['key'] == key and entry['signature'] == signature:
-                return _public(entry, token)
         child_id = _child_id(sid, key)
+        note = None
         if child_id in app.sessions:
             # A retried preview after expiry/restart must show the same summary
             # as the child it will select, not summarize again and then return
@@ -187,6 +248,15 @@ def preview(app, sid):
             if (note.get('recoveryKey') != key or note['sourceTaskId'] != sid
                     or child['workspace'] != item['workspace'] or note['configRoot'] != config):
                 raise ValueError('이미 만든 복구 업무의 위치나 출처가 바뀌었어요. 해당 업무를 확인해 주세요.')
+        for token, entry in cache.items():
+            if entry['sourceTaskId'] == sid and entry['key'] == key and entry['signature'] == signature:
+                if note is not None:
+                    if (entry['summary'] == note['summary']
+                            and entry['summaryMethod'] == note.get('summaryMethod', 'claude')):
+                        return {**_public(entry, token), 'reused': True}
+                elif not refresh or (request_id and entry.get('requestId') == request_id):
+                    return _public(entry, token)
+        if note is not None:
             token = secrets.token_hex(32)
             while len(cache) >= MAX_PREVIEWS:
                 cache.pop(next(iter(cache)))
@@ -195,14 +265,14 @@ def preview(app, sid):
                      'summaryMethod': note.get('summaryMethod', 'claude'),
                      'messageCount': count, 'expires': time.monotonic() + PREVIEW_SECONDS}
             cache[token] = entry
-            return _public(entry, token)
+            return {**_public(entry, token), 'reused': True}
         workspace_recovery.ensure_launch_available(app, item)
         if len(app._handoff_jobs) >= 2:
             raise ValueError('다른 업무의 인계문을 정리하고 있어요. 잠시 뒤 다시 시도해 주세요.')
         owner = id(item)
         folder, title = Path(item['workspace']), item['title']
         info = dict(app.info)
-        cancel = app._handoff_jobs[sid] = threading.Event()
+        cancel = app._handoff_jobs[sid] = _PreviewJob(request_id)
     try:
         method = 'claude'
         try:
@@ -231,7 +301,7 @@ def preview(app, sid):
             token = secrets.token_hex(32)
             entry = {'sourceTaskId': sid, 'sourceTitle': title, 'workspace': str(folder),
                      'key': key, 'signature': signature, 'summary': summary, 'configRoot': config, 'model': model,
-                     'summaryMethod': method,
+                     'summaryMethod': method, 'requestId': request_id,
                      'messageCount': count, 'expires': time.monotonic() + PREVIEW_SECONDS}
             cache[token] = entry
             return _public(entry, token)
@@ -239,6 +309,7 @@ def preview(app, sid):
         with app.lock:
             if app._handoff_jobs.get(sid) is cancel:
                 app._handoff_jobs.pop(sid, None)
+            cancel.finished.set()
 
 
 def commit(app, sid, confirmation_token):
@@ -253,6 +324,8 @@ def commit(app, sid, confirmation_token):
         if key != entry['key'] or current_details[-1] != entry['signature']:
             raise ValueError('업무 내용이나 실행 환경이 바뀌었어요. 인계문을 다시 확인해 주세요.')
         child_id = _child_id(sid, key)
+        if child_id in app.session_visibility.pending:
+            raise ValueError('이전 복구 업무의 삭제가 끝난 뒤 다시 시도해 주세요.')
         if child_id in app.sessions:
             child = app.get(child_id)
             note = task_handoff.normalize_handoff(child.get('handoff'))
@@ -261,7 +334,7 @@ def commit(app, sid, confirmation_token):
                     or note['summary'] != entry['summary']
                     or note.get('summaryMethod', 'claude') != entry.get('summaryMethod', 'claude')):
                 raise ValueError('복구한 새 대화의 출처를 확인하지 못했어요.')
-            return {'ok': True, 'session': app.public(child)}
+            return {'ok': True, 'reused': True, 'session': app.public(child)}
         workspace_recovery.ensure_launch_available(app, parent)
         app._check_session_capacity()
         recovery = workspace_recovery.normalize(parent['workspaceRecovery'], parent['workspace'])

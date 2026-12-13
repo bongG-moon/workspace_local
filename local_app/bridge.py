@@ -20,7 +20,7 @@ import unicodedata
 import uuid
 from collections import OrderedDict, deque
 
-from .context_usage import capture_sample
+from .context_usage import capture_sample, reported_usage, supports_summary
 from .permission_contract import help_permission_modes, help_bypass_opt_in, BYPASS_MODE, mode_options, mode_label, mode_cycle, mode_wire_value, observed_mode, session_choices, request_context
 from .windows_job import CREATE_SUSPENDED, WindowsJob
 from .owned_process import CancelledError, run_owned
@@ -59,6 +59,21 @@ ANALYSIS_RESPONSE_FORMAT = (
 )
 
 
+def cli_option(help_text: str, *spellings: str) -> str | None:
+    """Prefer the first exact spelling. --tools-extra cannot establish --tools."""
+    if isinstance(help_text, str):
+        for option in spellings:
+            if re.search(r'(?:^|[\s,])' + re.escape(option) + r'(?=[\s=,<\[]|$)', help_text):
+                return option
+    return None
+
+
+def restricted_cli_options(help_text: str, required: tuple[str, ...]) -> bool:
+    """Chat, titles and handoff must all keep the complete tool-denial contract."""
+    return all(cli_option(help_text, flag, '--disallowed-tools') if flag == '--disallowedTools'
+               else cli_option(help_text, flag) for flag in required)
+
+
 def chat_runtime_capability(info: dict) -> dict:
     """Conservative opt-in: never start a less restricted CLI as a fallback."""
     help_text = info.get('help', '')
@@ -66,7 +81,7 @@ def chat_runtime_capability(info: dict) -> dict:
     # Anthropic SDK's verbatim_prompts contract uses client_composed starting
     # at 2.1.248. Older versions may interpret leading ! or / as local commands.
     verbatim = bool(version and tuple(map(int, version.groups())) >= (2, 1, 248))
-    available = verbatim and isinstance(help_text, str) and all(flag in help_text for flag in CHAT_REQUIRED_FLAGS)
+    available = verbatim and restricted_cli_options(help_text, CHAT_REQUIRED_FLAGS)
     return {'available': available, 'runtimeProfile': CHAT_RUNTIME_PROFILE,
             'reason': '' if available else '현재 Claude Code에서 일반 대화의 실행 제한을 확인하지 못했습니다. Claude Code를 업데이트한 뒤 다시 시도해 주세요.'}
 
@@ -385,8 +400,12 @@ def probe_cli(command: list[str], *, cancel_event=None) -> dict:
                     raise failure
             raise _launch_error(category, key, command)
         info[key] = _cli_version(result.stdout) if key == "version" else result.stdout.strip()
-    required = ["--input-format", "--output-format", "--permission-prompt-tool"]
-    if any(flag not in info["help"] for flag in required):
+    # Recent help lists --permission-prompts and hides the SDK's stdio
+    # selector. Keep that selector mandatory at launch. "host" alone does
+    # not send can_use_tool requests to the stream-json client.
+    help_text = info["help"]
+    if not (cli_option(help_text, '--input-format') and cli_option(help_text, '--output-format')
+            and cli_option(help_text, '--permission-prompt-tool', '--permission-prompts')):
         raise _launch_error('cli_options', 'help', command, '이 Claude Code 버전에는 필요한 대화 연결 기능이 없습니다. CLI 버전을 확인해 주세요.')
     return info
 
@@ -503,26 +522,28 @@ def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, 
             raise ValueError('분기할 대화는 원본과 다른 세션 ID여야 합니다.')
     elif new_session_id is not None:
         raise ValueError('새 세션 ID는 독립 대화 분기에만 지정할 수 있습니다.')
-    args = command + ["--print", "--verbose", "--input-format", "stream-json",
+    help_text = info.get('help', '')
+    args = command + [cli_option(help_text, '--print', '-p') or '--print', "--verbose", "--input-format", "stream-json",
                       "--output-format", "stream-json", "--permission-prompt-tool", "stdio"]
     if runtime_profile == CHAT_RUNTIME_PROFILE:
         # The equals form survives Windows PowerShell/npm shims, which can drop
         # an empty standalone argument. Deny all tools as an additional layer,
         # including built-in plugins not disabled by safe mode. Strict MCP with
         # no --mcp-config means no user/project MCP servers are selected.
+        deny = cli_option(help_text, '--disallowedTools', '--disallowed-tools')
         args.extend(['--safe-mode', '--tools=', '--strict-mcp-config',
-                     '--disable-slash-commands', '--no-chrome', '--disallowedTools=*',
+                     '--disable-slash-commands', '--no-chrome', deny + '=*',
                      '--append-system-prompt', CHAT_SYSTEM_CONTEXT + ' ' + ANALYSIS_RESPONSE_FORMAT])
-    elif re.search(r'(?<!\S)--append-system-prompt(?=[\s=,]|$)', info.get('help', '')):
+    elif cli_option(help_text, '--append-system-prompt'):
         args.extend(['--append-system-prompt', ANALYSIS_RESPONSE_FORMAT])
     # Let Claude choose its existing settings, model, authentication and permission mode.
     # Only an explicitly confirmed app-session opt-in may enable the candidate;
     # it does not activate bypass and never sets a starting permission mode.
     if allow_bypass_permissions:
         args.append('--allow-dangerously-skip-permissions')
-    if "--include-partial-messages" in info.get("help", ""):
+    if cli_option(help_text, '--include-partial-messages'):
         args.append("--include-partial-messages")
-    if re.search(r'(?<!\S)--replay-user-messages(?=[\s=,]|$)', info.get('help', '')):
+    if cli_option(help_text, '--replay-user-messages'):
         # Native automatic turns carry their structured origin on the user
         # acknowledgement. Ask for that boundary before assistant deltas;
         # replayed prompt content itself is never added to the app transcript.
@@ -607,6 +628,9 @@ class ClaudeSession:
         self.model = ""
         self.turn_model = None
         self._context_sample = None
+        self._context_request = None
+        self._context_summary_enabled = runtime_profile == 'work' and supports_summary(info.get('version'))
+        self._compact_session = None
         self._turn_model_error = None
         self.original_model = None
         self.model_override = None
@@ -904,6 +928,7 @@ class ClaudeSession:
             if not self.capabilities["setModel"] or not self.process or self.process.poll() is not None:
                 raise BridgeError("model_unavailable", "업무 연결이 준비된 뒤 모델을 변경할 수 있습니다.", "연결 상태 확인")
             selected = model if model is not None else self.original_model
+            self._context_request = None
             rid = "model-" + uuid.uuid4().hex
             waiter = {"event": threading.Event(), "response": None}
             self._control_waiters[rid] = waiter
@@ -1383,6 +1408,8 @@ class ClaudeSession:
             turn_epoch = self._turn_epoch
             self.turn_model = None
             self._context_sample = None
+            self._context_request = None
+            self._compact_session = None
             self._turn_model_error = None
             self._turn_submitted = False
             self._turn_activity_seen = False
@@ -1519,6 +1546,52 @@ class ClaudeSession:
             previous = None if starting else self._context_sample
             same_session = self.session_id is None or data.get('session_id') == self.session_id
             self._context_sample = capture_sample(data, message, previous) if same_session and not data.get('error') else None
+
+    def _request_context_summary(self, sample, usage, epoch, run_id):
+        # Optional post-result telemetry. Never wait on the stdout reader,
+        # reserve a control slot, start a timer or retain the response body.
+        with self.lock:
+            if (not self._context_summary_enabled or not self._initialized or self.closed
+                    or self.busy or self.stopping or self._control_active or self.pending
+                    or epoch != self._turn_epoch or sample.session != self.session_id
+                    or self._context_request is not None):
+                return
+            rid = 'context-' + uuid.uuid4().hex
+            self._context_request = (rid, epoch, run_id, sample, usage['windowTokens'], time.monotonic())
+            try:
+                self._write({'type': 'control_request', 'request_id': rid,
+                             'request': {'subtype': 'get_context_usage', 'detail': 'summary'}})
+            except (OSError, ValueError):
+                self._context_request = None
+
+    def _accept_context_summary(self, response):
+        with self.lock:
+            pending = self._context_request
+            if not pending or pending[0] != response.get('request_id'):
+                return False
+            self._context_request = None
+            _, epoch, run_id, sample, capacity, sent = pending
+            if (self.closed or self.busy or self.stopping or epoch != self._turn_epoch
+                    or sample.session != self.session_id or time.monotonic() - sent > CONTROL_TIMEOUT):
+                return True
+            if response.get('subtype') != 'success':
+                # Keep the ordinary result reading for unsupported controllers.
+                self._context_summary_enabled = False
+                return True
+            detail = response.get('response')
+            usage = reported_usage(detail, capacity)
+            if (not usage or detail.get('model') != sample.model or usage['usedTokens'] != sample.used
+                    or usage['windowTokens'] >= capacity):
+                return True
+        # Server validates the current child, run and session again. Avoid
+        # the lock inversion between the controller reader and LocalApp.
+        try:
+            self.emit('context_usage', {'runId': run_id, 'sessionId': sample.session, 'contextUsage': usage})
+        except (OSError, ValueError):
+            # A failed optional history refresh must not terminate the reader
+            # or report an already completed turn as failed.
+            pass
+        return True
 
     def _handle_stream(self, data: dict):
         # A delegated agent's text must never become the coordinator's answer.
@@ -1869,9 +1942,10 @@ class ClaudeSession:
             if origin.get('kind') == 'task-notification':
                 pending_background = True
                 pending_run = self._background_tasks.origin_run(origin.get('runId'))
-            elif not self._native_reply_linked and pending is not None:
-                # Legacy human results may lack UUIDs. Preserve that path only
-                # when no later send has replaced the original request.
+            elif not pending_background and not self._native_reply_linked and pending is not None:
+                # Only infer ownership for unbound legacy replies. An explicit
+                # old UUID may first appear on the result, after the buffered
+                # text arrived during a newer foreground request.
                 pending_background = pending.run_id != getattr(self, '_tool_activity_run_id', None) or not self.busy
                 pending_run = None if pending_background else pending.run_id
             truncated = self._flush_native_reply(background=pending_background, run_id=pending_run)
@@ -2091,6 +2165,8 @@ class ClaudeSession:
                 pass
         if kind == "control_response":
             response = data.get("response", {})
+            if self._accept_context_summary(response):
+                return
             if self._handle_stop_response(response):
                 return
             if response.get("request_id") == self.initialize_id:
@@ -2192,6 +2268,8 @@ class ClaudeSession:
                 # No later stopped status may preserve the retired identity.
                 self.resume_id = None
                 self._context_sample = None
+                self._context_request = None
+                self._compact_session = None
                 if self.stopping and self._stop_attempt is not None:
                     self._stop_attempt['failed'] = True
                     self._stop_attempt['changed'].set()
@@ -2204,6 +2282,11 @@ class ClaudeSession:
                     and (subtype in ('compact_boundary', 'model_fallback') or
                          subtype == 'status' and data.get('status') == 'compacting')):
                 self._context_sample = None
+                # A successful slash-command result can also mean "nothing to compact".
+                if (subtype == 'compact_boundary' and not background_scope
+                        and self.busy and self._turn_submitted
+                        and self.session_id and data.get('session_id') == self.session_id):
+                    self._compact_session = self.session_id
             if subtype == "init":
                 self.session_id = data.get("session_id") or self.session_id
                 with self.lock:
@@ -2515,8 +2598,14 @@ class ClaudeSession:
                 # It must not publish a completed-work notification after Stop.
                 self._record_stop_terminal(stop_attempt)
             elif not self.tasks:
-                context_usage = self._context_sample.for_result(data) if self.busy and self._context_sample else None
+                sample = self._context_sample if self.busy else None
+                context_usage = sample.for_result(data) if sample else None
+                epoch, run_id = self._turn_epoch, getattr(self, '_tool_activity_run_id', None)
                 self._context_sample = None
+                compacted = (self.busy and self._compact_session is not None
+                             and self._compact_session == data.get('session_id')
+                             and not data.get('isReplay') and not data.get('parent_tool_use_id'))
+                self._compact_session = None
                 self.busy = False
                 self.resume_id = self.session_id
                 from .hook_status import at_result
@@ -2525,7 +2614,10 @@ class ClaudeSession:
                 verification = at_result(problems[-1] if problems else None)
                 self.emit("result", {"sessionId": self.session_id, "durationMs": data.get("duration_ms"),
                     "usage": data.get("usage", {}), "costUsd": data.get("total_cost_usd"),
-                    "verification": verification, "contextUsage": context_usage})
+                    "verification": verification, "contextUsage": context_usage,
+                    **({"contextCompacted": True} if compacted else {})})
+                if context_usage and sample.window is None and not data.get('parent_tool_use_id'):
+                    self._request_context_summary(sample, context_usage, epoch, run_id)
             else:
                 self.emit("status", {"state": "running", "label": "작업자의 결과를 기다리고 있어요"})
 
@@ -2601,6 +2693,7 @@ class ClaudeSession:
                     owner = False
             else:
                 self.closed, self.busy = True, False
+                self._context_request = None
                 # A task can retain a closed bridge after idle retirement.
                 self.__dict__.pop('_workspace_metadata', None)
                 if self._stop_attempt is not None:

@@ -25,7 +25,7 @@ import webbrowser
 from .bridge import BridgeError, ClaudeSession, ControlRestoreRequired, HIDDEN, probe_cli, probe_discovered_cli, resolve_cli, runtime_context
 from .claude_inventory import ClaudeInventory
 from .claude_shell import CHOICES as SHELL_CHOICES, ShellPreference, checked_paths, installed_shell, selected_command
-from .history import HistoryStore, MAX_ARTIFACTS, MAX_SESSIONS, MAX_STORED_SESSIONS, last_activity_at, normalize_result_receipt, normalize_run_timing, retain_run_timings, safe
+from .history import HistoryStore, current_compaction, MAX_ARTIFACTS, MAX_SESSIONS, MAX_STORED_SESSIONS, last_activity_at, normalize_result_receipt, normalize_run_timing, retain_run_timings, safe
 from .event_recovery import needs_recovery, reset_display, snapshot_recovery, track_display_event, trim_events
 from .workspace_preferences import WorkspacePreferences
 from . import workspace_recovery
@@ -59,7 +59,7 @@ from .chat_attachments import prepare_chat_content, chat_attachment_policy, vali
 ASSETS = Path(__file__).parent / "web"
 SAFE_FILES = REFERENCE_FILE_TYPES
 MAX_BODY = 256 * 1024
-WORKSPACE_VERSION = "0.23.52"
+WORKSPACE_VERSION = "0.23.53"
 from .execution_mode import EXECUTION_MODE_PROTOCOL
 MANUAL_FILENAME = "WORKSPACE_USER_GUIDE.html"
 STORY_FILENAME = "AX_WORKSPACE_STORY.html"
@@ -277,6 +277,7 @@ class LocalApp:
         self._picker_cancel = threading.Event()
         self._handoff_jobs = {}
         self._recovery_handoff_previews = {}
+        self._recovery_handoff_cancelled = {}
         self.shell_preference = ShellPreference(state)
         config_dir = self.shell_preference.config_dir if command is None and not demo else ''
         self.inventory_client = ClaudeInventory(config=config_dir or None)
@@ -321,6 +322,7 @@ class LocalApp:
             source=update_source, demo=demo or self._injected_command)
         self.update_warning = None
         self.retry_chat_cleanup()
+        self.retry_archived_cleanup()
 
     def _install_app_update(self, version, package_bytes, sha256, *, cancel=None, launcher_bytes=None):
         from .update_install import stage_and_launch
@@ -406,9 +408,10 @@ class LocalApp:
                 raise ValueError(self.history.warning)
             self._check_session_capacity()
             sid = record['id']
-            if sid in self.sessions:
+            if sid in self.sessions or sid in self.session_visibility.pending:
                 raise ValueError('같은 세션의 업무 기록이 이미 존재합니다. 기존 업무를 확인해 주세요.')
-            item = {key: record[key] for key in ('id', 'sessionId', 'title', 'workspace', 'created', 'updated', 'messages')}
+            item = {key: record[key] for key in ('id', 'sessionId', 'title', 'workspace', 'created', 'updated')}
+            item['messages'] = [dict(row, entryId=secrets.token_hex(16)) for row in record['messages']]
             item['lastActivityAt'] = time.time()
             if Path(item['workspace']).absolute().is_relative_to(self.chat_spaces.root):
                 raise ValueError('앱이 관리하는 일반 대화는 일반 대화 목록에서 이어 주세요. 업무로 가져오지 않습니다.')
@@ -672,10 +675,11 @@ class LocalApp:
                     previous_updated = item['updated']
                     previous_activity = last_activity_at(item)
                     previous_context = item.pop('contextUsage', None)
+                    previous_compaction = item.pop('contextCompaction', None)
                     for index, row in enumerate(original):
                         if id(row) in legacy_resolved:
                             item['messages'][index]['_syncContentHash'] = legacy_resolved[id(row)][0]
-                    item['messages'].extend(additions)
+                    item['messages'].extend(dict(row, entryId=secrets.token_hex(16)) for row in additions)
                     item['updated'] = time.time()
                     item['lastActivityAt'] = item['updated']
                     try:
@@ -686,6 +690,8 @@ class LocalApp:
                         item['lastActivityAt'] = previous_activity
                         if previous_context is not None:
                             item['contextUsage'] = previous_context
+                        if previous_compaction is not None:
+                            item['contextCompaction'] = previous_compaction
                         raise
                 # Release the per-task admission reservation before exposing
                 # the result; its returned connection status must not remain
@@ -718,6 +724,8 @@ class LocalApp:
     def _load(self):
         self.workspace_preferences = WorkspacePreferences(self.state)
         self.history = HistoryStore(self.state)
+        from .message_library import MessageLibrary
+        self.message_library = MessageLibrary(self.state)
         self._history_access = {}
         approvals = {}
         for item in self.history.load(lazy=True):
@@ -981,27 +989,41 @@ class LocalApp:
                     raise
             return {'id': sid, **self._background_public(item)}
 
-    def claim_context_notice(self, sid):
-        """Only one visible client may present this task's context suggestion."""
+    def claim_context_notice(self, sid, *, critical=None, run_id=None):
+        """Show each level once until the native context is cleared or compressed."""
+        from .context_usage import normalize_snapshot
         with self.lock:
             self._require_running()
             item = self.require_work(sid)
-            usage = item.get('contextUsage') or {}
-            used, limit = usage.get('usedTokens'), usage.get('windowTokens')
-            if (item.get('contextNoticeShown') is True or item.get('state') not in {'idle', 'done'}
-                    or item.get('requests') or item.get('_runTimer') or item.get('pendingRunId')
-                    or type(used) is not int or type(limit) is not int or limit <= 0
-                    or used * 100 <= limit * 60):
-                return {'show': False, 'contextNoticeShown': item.get('contextNoticeShown') is True}
+            shown = item.get('contextNoticeShown') is True
+            if item.get('contextCriticalNoticeShown') is True:
+                return {'show': False, 'contextNoticeShown': True, 'contextCriticalNoticeShown': True}
+            declined = {'show': False, 'contextNoticeShown': shown}
+            usage = normalize_snapshot(item.get('contextUsage'))
+            if (not usage or item.get('state') not in {'idle', 'done'} or item.get('choice')
+                    or item.get('requests') or item.get('_runTimer') or item.get('pendingRunId')):
+                return declined
+            used, limit = usage['usedTokens'], usage['windowTokens']
+            # Compare the raw ratio. Rounding to 90% can be premature. A late
+            # claim for an older run or a different level must not mark this one.
+            high = used * 100 >= limit * 90
+            if (used * 100 <= limit * 60 or (shown and not high)
+                    or (critical is not None and (critical != high or run_id != item.get('lastRunId')))):
+                return declined
             if self.history.warning:
                 raise ValueError(self.history.warning)
             item['contextNoticeShown'] = True
+            if high:
+                item['contextCriticalNoticeShown'] = True
             try:
                 self.save(sid)
             except (OSError, ValueError):
-                item.pop('contextNoticeShown', None)
+                if not shown:
+                    item.pop('contextNoticeShown', None)
+                item.pop('contextCriticalNoticeShown', None)
                 raise
-            return {'show': True, 'contextNoticeShown': True}
+            return {'show': True, 'contextNoticeShown': True,
+                    **({'contextCriticalNoticeShown': True} if high else {})}
 
     def require_work(self, sid):
         item = self.get(sid)
@@ -1057,9 +1079,13 @@ class LocalApp:
             item = self.require_work(sid)
             return workspace_recovery.status(self, item) | recovery_handoff.availability(self, item)
 
-    def preview_recovery_handoff(self, sid):
+    def preview_recovery_handoff(self, sid, *, refresh=False, request_id=None):
         from . import recovery_handoff
-        return recovery_handoff.preview(self, sid)
+        return recovery_handoff.preview(self, sid, refresh=refresh, request_id=request_id)
+
+    def cancel_recovery_handoff(self, sid, request_id):
+        from . import recovery_handoff
+        return recovery_handoff.cancel_preview(self, sid, request_id)
 
     def commit_recovery_handoff(self, sid, confirmation_token):
         from . import recovery_handoff
@@ -1116,27 +1142,25 @@ class LocalApp:
 
     @contextmanager
     def chat_io(self, sid):
-        """Deletion closes admission and waits for only this chat's file I/O."""
+        """Track admitted file I/O so neither work nor chat cleanup can race it."""
         event = threading.Event()
         with self.lock:
             item = self.get(sid)
-            tracked = item.get('kind') == 'chat'
-            if tracked:
-                self._chat_io.setdefault(sid, set()).add(event)
+            self._chat_io.setdefault(sid, set()).add(event)
         try:
             yield item
         finally:
-            if tracked:
-                with self.lock:
-                    self._chat_io.get(sid, set()).discard(event)
-                    if not self._chat_io.get(sid):
-                        self._chat_io.pop(sid, None)
-                    event.set()
+            with self.lock:
+                self._chat_io.get(sid, set()).discard(event)
+                if not self._chat_io.get(sid):
+                    self._chat_io.pop(sid, None)
+                event.set()
 
     def _cleanup_chat(self, sid):
         # All paths derive from validated IDs and owned stores, not request paths.
         self.attachment_store.delete_session(sid)
         self.drafts.delete_session(sid)
+        self.message_library.delete_session(sid)
         self.desktop.delete_session(sid)
         with self.progress_logs.lock:
             for suffix in ('.sqlite3', '.sqlite3-wal', '.sqlite3-shm', '.sqlite3-journal'):
@@ -1171,7 +1195,7 @@ class LocalApp:
             else:
                 item = self.get(sid)
                 if item.get('kind') != 'chat':
-                    raise ValueError('업무는 목록에서만 제거할 수 있습니다. 원본 폴더를 삭제하지 않습니다.')
+                    raise ValueError('업무는 목록에서 보관한 다음 보관한 업무에서 삭제해 주세요.')
                 if self.history.warning or self.chat_spaces.warning:
                     raise ValueError(self.history.warning or self.chat_spaces.warning)
                 self.chat_spaces.validate(sid, item['workspace'])
@@ -1307,9 +1331,11 @@ class LocalApp:
                if item.get('_displayError') and item.get('_displayFailure') and item.get('state') == 'error' else {}),
             'resultReceipt': normalize_result_receipt(item.get('resultReceipt')),
             'contextUsage': item.get('contextUsage'),
+            **({'contextCompacted': True} if current_compaction(item) else {}),
             'pendingRunId': item.get('pendingRunId'),
             'contextNoticeShown': item.get('contextNoticeShown') is True,
-            **({'handoff': {key: item['handoff'][key] for key in ('sourceTaskId', 'sourceTitle', 'summary', 'source') if key in item['handoff']}}
+            'contextCriticalNoticeShown': item.get('contextCriticalNoticeShown') is True,
+            **({'handoff': {key: item['handoff'][key] for key in ('sourceTaskId', 'sourceTitle', 'summary', 'source', 'summaryMethod') if key in item['handoff']}}
                if item.get('handoff') else {}),
             'runStartedAt': self._run_started_at(item),
             **self._work_title_metadata(item),
@@ -1327,10 +1353,7 @@ class LocalApp:
                             and not item.get('_connecting') and not item.get('_modelUpdating')
                             and (item.get('runActivity') or {}).get('runId') == item.get('lastRunId') else None),
             "requests": list(item.get("requests", {}).values())}
-        if item.get('handoff') or any('_syncContentHash' in row or '_handoffPromptDigest' in row for row in item['messages']):
-            # This digest is private reconciliation metadata, not UI content.
-            result['messages'] = [{key:value for key,value in row.items() if key not in ('_syncContentHash', '_handoffPromptDigest')}
-                                  for row in item['messages']]
+        result['messages'] = self.message_library.public_messages(item['id'], item['messages'])
         connection = dict(item['connection']) if isinstance(item.get('connection'), dict) else None
         bridge = item.get('bridge')
         result['stopState'] = self.stop_state(item)
@@ -1478,6 +1501,7 @@ class LocalApp:
 
     def attachment_references(self):
         """Caller holds app.lock. Do not hydrate old conversation bodies."""
+        from .bookmark_references import copy_paths
         paths = self.drafts.reference_paths()
         for item in self.sessions.values():
             paths.update(item.get('attachments', []))
@@ -1489,11 +1513,13 @@ class LocalApp:
             for kind in ('queue', 'schedules'):
                 for row in self.dispatch.queue.data[kind]:
                     paths.update(row.get('attachments', []))
+                    paths.update(copy_paths(row.get('text')))
         for state in (self.upgrade.restore, self.upgrade.pending):
             if state:
                 for kind in ('drafts', 'stashes'):
                     for row in (state.get('snapshot') or {}).get(kind, []):
                         paths.update(row.get('attachments', []))
+                        paths.update(copy_paths(row.get('text')))
         if self.upgrade.warning:
             raise ValueError('이전 초안 보관을 확인하지 못해 첨부 정리를 보류했어요.')
         return paths
@@ -1890,6 +1916,7 @@ class LocalApp:
                 raise ValueError(self.session_visibility.warning)
             needle = unicodedata.normalize('NFC', query.strip()).casefold()
             rows = [item for sid, item in self.sessions.items() if self.session_visibility.contains(sid)
+                    and sid not in self.session_visibility.pending and item.get('kind', 'work') == 'work'
                     and (not needle or needle in unicodedata.normalize('NFC',
                          item['title'] + '\n' + item['workspace']).casefold())]
             rows.sort(key=lambda item: (-item.get('updated', item['created']), item['id']))
@@ -1914,6 +1941,138 @@ class LocalApp:
             item['trusted'] = self.workspace_preferences.approved(item['workspace'])
             self._validate_remembered_trust(item)
             return {'ok': True, 'restored': True, 'session': self.public(item)}
+
+    def _check_archived_delete(self, sid):
+        """Check under app.lock. Never close or stop a connection to make deletion possible."""
+        visibility = self.session_visibility
+        if self.history.warning or visibility.warning:
+            raise ValueError(self.history.warning or visibility.warning)
+        if (not isinstance(sid, str) or sid not in self.sessions or not visibility.contains(sid)
+                or sid in visibility.pending or sid in self.chat_spaces.pending
+                or self.sessions[sid].get('kind', 'work') != 'work'):
+            raise ValueError('보관한 업무만 완전히 삭제할 수 있어요. 목록을 다시 확인해 주세요.')
+        item = self.get(sid, _internal=True)
+        if (item.get('kind', 'work') != 'work' or item.get('runtimeProfile', 'work') != 'work'
+                or item.get('bridge') is not None or item.get('state') not in ('idle', 'done', 'error', 'stopped')
+                or any(item.get(key) for key in ('_deleting', '_removingFromList', '_connecting', '_restarting',
+                    '_modelUpdating', '_permissionUpdating', '_dispatchClaim', '_choiceAnswerClaim',
+                    '_observationPending', '_idleReleasing', '_capacityReservation', 'pendingRunId',
+                    'requests', 'choice', '_runTimer'))
+                or (item.get('verification') or {}).get('state') in {'checking', 'needs-review'}
+                or sid in self._handoff_jobs or self._chat_io.get(sid)
+                or any(task.get('state') == 'running' for task in (item.get('backgroundTaskState') or {}).get('tasks', []))):
+            raise ValueError('진행 중인 작업이나 확인할 요청이 있어요. 목록에 복원해서 확인한 뒤 삭제해 주세요.')
+        self.dispatch.require_deletable(sid)
+
+    def _remove_archived_index(self, sid):
+        # The deletion intent is durable before the index is changed. Do not
+        # unlink a body until the index has actually been committed without it.
+        if (sid not in self.session_visibility.pending or self.history.warning or sid in self.chat_spaces.pending
+                or self.sessions.get(sid, {}).get('kind', 'work') != 'work'):
+            raise ValueError('삭제할 업무 기록을 확인하지 못했어요.')
+        self.sessions.pop(sid, None)
+        self._history_access.pop(sid, None)
+        self._external_sync_probe_cache.pop(sid, None)
+        for key, row in list(self._recovery_handoff_previews.items()):
+            if row['sourceTaskId'] == sid:
+                self._recovery_handoff_previews.pop(key)
+        self.save(sid)
+
+    def _delete_archived_attachments(self, sid):
+        with self.lock:
+            protected = self.upgrade.delete_session(sid)
+        store = self.attachment_store
+        if not store.has_session_copies(sid):
+            store.delete_session(sid)
+            return
+        # Work (unlike chat) can reuse an uploaded path. Check detached
+        # histories one at a time, without moving them into the active LRU.
+        with self.lock:
+            # A loaded task can leave the LRU during the scan.
+            protected.update(path for row in self.sessions.values() for msg in row.get('messages', [])
+                             for path in msg.get('files', []) if store.owner(path) == sid)
+            cold = [{key: row[key] for key in ('id', 'kind', 'runtimeProfile') if key in row}
+                    for row in self.sessions.values() if row.get('_historyUnloaded') and row.get('kind') != 'chat']
+        for other in cold:
+            try:
+                body = self.history.read_body(other)
+            except FileNotFoundError:
+                with self.lock:
+                    if other['id'] in self.sessions:
+                        raise
+                continue
+            except (KeyError, TypeError, AttributeError, RecursionError) as exc:
+                raise ValueError('다른 업무의 첨부 기록을 확인하지 못해 정리를 보류했어요.') from exc
+            protected.update(path for msg in body['messages'] for path in msg.get('files', [])
+                             if store.owner(path) == sid)
+        with self.lock:
+            protected.update(self.attachment_references())
+            store.delete_session(sid, protected_paths=protected)
+
+    def _cleanup_archived_session(self, sid):
+        # Do not acquire the bookmark writer under app.lock (opposite order
+        # during a bookmark change). Every step can run again after interruption.
+        self.project_previews.close_owner(sid)
+        self.dispatch.delete_session(sid)
+        self.extension_tasks.delete_session(sid)
+        self.workspace_preferences.delete_session(sid)
+        self.drafts.delete_session(sid, home='home:work')
+        self.message_library.delete_session(sid)
+        self.desktop.delete_session(sid)
+        self.progress_logs.delete_session(sid)
+        self.file_diffs.delete_session(sid)
+        self.result_file_access.discard(sid)
+        self._delete_archived_attachments(sid)
+        safe(self.state / 'history-sessions' / (sid + '.json')).unlink(missing_ok=True)
+        with self.lock:
+            self.session_order.delete_session(sid)
+            if self.session_groups.warning:
+                raise ValueError(self.session_groups.warning)
+            if self.session_groups.group_for(sid) is not None:
+                self.session_groups.change({'action': 'move', 'id': sid, 'groupId': None}, {sid})
+            self.session_visibility.finish_delete(sid)
+
+    def delete_archived_session(self, sid, confirmed=False):
+        if confirmed is not True:
+            raise ValueError('보관한 업무의 완전 삭제 안내를 확인해 주세요.')
+        committed = False
+        try:
+            with self.lock:
+                self._check_archived_delete(sid)
+                self.session_visibility.begin_delete(sid)
+                committed = True
+                self._remove_archived_index(sid)
+            self._cleanup_archived_session(sid)
+        except (OSError, ValueError):
+            if not committed:
+                raise
+            return {'ok': True, 'deletedId': sid, 'cleanupPending': True,
+                    'message': '업무를 삭제했어요. 남은 기록은 다음 앱 실행 때 다시 정리합니다.'}
+        return {'ok': True, 'deletedId': sid, 'cleanupPending': False}
+
+    def retry_archived_cleanup(self):
+        if self.session_visibility.warning or self.history.warning:
+            return
+        deadline = time.monotonic() + .5
+        pending = list(self.session_visibility.pending)
+        # One locked file must not starve the same records on every launch.
+        for sid in secrets.SystemRandom().sample(pending, min(20, len(pending))):
+            if time.monotonic() > deadline:
+                break
+            try:
+                with self.lock:
+                    # A crash may leave either the old index, an orphaned body,
+                    # or neither. Never purge a foreign or malformed body.
+                    path = safe(self.state / 'history-sessions' / (sid + '.json'))
+                    if path.exists():
+                        self.history.read_body({'id': sid, 'kind': 'work', 'runtimeProfile': 'work'})
+                    elif sid in self.sessions and not self.history.migrate:
+                        continue
+                    self.dispatch.require_deletable(sid)
+                    self._remove_archived_index(sid)
+                self._cleanup_archived_session(sid)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                continue
 
     def hide_session(self, sid, confirmed=False):
         """Remove a list entry only after proving no work would be orphaned."""
@@ -2254,6 +2413,8 @@ class LocalApp:
             reset_display(item)
             self.history.complete_folder_metadata(self.sessions.values(), item['workspace'])
             assign_fork_title(item, self.sessions.values())
+            for message in item['messages']:
+                message['entryId'] = secrets.token_hex(16)
             item.update(titleSource='branch', titleRevision=0)
             item['lastActivityAt'] = item['created']
             self.sessions[item['id']] = item
@@ -2295,7 +2456,7 @@ class LocalApp:
         return item
 
     def continue_work(self, sid):
-        from . import task_handoff
+        from . import recovery_handoff, task_handoff
         from .workspace_preferences import ORDINARY_MODES
         with self.lock:
             parent = self._handoff_source(sid)
@@ -2304,36 +2465,87 @@ class LocalApp:
             command, info = list(self.command), self.info
             config_root = runtime_context(command)['configRoot']
             model = task_handoff.summary_model(parent)
+        config_path = Path(config_root).resolve()
         stamp = task_handoff.source_stamp(config_root, native, folder_path)
         child_id = task_handoff.continuation_id(sid, native, last_run, stamp)
         def still_current():
             item = self._handoff_source(sid)
             if (item is not parent or item.get('lastRunId') != last_run or item.get('sessionId') != native
-                    or workspace_folder(item) != folder_path or self.command != command):
+                    or workspace_folder(item) != folder_path or self.command != command
+                    or task_handoff.summary_model(item) != model
+                    or Path(runtime_context(command)['configRoot']).resolve() != config_path):
                 raise ValueError('원래 업무가 변경되었어요. 최신 내용을 확인한 뒤 다시 이어가 주세요.')
         with self.lock:
             still_current()
+            if child_id in self.session_visibility.pending:
+                raise ValueError('이전 인계 업무의 삭제가 끝난 뒤 다시 시도해 주세요.')
             if child_id in self.sessions:
                 child = self.get(child_id)
-                if child.get('handoff', {}).get('sourceTaskId') != sid:
-                    raise ValueError('이어서 진행할 업무를 다시 확인해 주세요.')
-                return {'ok': True, 'session': self.public(child)}
+                # A derived task can now be reconnected independently. Its ID
+                # still identifies the source snapshot, not its current folder.
+                note = task_handoff.normalize_handoff(child.get('handoff'))
+                if note['sourceTaskId'] != sid or note.get('source') or Path(note['configRoot']) != config_path:
+                    raise ValueError('이전에 이어간 업무의 출처나 Claude 설정 폴더가 달라요. 기존 업무를 확인해 주세요.')
+                if Path(child['workspace']) != folder_path:
+                    raise ValueError('이전에 이어간 업무의 폴더가 달라요. 업무 목록에서 위치를 확인해 주세요.'
+                                     f"\n원본 폴더  {folder_path}\n연결된 폴더  {child['workspace']}")
+                return {'ok': True, 'reused': True, 'session': self.public(child)}
             self._check_session_capacity()
             if sid in self._handoff_jobs:
                 raise ValueError('이 업무의 인계문을 정리하고 있어요. 잠시 기다려 주세요.')
             if len(self._handoff_jobs) >= 2:
                 raise ValueError('다른 업무의 인계문을 정리하고 있어요. 잠시 뒤 이어가 주세요.')
             cancel = self._handoff_jobs[sid] = threading.Event()
-        try:
-            summary = task_handoff.summarize(command, info, folder_path, native, model, cancel)
+
+        def check_job():
+            if cancel.is_set() or self._handoff_jobs.get(sid) is not cancel:
+                raise task_handoff.SummaryError('cancelled', '인계문 정리를 취소했습니다. 기존 대화는 유지됩니다.')
+            still_current()
+
+        def check_transcript():
             if task_handoff.source_stamp(config_root, native, folder_path) != stamp:
                 raise ValueError('정리하는 동안 원래 대화가 변경되었어요. 최신 내용으로 다시 이어가 주세요.')
+
+        try:
+            deadline = time.monotonic() + task_handoff.TOTAL_TIMEOUT
+            previous_failures = []
+            history_rows = None
+            for retry in (False, True):
+                try:
+                    params = {'retry': True, 'deadline': deadline} if retry else {}
+                    summary = task_handoff.summarize(command, info, folder_path, native, model, cancel, **params)
+                    break
+                except task_handoff.SummaryError as exc:
+                    if exc.reason not in {'format', 'resume', 'context', 'execution'}:
+                        raise
+                    previous_failures.append(exc.reason)
+                    check_transcript()
+                    with self.lock:
+                        check_job()
+                        if exc.reason == 'format' and not retry:
+                            continue
+                        history_rows = recovery_handoff.current_conversation(parent)
+                    if not history_rows:
+                        raise
+                # Keep CLI failures and raw responses out of the next model request.
+                text = recovery_handoff.current_summary_input(history_rows)
+                try:
+                    summary = task_handoff.summarize_history(
+                        command, info, folder_path, text, model, cancel, str(config_path),
+                        same_folder=True, deadline=deadline)
+                except task_handoff.SummaryError as exc:
+                    raise task_handoff.SummaryError(exc.reason, '앱 기록으로도 요약하지 못했어요. ' + str(exc)) from None
+                break
+            check_transcript()
             with self.lock:
-                still_current()
+                check_job()
+                if history_rows is not None and recovery_handoff.current_conversation(parent) != history_rows:
+                    raise ValueError('정리하는 동안 앱 대화 기록이 변경되었어요. 다시 이어가 주세요.')
                 self._check_session_capacity()
                 now = time.time()
                 note = task_handoff.normalize_handoff(dict(sourceTaskId=sid, sourceTitle=parent['title'], summary=summary,
-                                                          configRoot=str(Path(config_root).resolve())))
+                                                          configRoot=str(config_path),
+                                                          **({'summaryMethod': 'history-summary'} if history_rows is not None else {})))
                 child = dict(id=child_id, kind='work', runtimeProfile='work', workspace=str(folder_path),
                              title=self.unique_title(parent['title'][:92] + ' (이어서)'), titleSource='manual', titleRevision=0,
                              created=now, updated=now, lastActivityAt=now, pinned=False, trusted=parent['trusted'],
@@ -2357,10 +2569,11 @@ class LocalApp:
                 except (OSError, ValueError):
                     self.sessions.pop(child_id, None)
                     raise
-                return {'ok': True, 'session': self.public(child)}
+                return {'ok': True, 'session': self.public(child), 'summaryPreviousFailures': previous_failures}
         finally:
             with self.lock:
-                self._handoff_jobs.pop(sid, None)
+                if self._handoff_jobs.get(sid) is cancel:
+                    self._handoff_jobs.pop(sid, None)
 
     def _resume_options(self, item):
         if 'workspaceRecovery' in item:
@@ -3163,9 +3376,7 @@ class LocalApp:
                         or getattr(bridge, '_tool_activity_run_id', None) != item['lastRunId'])):
                 return
             run_id = item['lastRunId']
-            tracked = item.get('kind') == 'chat'
-            if tracked:
-                self._chat_io.setdefault(sid, set()).add(io_done)
+            self._chat_io.setdefault(sid, set()).add(io_done)
         try:
             # Prime committed metadata outside app.lock even for the first row.
             self.progress_logs.metadata(sid)
@@ -3184,12 +3395,11 @@ class LocalApp:
                                        'data': {'runId': run_id, 'progress': metadata}})
                 trim_events(item)
         finally:
-            if tracked:
-                with self.lock:
-                    self._chat_io.get(sid, set()).discard(io_done)
-                    if not self._chat_io.get(sid):
-                        self._chat_io.pop(sid, None)
-                    io_done.set()
+            with self.lock:
+                self._chat_io.get(sid, set()).discard(io_done)
+                if not self._chat_io.get(sid):
+                    self._chat_io.pop(sid, None)
+                io_done.set()
 
     def progress_page(self, sid, **filters):
         # As with attachment reads, deletion waits for this chat's I/O only.
@@ -3217,9 +3427,16 @@ class LocalApp:
                 and (bridge is None or item.get('bridge') is bridge and not item.get('_idleReleasing')))
 
     @staticmethod
+    def _reset_context_notices(item):
+        item.pop('contextNoticeShown', None)
+        item.pop('contextCriticalNoticeShown', None)
+
+    @staticmethod
     def _retire_conversation_context(item):
         """Keep UI records/profile while retiring cleared native context."""
+        LocalApp._reset_context_notices(item)
         item.pop('contextUsage', None)
+        item.pop('contextCompaction', None)
         handoff = item.get('handoff')
         if (isinstance(handoff, dict) and handoff.get('configRoot')
                 and not item.get('importedConfigRoot')):
@@ -3303,6 +3520,21 @@ class LocalApp:
                 # correlation. Missing identity must not inherit lastRunId.
                 data = dict(data, runId=safe_run_id(data.get('runId')), backgroundReply=True,
                             createdAt=time.time())
+            if kind == 'context_usage':
+                # Late replies cannot change a new turn, model, session or retired child.
+                from .context_usage import normalize_snapshot
+                if (not isinstance(data, dict) or item.get('kind') != 'work' or item.get('state') != 'done'
+                        or not data.get('runId') or item.get('lastRunId') != data['runId']
+                        or not data.get('sessionId') or item.get('sessionId') != data['sessionId']
+                        or item.get('_modelUpdating') or item.get('pendingRunId')):
+                    return
+                previous = normalize_snapshot(item.get('contextUsage'))
+                current = normalize_snapshot(data.get('contextUsage'))
+                if (not previous or not current or previous['usedTokens'] != current['usedTokens']
+                        or previous['windowTokens'] != current.get('modelWindowTokens')):
+                    return
+                item['contextUsage'] = current
+                data = dict(runId=item['lastRunId'], sessionId=item['sessionId'], contextUsage=current)
             if kind in {'commands_changed', 'conversation_reset'}:
                 if (not isinstance(data, dict) or not item.get('sessionId')
                         or data.get('sessionId') != item['sessionId']):
@@ -3399,7 +3631,8 @@ class LocalApp:
                 if data is None:
                     return
             if kind in {"assistant", "background_assistant"}:
-                item["messages"].append({"role": "assistant", "text": str(data["text"])[:100000],
+                data = dict(data, entryId=secrets.token_hex(16))
+                item["messages"].append({"role": "assistant", "text": str(data["text"])[:100000], 'entryId': data['entryId'],
                     'runId': data.get('runId') if kind == 'background_assistant' else item.get('lastRunId'),
                     'createdAt': data['createdAt'], **({'backgroundReply': True} if kind == 'background_assistant' else {})})
                 removed = item["messages"][:-150]
@@ -3438,6 +3671,7 @@ class LocalApp:
                 item["state"] = data["state"]
                 if data['state'] in {'starting', 'running', 'stopped'}:
                     item.pop('contextUsage', None)
+                    item.pop('contextCompaction', None)
                 if data["state"] == "stopped":
                     item["requests"].clear()
                     item.pop('choice', None)
@@ -3454,6 +3688,8 @@ class LocalApp:
             elif kind == "connected":
                 item.pop('contextUsage', None)
                 item["connection"] = data
+                if item.get('sessionId') != data.get('sessionId'):
+                    item.pop('contextCompaction', None)
                 item["sessionId"] = data.get("sessionId")
                 item['modelOverride'] = data.get('modelOverride')
                 item['permissionModeOverride'] = data.get('permissionModeOverride')
@@ -3496,6 +3732,7 @@ class LocalApp:
                         item['sessionId'] = data['sessionId']
                     self.save(sid)
                     return
+                native = item.get('sessionId')
                 item["sessionId"] = data.get("sessionId")
                 item["state"] = "done"
                 seed_run = item.pop('_handoffSeedRun', None)
@@ -3507,12 +3744,24 @@ class LocalApp:
                            if item.get('kind', 'work') == 'work' and item['sessionId'] else None)
                 item['contextUsage'] = context
                 data['contextUsage'] = context
+                # Only a matching native boundary plus the successful terminal
+                # event can confirm compression. Never infer it from user text.
+                item.pop('contextCompaction', None)
+                run = item.get('lastRunId')
+                if (data.pop('contextCompacted', None) is True
+                        and data.get('runId', run) == run and data.get('lastRunId', run) == run):
+                    marker = current_compaction(item, {'runId': run, 'sessionId': native})
+                    if marker:
+                        self._reset_context_notices(item)
+                        item['contextCompaction'] = marker
+                        data['contextCompacted'] = True
                 if item.get('branch') and item['sessionId'] == item['branch']['childSessionId']:
                     item['branch']['status'] = 'active'
                     data['branch'] = dict(item['branch'])
                 item['verification'] = data.get('verification')
             elif kind == "error":
                 item.pop('contextUsage', None)
+                item.pop('contextCompaction', None)
                 item["state"] = "error"
                 item["requests"].clear()
                 item.pop('choice', None)
@@ -3572,7 +3821,7 @@ class LocalApp:
                 # Completion/read metadata belongs in the lazy navigation index
                 # as well as the body; ordinary progress still uses batched I/O.
                 self.save(sid)
-            elif kind in {'execution', 'tool_activity', 'background_tasks'}:
+            elif kind in {'execution', 'tool_activity', 'background_tasks', 'context_usage'}:
                 self._save_progress_history(sid)
             elif kind in {"assistant", "background_assistant", "connected", "commands_changed", "conversation_reset", "result", "error", "model_changed", 'choice', 'permission_mode_changed'} or terminal:
                 self.save(sid)
@@ -3711,7 +3960,11 @@ class LocalApp:
             # Persist protection only for an admitted, validated request, before
             # preparing a child or changing conversation/choice state. A failed
             # manifest write must leave no empty CLI occupying a connection slot.
-            self.attachment_store.mark_used(paths)
+            if not chat and '〔책갈피 참고〕\n' in text:
+                from .bookmark_references import checked_copies
+                self.attachment_store.mark_used(paths + checked_copies(self, sid, text))
+            else:
+                self.attachment_store.mark_used(paths)
             if not chat and trusted is True:
                 self._approve_workspace(current)
             restore = (not self.demo and bool(current.get('_sessionControls') or current.get('_idleRestoreControls') or current.get('_idleReleased') or self._needs_default_permission(current))
@@ -3794,13 +4047,15 @@ class LocalApp:
                 item.pop('_choiceSourceKey', None)
                 item.pop('verification', None)
                 item.pop('contextUsage', None)
+                item.pop('contextCompaction', None)
                 item["trusted"] = True
                 item["attachments"] = list(dict.fromkeys(item.get("attachments", []) + paths))
                 if chat and not item['messages'] and re.fullmatch(r'새 (?:업무|대화)(?: \((?:[2-9]|[1-9][0-9]+)\))?', item['title']):
                     item["title"] = self.unique_title(text.strip().splitlines()[0][:35], sid)
                 if not chat and item.get('titleSource') == 'default' and not item['messages']:
                     item['_pendingWorkTitleRun'] = run_id
-                item["messages"].append({"role": "user", "text": text.strip(), "files": paths})
+                user_entry_id = secrets.token_hex(16)
+                item["messages"].append({"role": "user", "text": text.strip(), "files": paths, "entryId": user_entry_id})
                 if chat:
                     item['messages'][-1]['attachmentReads'] = notices
                     item['attachmentReads'] = notices
@@ -3839,7 +4094,7 @@ class LocalApp:
                         item['_handoffSeedRun'] = run_id
                 self.save(sid)
                 if _dispatch_claim is not None:
-                    self.emit(sid, 'queued_user', {'text': text.strip(), 'files': paths, 'requestId': _dispatch_claim})
+                    self.emit(sid, 'queued_user', {'text': text.strip(), 'files': paths, 'requestId': _dispatch_claim, 'entryId': user_entry_id})
                 if self.demo:
                     if chat:
                         self.emit(sid, 'connected', {'model': '화면 체험 · AI 미호출', 'skills': [], 'tools': [], 'mcp': []})
@@ -3861,6 +4116,7 @@ class LocalApp:
                     failure['diagnostic'] = send_error.diagnostic
                 self.emit(sid, 'error', failure, _origin=(item, run_id))
                 raise send_error
+            return user_entry_id
         finally:
             if start_ticket:
                 with self.lock:
@@ -4633,6 +4889,14 @@ class Handler(BaseHTTPRequestHandler):
                       "/conversation-nav.js": ("conversation-nav.js", "text/javascript; charset=utf-8"),
                       "/background-tasks.js": ("background-tasks.js", "text/javascript; charset=utf-8"),
                       "/background-receipts.js": ("background-receipts.js", "text/javascript; charset=utf-8"),
+                      "/bookmark-picker.js": ("bookmark-picker.js", "text/javascript; charset=utf-8"),
+                      "/bookmark-picker.css": ("bookmark-picker.css", "text/css; charset=utf-8"),
+                      "/bookmark-references.js": ("bookmark-references.js", "text/javascript; charset=utf-8"),
+                      "/bookmark-references.css": ("bookmark-references.css", "text/css; charset=utf-8"),
+                      "/message-search.js": ("message-search.js", "text/javascript; charset=utf-8"),
+                      "/message-search.css": ("message-search.css", "text/css; charset=utf-8"),
+                      "/message-targets.js": ("message-targets.js", "text/javascript; charset=utf-8"),
+                      "/message-targets.css": ("message-targets.css", "text/css; charset=utf-8"),
                       "/workspace-recovery.js": ("workspace-recovery.js", "text/javascript; charset=utf-8"),
                       "/workspace-recovery.css": ("workspace-recovery.css", "text/css; charset=utf-8"),
                       "/background-tasks.css": ("background-tasks.css", "text/css; charset=utf-8"),
@@ -4792,7 +5056,7 @@ class Handler(BaseHTTPRequestHandler):
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
             read_only = route in {'/api/ui-health', '/api/completions', '/api/browse-paths', '/api/attention/bind',
                                   '/api/attachments/prepare', '/api/drafts', '/api/session/result-read', '/api/session/background-read',
-                                  '/api/session/context-notice'}
+                                  '/api/session/context-notice', '/api/message-search', '/api/bookmarks', '/api/bookmark/preview'}
             read_only = read_only or route == '/api/notifications' and data.get('action') in {'view', 'read', 'open'}
             read_only = read_only or route == '/api/session/import-status'
             read_only = read_only or route == '/api/table-reference' and data.get('action') in {'review', 'check'}
@@ -4884,6 +5148,20 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch_post(self, route, data):
         app = self.server.app
         sid = data.get("id")
+        if route in ('/api/message-search', '/api/bookmarks'):
+            page = app.message_library.page(app, data, saved=route == '/api/bookmarks',
+                                            disconnected=self._wait_for_event_disconnect)
+            if page is not None:
+                return self.reply(page)
+            return
+        if route == '/api/bookmark/prepare-files':
+            from .bookmark_references import prepare_files
+            return self.reply(prepare_files(app, data))
+        if route == '/api/bookmark/preview':
+            from .bookmark_references import preview
+            return self.reply(preview(app, data))
+        if route == '/api/bookmark':
+            return self.reply(app.message_library.change(app, data))
         if route == '/api/project-preview/open':
             if set(data) != {'id', 'path'}:
                 raise ValueError('웹으로 볼 파일을 다시 선택해 주세요.')
@@ -4960,6 +5238,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('첨부 정리 요청을 확인해 주세요.')
             with app.lock:
                 return self.reply(app.attachment_store.cleanup(app.attachment_references()))
+        if route == '/api/sessions/delete':
+            if set(data) != {'id', 'confirmed'}:
+                raise ValueError('완전히 삭제할 업무를 확인해 주세요.')
+            return self.reply(app.delete_archived_session(sid, data['confirmed']))
         if route == '/api/sessions/restore':
             if set(data) != {'id'}:
                 raise ValueError('복원할 업무를 확인해 주세요.')
@@ -5038,9 +5320,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('업무 폴더 복구 요청의 항목을 확인해 주세요.')
             return self.reply(app.check_workspace_recovery(sid, data['expectedWorkspace'], data['action'], data.get('workspace')))
         if route == '/api/session/recovery-handoff-preview':
-            if set(data) != {'id'}:
+            if ('id' not in data or set(data) - {'id', 'requestId', 'refresh'}
+                    or 'requestId' in data and data['requestId'] is None):
                 raise ValueError('인계할 업무를 다시 선택해 주세요.')
-            return self.reply(app.preview_recovery_handoff(sid))
+            return self.reply(app.preview_recovery_handoff(sid, refresh=data.get('refresh', False),
+                                                          request_id=data.get('requestId')))
+        if route == '/api/session/recovery-handoff-cancel':
+            if set(data) != {'id', 'requestId'}:
+                raise ValueError('취소할 인계문을 다시 확인해 주세요.')
+            return self.reply(app.cancel_recovery_handoff(sid, data['requestId']))
         if route == '/api/session/recovery-handoff':
             if set(data) != {'id', 'confirmationToken'}:
                 raise ValueError('인계 내용을 확인한 뒤 새 대화를 시작해 주세요.')
@@ -5050,9 +5338,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('업무 폴더 복구 요청의 항목을 확인해 주세요.')
             return self.reply(app.recover_workspace(sid, data['expectedWorkspace'], data['action'], data.get('workspace'), data.get('confirmationToken'), trusted=data.get('trusted', False)))
         if route == '/api/session/context-notice':
-            if set(data) != {'id'}:
+            if set(data) == {'id'}:
+                return self.reply(app.claim_context_notice(sid))
+            run_id = data.get('runId')
+            if (set(data) != {'id', 'critical', 'runId'} or type(data['critical']) is not bool
+                    or run_id is not None and (not isinstance(run_id, str) or not 0 < len(run_id) <= 64)):
                 raise ValueError('컨텍스트 안내를 표시할 업무를 확인해 주세요.')
-            return self.reply(app.claim_context_notice(sid))
+            return self.reply(app.claim_context_notice(sid, critical=data['critical'], run_id=run_id))
         if route == '/api/session/result-read':
             if set(data) != {'id', 'revision'}:
                 raise ValueError('확인한 결과 요청의 항목을 확인해 주세요.')
@@ -5185,7 +5477,9 @@ class Handler(BaseHTTPRequestHandler):
             app.trust_workspace(sid)
             return self.reply({'ok': True})
         if route == "/api/send":
-            app.send(sid, data.get("text"), data.get("attachments", []), data.get("trusted"), _offer_replacement=True, _replacement_token=data.get("replacementToken"))
+            entry = app.send(sid, data.get("text"), data.get("attachments", []), data.get("trusted"),
+                             _offer_replacement=True, _replacement_token=data.get("replacementToken"))
+            return self.reply({"ok": True, "entryId": entry})
         elif route == "/api/respond":
             app.respond(sid, data.get("requestId"), data.get("allow"), data.get("answers"), data.get('permissionChoiceId'))
         elif route == '/api/permission-mode':

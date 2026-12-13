@@ -47,6 +47,11 @@ expected.update({'local_app/web/conversation-nav.js', 'local_app/web/conversatio
 expected.update({'local_app/background_tasks.py', 'local_app/web/background-tasks.js', 'local_app/web/background-receipts.js',
                  'local_app/web/background-tasks.css', 'local_app/web/session-tooltip.js', 'local_app/web/session-tooltip.css'})
 expected.add('local_app/layout_preferences.py')
+expected.update({'local_app/message_library.py', 'local_app/web/message-targets.js', 'local_app/web/message-targets.css',
+                 'local_app/web/message-search.js', 'local_app/web/message-search.css'})
+expected.update({'local_app/bookmark_files.py', 'local_app/bookmark_html.py', 'local_app/bookmark_links.py', 'local_app/bookmark_references.py',
+                 'local_app/web/bookmark-picker.js', 'local_app/web/bookmark-picker.css',
+                 'local_app/web/bookmark-references.js', 'local_app/web/bookmark-references.css'})
 expected.update({'local_app/workspace_recovery.py', 'local_app/recovery_handoff.py', 'local_app/web/workspace-recovery.js',
                  'local_app/web/workspace-recovery.css'})
 expected.update({'local_app/extensions.py', 'local_app/extension_install.py', 'local_app/extension_open_client.py', 'local_app/web/extensions.js', 'local_app/web/extensions.css', 'local_app/web/extension-import.js'})

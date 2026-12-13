@@ -12,8 +12,15 @@
 .archived-task strong{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
 .archived-task small{font-size:10px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
 .archived-task button{flex:none;font-size:11px;min-height:36px;padding:7px 11px;border-radius:10px}
+.archived-task .archived-task-delete{display:grid;place-items:center;width:36px;height:36px;padding:0;margin-left:-6px;color:var(--muted)}
+.archived-task .archived-task-delete:is(:hover,:focus-visible):not(:disabled){color:var(--theme-danger,#ae3544);background:var(--theme-danger-tint,#ffedef)}
+#action-dialog.archived-task-delete-confirm .dialog-symbol{color:var(--theme-danger,#ae3544);background:var(--theme-danger-tint,#ffedef)}
+#action-dialog.archived-task-delete-confirm .dialog-symbol .icon{display:none}
+#action-dialog.archived-task-delete-confirm .dialog-symbol::after{content:"";width:21px;height:21px}
+#action-dialog.archived-task-delete-confirm #action-confirm.danger-button{color:#fff;background:#b93848;border-color:#b93848}
+#action-dialog.archived-task-delete-confirm #action-confirm.danger-button:hover{background:#a52f3d;border-color:#a52f3d}
 .archived-tasks-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:12px;flex:none}
 .archived-tasks-footer>small{font-size:10px;line-height:1.7;color:var(--muted)}
 .archived-tasks-footer>div{display:flex;gap:7px;flex:none}
 .archived-tasks-footer button{font-size:11px;min-height:34px;padding:6px 12px}
-@media(max-width:560px){.archived-tasks-dialog{padding:18px;max-height:calc(100dvh - 24px)}.archived-task{align-items:flex-start;padding:11px}.archived-tasks-footer{align-items:flex-start}.archived-task button{max-width:76px;white-space:normal}}
+@media(max-width:560px){.archived-tasks-dialog{padding:18px;max-height:calc(100dvh - 24px)}.archived-task{display:grid;grid-template-columns:1fr auto;gap:8px;padding:11px}.archived-task>div{grid-column:1/-1}.archived-task .quiet-button{justify-self:end}.archived-task .archived-task-delete{margin-left:0}.archived-tasks-footer{align-items:flex-start}.archived-task button{white-space:nowrap}}

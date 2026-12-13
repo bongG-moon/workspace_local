@@ -73,7 +73,7 @@ async function switchMode(mode){
   saveDraft();modeViews[currentMode]={selected:active?.id||null,search:$("session-search").value,taskSearch:$("task-search").value};
   // Clear the old view before changing its home-draft namespace.
   showHome();currentMode=mode;syncTaskOperations();$("session-search").value=modeViews[mode].search;$("task-search").value=modeViews[mode].taskSearch;
-  restoreDraft(homeDraftKey());globalThis.WorkspaceDraftPersistence?.changed(homeDraftKey());persistMode();updateModeNavigation();taskHeader();renderSessions();renderConnection(null);setStatus("idle");
+  restoreDraft(homeDraftKey());globalThis.WorkspaceDraftPersistence?.viewed?.(homeDraftKey());persistMode();updateModeNavigation();taskHeader();renderSessions();renderConnection(null);setStatus("idle");
   const selected=modeViews[mode].selected;
   if(selected&&sessions.some(row=>row.id===selected&&sessionKind(row)===mode)){try{await selectSession(selected);}catch(e){toast(e.message);}}
   $("prompt").focus({preventScroll:true});
@@ -234,11 +234,24 @@ function toast(text){
   toast.timer=setTimeout(()=>notice.classList.add("is-dismissing"),2820);
   toast.hideTimer=setTimeout(()=>notice.hidden=true,3000);
 }
-function confirmAction({title,message,confirmLabel="확인",cancelLabel="취소",danger=false,returnFocus=document.activeElement}){
+function confirmWorkspaceExit(){
+  const busy=sessions.some(row=>busyStates.has(row.state)||row.state==="stopping")||busyStates.has(active?.state)||active?.choice;
+  return confirmAction({
+    title:busy?"작업 중인 내용이 있습니다. 그래도 종료할까요?":"앱을 완전히 종료할까요?",
+    message:busy?"작성 중인 초안을 저장한 뒤\n진행 중인 작업과 승인 대기, 연결을 모두 종료합니다."
+      :"작성 중인 초안을 저장한 뒤\n진행 중인 작업과 연결을 종료합니다.",
+    confirmLabel:"완전 종료", exit:true
+  });
+}
+function confirmAction({title,message,confirmLabel="확인",cancelLabel="취소",danger=false,archiveDelete=false,exit=false,returnFocus=document.activeElement}){
   // A second click cannot reuse an approval for a different action.
   if(pendingConfirmation)return Promise.resolve(false);
   const dialog=$("action-dialog");
+  dialog.classList.toggle("archived-task-delete-confirm",archiveDelete);
+  dialog.classList.toggle("exit-confirm",exit);
+  dialog.querySelector(".dialog-symbol use")?.setAttribute("href",exit?"#i-power":"#i-check");
   $("action-title").textContent=title;$("action-message").textContent=message;
+  if(exit)$("action-message").append(el("span","저장된 대화와 파일은 유지됩니다.\n앱이 꺼져 있는 동안 예약은 실행되지 않습니다.","exit-note"));
   $("action-confirm").textContent=confirmLabel;$("action-confirm").classList.toggle("danger-button",danger);
   $("action-cancel").textContent=cancelLabel;
   dialog.returnValue="";
@@ -343,14 +356,21 @@ function setStatus(state,label,runId){
   const stopping=stopState()==="stopping"||stopRequests.has(active?.id),stopFailed=stopState()==="failed";
   if(stopping){state="stopping";label=stopRequests.get(active?.id)?.disconnect?"업무 연결을 종료하고 있어요. 작성 중인 내용은 유지됩니다":statusLabels.stopping;}else if(stopFailed){state="error";label="작업 중지 확인이 필요해요";}
   if(active)active.state=state;globalThis.WorkspaceSessionImport?.render();const busy=!appClosed&&(busyStates.has(state)||stopping),running=!appClosed&&(state==="starting"||state==="running"||stopping);
+  const compacting=contextCompacting();
+  if(compacting)label="대화 내용을 압축하고 있어요…";
+  else if((state==="done"||state==="idle")&&!label&&active?.sessionId&&!active.pendingRunId){
+    const compact=compactRequests.get(active);
+    if(compact?.sessionId===active.sessionId&&compact.runId===active.lastRunId)label=compact.resultLabel;
+  }
   if(busy){sessionSyncAvailability=null;const note=$("session-sync-note");if(note.dataset.kind==="probe")note.hidden=true;}
   globalThis.WorkspaceProductivityActions?.update();
   $("status-text").textContent=appClosed?shutdownLabel():label||(isGeneralChat()?({idle:"궁금한 점을 물어보세요",starting:"대화를 준비하고 있어요",running:"답변을 작성하고 있어요",done:"답변을 마쳤어요",stopped:"답변을 중지했어요. 같은 대화에서 이어갈 수 있어요"}[state]||statusLabels[state]):statusLabels[state])||"진행 상태를 확인하고 있어요";$("status").classList.toggle("busy",running);$("status").dataset.state=appClosed?"stopped":state;globalThis.WorkspaceToolActivity?.statusChanged(state,$("status-text").textContent,runId);
   globalThis.WorkspaceProgressView?.currentRun(runId||active?.lastRunId);
   const choosing=!!choiceSubmission&&choiceSubmission.sessionId===active?.id,dispatching=!!globalThis.WorkspaceWorkflow?.isSubmitting();
   $("send").hidden=false;$("send").disabled=(busy&&isGeneralChat())||stopping||stopFailed||!!globalThis.WorkspaceWorkflow?.isSubmitting()||!!globalThis.WorkspaceAttachments?.isUploading()||sending||!!choiceSubmission||modelChanging||permissionChanging||active?.connection?.permissionModeChangePending===true||effortChanging||connectionPreparing||connectionRestarting()||!!boot.error||appClosed;$("stop").hidden=!busy;$("stop").disabled=stopping||connectionRestarting()||appClosed;for(const card of $("requests").children)card.inert=stopBlocked()||connectionRestarting()||appClosed;$("task-title").disabled=!active||busy||appClosed;$("task-pin").disabled=!active||appClosed;
-  if(active&&taskOperations.get(active.id)?.has("session-sync"))$("send").disabled=true;
+  if(compacting||(active&&taskOperations.get(active.id)?.has("session-sync")))$("send").disabled=true;
   $("prompt").readOnly=sending||choosing||dispatching||appClosed;$("attach").disabled=sending||choosing||attachmentPicking||appClosed;
+  globalThis.WorkspaceBookmarkReferences?.sync();
   if(sending||choosing||appClosed)globalThis.WorkspaceComposer?.close();
   syncElapsed(busy,runId);if(active){const row=sessions.find(s=>s.id===active.id);if(row&&row.state!==state){row.state=state;renderSessions();}}updateModelControls();updatePermissionControls();renderWorkspaceChoice();renderVerification();globalThis.WorkspaceInlineControls?.render();globalThis.WorkspaceWorkflow?.render();
   updateRestartControls();renderStopFeedback();renderRequestRecovery();renderSessionSync();
@@ -619,9 +639,21 @@ function listSessionRow(item,container,existing,formats){
     else button.replaceChildren(title,meta,state);
     button.title=chat?item.title:`${item.title}\n${item.workspace}\n${dateLabel}`;
   }else{
-    const meta=el("span",null,"session-meta");meta.append(el("span",status),el("time",dateLabel));
-    button.replaceChildren(el("span",item.pinned?(chat?"고정한 대화":"고정한 업무"):(chat?"대화":"업무"),"session-kicker"),title,el("span",chat?"일반 대화":item.workspace,"all-session-path"),meta);
-    button.title=chat?item.title:item.workspace;
+    const meta=el("span",null,"session-meta");
+    meta.dataset.state=item.state||"idle";
+    meta.append(el("time",dateLabel),el("span",status));
+    button.classList.toggle("all-chat",chat);
+    if(chat)button.replaceChildren(title,meta);
+    else{
+      // Clip the beginning of a long path without reordering its drive or punctuation.
+      const path=el("span",null,"all-session-path"),location=el("bdi",item.workspace);
+      location.dir="ltr";path.append(location);
+      button.replaceChildren(title,path,meta);
+    }
+    const details=[item.title,chat?null:item.workspace,status,dateLabel].filter(Boolean);
+    if(item.pinned)details.unshift(chat?"고정한 대화":"고정한 업무");
+    button.title=details.join("\n");
+    button.setAttribute("aria-label",details.join(", "));
   }
   let row=existing;
   if(!row){
@@ -749,9 +781,10 @@ function renderSessions(){
     }else homeRows.push(el("p",query?"검색어를 바꾸어 다시 찾아보세요.":"업무를 시작하면 최근 진행한 순서로 여기에 표시돼요.","empty-recents"));
   }
   reconcileRows($("home-recents"),homeRows);
-  $("tasks-open").hidden=!visibleSessions().length;updateModeNavigation();if($("tasks-dialog").open)renderAllSessions();globalThis.WorkspaceCapabilities?.contextChanged();
+  $("tasks-open").hidden=!visibleSessions().length;updateModeNavigation();globalThis.WorkspaceMessageSearch?.sync();if($("tasks-dialog").open)renderAllSessions();globalThis.WorkspaceCapabilities?.contextChanged();
 }
 function renderAllSessions(){
+  if(globalThis.WorkspaceMessageSearch?.showingResults())return;
   const query=$("task-search").value.trim().toLocaleLowerCase(),items=orderedSessions().filter(s=>sessionKind(s)===currentMode).filter(s=>(s.title+" "+s.workspace).toLocaleLowerCase().includes(query)||globalThis.WorkspaceSessionGroups?.matches(s,query));
   const rows=sessionRowsById("all-sessions");$("tasks-empty").hidden=!!items.length;
   const formats={};
@@ -883,6 +916,7 @@ function syncRequestRecords(){
   globalThis.WorkspaceRequestTiming?.sync();globalThis.WorkspaceBackgroundTasks?.sync();restoreRequestReadingAnchor(reading);
 }
 function messageObservedAt(article,message){
+  globalThis.WorkspaceMessageTargets?.mount(article,message);
   const time=message?.createdAt;
   if(typeof time==="number"&&Number.isFinite(time)&&time>0&&time<1e12)article.dataset.createdAt=String(time);
   globalThis.WorkspaceToolActivity?.messageRendered?.(article,message);
@@ -902,7 +936,7 @@ function mountMessage(message){
     existing.classList.remove("streaming");delete existing.dataset.streamText;delete existing.dataset.streamTruncated;
     if(message.runId)existing.dataset.runId=message.runId;streaming.delete(sk);messageTruncation(existing,truncated);messageObservedAt(existing,message);mountRequestRecord(existing);restoreRequestReadingAnchor(recordReading);return existing;
   }
-  const article=el("article",null,`message ${message.role}`),fileText=Array.isArray(message.files)?message.files.slice(0,12).map(basename).join(" · "):"";article.dataset.messageSize=String(text.length+fileText.length);const label=el("div",message.role==="user"?"나":"AX Workspace","message-label");if(message.backgroundReply||message.background)label.append(el("span","백그라운드 작업 결과","message-external-source"));if(message.source==="claude")label.append(el("span","다른 곳에서 이어 쓴 대화","message-external-source"));article.append(label);const body=el("div",null,"message-body");if(message.role!=="user" || !globalThis.WorkspaceRowDrafts?.renderSent?.(body,text))renderBoundedMessageText(body,text,message.role,messageOptions);article.append(body);if(fileText){if(globalThis.WorkspaceRichContent&&!message.pending)WorkspaceRichContent.files(article,message.files,{sessionId:active?.id,workspace:active?.workspace,...messageOptions});else article.append(el("div",fileText,"message-files"));}if(message.role==="user"){renderAttachmentReads(article,message.attachmentReads);article.dataset.navPreview=(text.slice(0,120).replace(/\s+/g," ").trim()||fileText||"첨부 자료 요청").slice(0,120);}article.dataset.runId=message.runId||"";messageTruncation(article,truncated);appendRequestMessage(article);mountRequestRecord(article);messageObservedAt(article,message);restoreRequestReadingAnchor(recordReading);return article;
+  const article=el("article",null,`message ${message.role}`),fileText=Array.isArray(message.files)?message.files.slice(0,12).map(basename).join(" · "):"";article.dataset.messageSize=String(text.length+fileText.length);const label=el("div",message.role==="user"?"나":"AX Workspace","message-label");if(message.backgroundReply||message.background)label.append(el("span","백그라운드 작업 결과","message-external-source"));if(message.source==="claude")label.append(el("span","다른 곳에서 이어 쓴 대화","message-external-source"));article.append(label);const body=el("div",null,"message-body");if(message.role!=="user" || !(globalThis.WorkspaceBookmarkReferences?.renderSent(body,text,messageOptions)||globalThis.WorkspaceRowDrafts?.renderSent?.(body,text)))renderBoundedMessageText(body,text,message.role,messageOptions);article.append(body);if(fileText){if(globalThis.WorkspaceRichContent&&!message.pending)WorkspaceRichContent.files(article,message.files,{sessionId:active?.id,workspace:active?.workspace,...messageOptions});else article.append(el("div",fileText,"message-files"));}if(message.role==="user"){renderAttachmentReads(article,message.attachmentReads);article.dataset.navPreview=(text.slice(0,120).replace(/\s+/g," ").trim()||fileText||"첨부 자료 요청").slice(0,120);}article.dataset.runId=message.runId||"";messageTruncation(article,truncated);appendRequestMessage(article);mountRequestRecord(article);messageObservedAt(article,message);restoreRequestReadingAnchor(recordReading);return article;
 }
 function renderMessage(message){
   const article=mountMessage(message);
@@ -915,6 +949,7 @@ function restoreSavedMessages(messages,acknowledged=-1,pending=null,afterMessage
   messages.forEach((message,index)=>{
     if(index===acknowledged){
       pending.dataset.recoveredConfirmed="true";pending.dataset.recoveredRunId=message.runId;pending.dataset.runId=message.runId;
+      globalThis.WorkspaceMessageTargets?.mount(pending,message);
       $("conversation").append(pending);mountRequestRecord(pending);article=pending;
     }else{
       // Recovery can interleave live fragments and completed messages. Those
@@ -1077,21 +1112,29 @@ async function submitWorkspaceChoice(answer,expectedKey){
     const response=await api("/api/choice",{id:sid,choiceId:view.choiceId,...answer});answeredChoices.add(view.key);
     if(active?.id===sid&&selectionGeneration===ticket){
       const message=[...(response.session?.messages||[])].reverse().find(item=>item.role==="user");
-      if(message&&anchor.dataset.recoveredConfirmed!=="true"){anchor.hidden=false;anchor.append(el("div","나","message-label"));const body=el("div",null,"message-body");renderText(body,message.text);anchor.append(body);anchor.dataset.navPreview=String(message.text||"선택한 답변").slice(0,120).replace(/\s+/g," ").trim();globalThis.WorkspaceConversationNav?.refresh();}else anchor.remove();
+      if(message&&anchor.dataset.recoveredConfirmed!=="true"){anchor.hidden=false;globalThis.WorkspaceMessageTargets?.mount(anchor,message);anchor.append(el("div","나","message-label"));const body=el("div",null,"message-body");renderText(body,message.text);anchor.append(body);anchor.dataset.navPreview=String(message.text||"선택한 답변").slice(0,120).replace(/\s+/g," ").trim();globalThis.WorkspaceConversationNav?.refresh();}else anchor.remove();
       if(active.choice?.id===view.choiceId)active.choice=null;renderWorkspaceChoice();
     }
   }catch(e){anchor.remove();if(active?.id===sid&&selectionGeneration===ticket)error(e.message);}
   finally{endTaskOperation(operation);if(active?.id===sid){setStatus(active.state);renderAttachments();}}
 }
-function composerText(){
-  const text=$("prompt").value;
-  return globalThis.WorkspaceRowDrafts?.compose?.(text) ?? text;
+function composerText(forDraft=false){
+  const input=$("prompt").value;
+  const text=globalThis.WorkspaceRowDrafts?.compose?.(input) ?? input;
+  return globalThis.WorkspaceBookmarkReferences?.compose(text,forDraft) ?? text;
 }
 function writeComposerText(text){
+  text=globalThis.WorkspaceBookmarkReferences?.restore(text) ?? text;
   $("prompt").value = globalThis.WorkspaceRowDrafts?.restore?.(text) ?? text;
 }
 function styleQuotedDraft(){const input=$("prompt");input.classList.toggle("with-row-citation",input.value.includes("〔표 인용 "));globalThis.WorkspaceRowDrafts?.syncNotice?.(input);}
-function saveDraft(){styleQuotedDraft();drafts.set(active?.id||homeDraftKey(),{text:composerText(),attachments:[...attachments]});}
+function saveDraft(){
+  styleQuotedDraft();
+  const id=active?.id||homeDraftKey(),text=composerText(true);
+  // An untouched placeholder during startup is not a request to clear the saved row.
+  if(!text&&!attachments.length&&!drafts.has(id)&&globalThis.WorkspaceDraftPersistence?.isReady?.()===false)return;
+  drafts.set(id,{text,attachments:[...attachments]});
+}
 function insertChatStarter(text){
   if(appClosed||!isGeneralChat()||active||globalThis.WorkspaceUpgrade?.isLocked())return false;
   const input=$("prompt"),previous=input.value,next=previous.trim()?`${previous}\n\n${text}`:text;
@@ -1138,18 +1181,22 @@ async function copyClaudeResumeCommand(){
 }
 $('session-id-copy').onclick=copyClaudeResumeCommand;
 function taskHeader(){
+  globalThis.WorkspaceBookmarkReferences?.sync();
   reconcileSessionTitle(active);
   globalThis.WorkspaceResultReceipts?.changed();renderSessionSync();
   // Keep the task mounted for background events; only its view is suspended.
   const catalog=secondaryViewOpen();
   $("session-id-copy").hidden=!active||catalog;
   $("task-view").hidden=!active||catalog;
+  globalThis.WorkspaceBackgroundReceipts?.changed();
   $("workspace-summary").hidden=catalog||isGeneralChat();
   $("open-workspace-folder").hidden=!active?.workspace||sessionKind(active)!=="work"||catalog;
   $("open-workspace-folder").disabled=!!boot.demo||appClosed;
   updateRestartControls();globalThis.WorkspaceSessionImport?.render();globalThis.WorkspaceProductivityActions?.update();$("chat-title").textContent=globalThis.WorkspaceExtensions?.isOpen?.()?globalThis.WorkspaceExtensions.title():globalThis.WorkspaceCapabilities?.isOpen()?"스킬과 기능":active?.title||(isGeneralChat()?"일반 대화":"업무 홈");$("chat-title").title=$("chat-title").textContent;$("task-title").hidden=$("task-pin").hidden=!active||catalog;$("task-pin").setAttribute("aria-pressed",String(!!active?.pinned));$("task-pin").setAttribute("aria-label",active?.pinned?"업무 고정 해제":"업무 고정");$("task-pin").title=$("task-pin").getAttribute("aria-label");$("workspace-summary").textContent=active?basename(active.workspace):"자료와 결과를 한곳에서 관리해요";$("workspace-summary").title=active?.workspace||"새 업무 공간 선택";$("folder-name").textContent=active?basename(active.workspace):"업무 공간";$("folder-name").title=$("folder-name").textContent;$("folder-path").textContent=active?.workspace||"시작할 때 새 공간을 만들거나 기존 폴더를 선택하세요.";$("home-button").setAttribute("aria-current",active||secondaryViewOpen()?"false":"page");document.querySelector(".app").classList.toggle("task-open",!!active);updateModeNavigation();}
 function setPendingSelection(request){
   pendingSelection=request;
+  if(request)globalThis.WorkspaceProductivityActions?.closeContextPanel?.();
+  globalThis.WorkspaceBackgroundReceipts?.changed();
   const status=$("selection-status"),item=request&&sessions.find(row=>row.id===request.id);
   status.textContent=request?(item?`‘${item.title}’ 여는 중…`:"대화를 여는 중…"):"";
   status.hidden=!request;
@@ -1181,7 +1228,7 @@ async function selectSession(id,{keepDraft=false,canActivate=null}={}){
   }
   if(pendingSelection===request)setPendingSelection(null);
   if(ticket!==selectionGeneration||appClosed)return false;
-  if((canActivate&&!canActivate())||hiddenSessionIds.has(id)||hidingSessionIds.has(id)){renderSessions();resumeCurrent();return false;}
+  if((canActivate&&!canActivate(item))||hiddenSessionIds.has(id)||hidingSessionIds.has(id)){renderSessions();resumeCurrent();return false;}
   const readingTop=active?.id===id?$("work-area").scrollTop:null;
   // Keep the current conversation, streaming buffers and controls intact
   // until the target is available. A removed inbox entry must not interrupt
@@ -1193,6 +1240,7 @@ async function selectSession(id,{keepDraft=false,canActivate=null}={}){
   globalThis.WorkspaceDraftPersistence?.resume(id);
   streaming.clear();globalThis.WorkspaceBackgroundTasks?.reconcile(item);active=item;currentMode=sessionKind(item);syncTaskOperations();modeViews[currentMode].selected=item.id;persistMode();updateModeNavigation();applyStopState(item);globalThis.WorkspaceRichContent?.reset(id);globalThis.WorkspaceExecutionView?.reset(id);globalThis.WorkspaceRequestTiming?.reset(id);globalThis.WorkspaceToolActivity?.reset(id);globalThis.WorkspaceBackgroundTasks?.reset(id);globalThis.WorkspaceProgressView?.reset(id,item.progress,item.lastRunId);if(readingTop!==null)globalThis.WorkspaceStream?.pause();started=null;restoreConnectionError(item);
   const pendingSend=taskOperations.get(id)?.get("send"),acknowledged=pendingUserMessageIndex(item,pendingSend?.pending,pendingSend);
+  restoreCompactRequest(item,pendingSend,acknowledged);
   if(pendingSend){pendingSend.viewOwner=item;pendingSend.messageIndex=item.messages.length;}
   globalThis.WorkspaceProgressView?.preserveReadingPositions?.();
   $("conversation").replaceChildren();$("requests").replaceChildren();renderedQueuedRequests.clear();
@@ -1200,9 +1248,9 @@ async function selectSession(id,{keepDraft=false,canActivate=null}={}){
   if(pendingSend?.pending&&acknowledged<0)$("conversation").append(pendingSend.pending);
   globalThis.WorkspaceExecutionView?.restore(active.executions,active.artifacts,active.observedChanges);globalThis.WorkspaceToolActivity?.restore(active.toolActivity,active.runActivity);globalThis.WorkspaceBackgroundTasks?.restore();globalThis.WorkspaceRequestTiming?.restore(active.messages);syncRequestRecords();(active.requests||[]).forEach(renderRequest);$("welcome").hidden=true;$("conversation").hidden=false;if(!active.handoff&&!active.messages.length&&!active.toolActivity?.length&&!pendingSend?.pending)$("conversation").append(el("p",isGeneralChat()?"대화가 준비됐어요. 질문하거나 자료를 첨부해 주세요.":"업무 공간이 준비됐어요. 자료를 선택하거나 바로 요청해 보세요.","conversation-empty"));
   if(readingTop!==null)$("work-area").scrollTop=readingTop;
-  globalThis.WorkspaceResultReceipts?.viewReady();taskHeader();startSessionSyncProbe();markViewTransition("task-view");if(!keepDraft)restoreDraft(id);globalThis.WorkspaceDraftPersistence?.changed(id);renderConnection(active.connection);setStatus(active.state);renderSessions();refreshInspector();globalThis.WorkspaceStream?.changed();globalThis.WorkspaceWorkflow?.refresh();revealRequest($("requests").children[0]);globalThis.WorkspaceDesktop?.viewed();pollController=new AbortController();poll(id,active.seq||0,pollController.signal);globalThis.WorkspaceRecovery?.selected();return true;
+  globalThis.WorkspaceResultReceipts?.viewReady();taskHeader();startSessionSyncProbe();markViewTransition("task-view");if(!keepDraft)restoreDraft(id);globalThis.WorkspaceDraftPersistence?.viewed?.(id);renderConnection(active.connection);setStatus(active.state);renderSessions();refreshInspector();globalThis.WorkspaceStream?.changed();globalThis.WorkspaceWorkflow?.refresh();revealRequest($("requests").children[0]);globalThis.WorkspaceDesktop?.viewed();pollController=new AbortController();poll(id,active.seq||0,pollController.signal);globalThis.WorkspaceRecovery?.selected();return true;
 }
-function showHome(clear=false){if(appClosed)return;globalThis.WorkspaceRecovery?.reset();if(pendingSelection){pendingSelection.controller.abort();setPendingSelection(null);}globalThis.WorkspaceRichContent?.reset();globalThis.WorkspaceExecutionView?.reset();globalThis.WorkspaceRequestTiming?.reset();globalThis.WorkspaceToolActivity?.reset();globalThis.WorkspaceBackgroundTasks?.reset();globalThis.WorkspaceProgressView?.reset();globalThis.WorkspaceCapabilities?.close();globalThis.WorkspaceExtensions?.close();globalThis.WorkspaceComposer?.contextChanged();globalThis.WorkspaceStream?.reset();globalThis.WorkspaceProductivityActions?.contextChanged();globalThis.WorkspaceWorkflow?.contextChanged();closePreview();saveDraft();selectionGeneration++;cancelFileRefreshes();if(pollController)pollController.abort();active=null;startSessionSyncProbe();syncTaskOperations();started=null;streaming.clear();if(clear)drafts.delete(homeDraftKey());restoreDraft(homeDraftKey());globalThis.WorkspaceDraftPersistence?.changed(homeDraftKey());$("welcome").hidden=false;$("conversation").hidden=true;$("requests").replaceChildren();$("files").replaceChildren();$("file-count").textContent="0";$("results-list").replaceChildren();$("result-count").textContent="0";$("empty-results").hidden=false;taskHeader();restoreConnectionError(null);setStatus("idle");renderConnection(null);renderSessions();markViewTransition("welcome");}
+function showHome(clear=false){if(appClosed)return;globalThis.WorkspaceRecovery?.reset();if(pendingSelection){pendingSelection.controller.abort();setPendingSelection(null);}globalThis.WorkspaceRichContent?.reset();globalThis.WorkspaceExecutionView?.reset();globalThis.WorkspaceRequestTiming?.reset();globalThis.WorkspaceToolActivity?.reset();globalThis.WorkspaceBackgroundTasks?.reset();globalThis.WorkspaceProgressView?.reset();globalThis.WorkspaceCapabilities?.close();globalThis.WorkspaceExtensions?.close();globalThis.WorkspaceComposer?.contextChanged();globalThis.WorkspaceStream?.reset();globalThis.WorkspaceProductivityActions?.contextChanged();globalThis.WorkspaceWorkflow?.contextChanged();closePreview();saveDraft();selectionGeneration++;cancelFileRefreshes();if(pollController)pollController.abort();active=null;startSessionSyncProbe();syncTaskOperations();started=null;streaming.clear();if(clear)drafts.delete(homeDraftKey());restoreDraft(homeDraftKey());globalThis.WorkspaceDraftPersistence?.viewed?.(homeDraftKey());$("welcome").hidden=false;$("conversation").hidden=true;$("requests").replaceChildren();$("files").replaceChildren();$("file-count").textContent="0";$("results-list").replaceChildren();$("result-count").textContent="0";$("empty-results").hidden=false;taskHeader();restoreConnectionError(null);setStatus("idle");renderConnection(null);renderSessions();markViewTransition("welcome");}
 function restoreEventSnapshot(next,id){
   if(!next||next.id!==id||active?.id!==id||!Array.isArray(next.messages)||!Array.isArray(next.requests)||!Number.isSafeInteger(next.seq))throw new Error("대화 화면의 복원 정보를 확인하지 못했어요. 업무를 다시 선택해 주세요.");
   const area=$("work-area"),conversation=$("conversation"),top=area.scrollTop;
@@ -1227,6 +1275,9 @@ function restoreEventSnapshot(next,id){
   globalThis.WorkspaceRichContent?.reset(id);globalThis.WorkspaceExecutionView?.reset(id);globalThis.WorkspaceRequestTiming?.reset(id);globalThis.WorkspaceToolActivity?.reset(id);globalThis.WorkspaceBackgroundTasks?.reset(id);
   globalThis.WorkspaceProgressView?.preserveReadingPositions?.();
   streaming.clear();globalThis.WorkspaceBackgroundTasks?.reconcile(next);Object.assign(active,next);applyStopState(next);conversation.replaceChildren();renderedQueuedRequests.clear();
+  // The optional confirmation must come from this snapshot, never from
+  // a property retained by Object.assign when a later reply omits it.
+  restoreCompactRequest(active,pendingSend,acknowledged,next.contextCompacted===true);
   const partials=Array.isArray(next.streams)?next.streams:[];
   delete active.streams; // The mounted stream owns this prefix after recovery.
   const renderPartials=index=>{for(const part of partials)if(part.afterMessage===index){
@@ -1310,6 +1361,17 @@ async function poll(id,after,signal){
 }
 function handleEvent(event){
   if(event.type==="background_result")return;
+  if(event.type==="context_usage"){
+    // Only refine the still-current completed response. A model change or
+    // another request can invalidate the initial reading before this arrives.
+    const d=event.data;
+    if(active?.state==="done"&&sessionKind(active)==="work"&&active.contextUsage&&
+       d?.contextUsage&&d.sessionId&&d.sessionId===active.sessionId&&d.runId&&d.runId===active.lastRunId){
+      active.contextUsage=d.contextUsage;
+      globalThis.WorkspaceProductivityActions?.update();
+    }
+    return;
+  }
   if(event.type==="background_assistant"){
     const data=event.data||{};if(!active)return;
     const messageKey=data.messageId?JSON.stringify([data.connectionGeneration||"",data.runId||"",data.messageId,data.index||0]):null;
@@ -1327,9 +1389,26 @@ function handleEvent(event){
   if(["commands_changed","conversation_reset"].includes(event.type)&&event.data?.sessionId!==active?.sessionId)return;
   const recordReading=requestReadingAnchor();
   const d=event.data,area=$("work-area"),nearBottom=!globalThis.WorkspaceStream&&area.scrollHeight-area.scrollTop-area.clientHeight<120,sid=active?.id;let newRequest=null;
-  if(event.type==="result") active.contextUsage=d.contextUsage||null;
+  if(event.type==="conversation_reset"||(event.type==="result"&&d.contextCompacted===true)){
+    active.contextNoticeShown=active.contextCriticalNoticeShown=false;
+    globalThis.WorkspaceProductivityActions?.resetContextNotices?.();
+  }
+  if(event.type==="result"){
+    active.contextUsage=d.contextUsage||null;
+    const compact=compactRequests.get(active);
+    // A successful CLI turn may still contain "No messages to compact".
+    // Only an observed boundary on this turn confirms actual compaction.
+    if(compact?.runId&&d.lastRunId&&compact.runId!==d.lastRunId)compactRequests.delete(active);
+    else if(compact&&!compact.resultLabel){
+      compact.runId=d.lastRunId||active.lastRunId;
+      compact.sessionId=d.sessionId||active.sessionId;
+      compact.resultLabel=d.contextCompacted===true?compactDoneLabel:"압축 요청이 끝났어요. 압축 결과를 확인해 주세요.";
+    }
+  }
   else if(event.type==="connected" || event.type==="conversation_reset" || event.type==="model_changed" || event.type==="error" ||
           (event.type==="status" && ["starting","stopped","error"].includes(d.state))) {
+    if(event.type==="error"||event.type==="conversation_reset"||(event.type==="status"&&d.state!=="starting"))
+      compactRequests.delete(active);
     active.contextUsage=null;
     if(event.type==="connected" || event.type==="model_changed") globalThis.WorkspaceProductivityActions?.update();
   }
@@ -1342,7 +1421,13 @@ function handleEvent(event){
     if(d?.id===sid && applySessionTitle(d,sessions.find(item=>item.id===sid)||active))renderSessions();
     return;
   }
-  if(["status","queued_user","request","request_closed"].includes(event.type))applyRunTiming(d);
+  if(["status","queued_user","request","request_closed"].includes(event.type)){
+    const compact=compactRequests.get(active);
+    if(event.type==="queued_user"||(compact&&d.runId&&(compact.resultLabel||(compact.runId&&compact.runId!==d.runId))))
+      compactRequests.delete(active);
+    else if(compact&&d.runId)compact.runId=d.runId;
+    applyRunTiming(d);
+  }
   if(["connected","connection_restart_finished","status","permission_mode_changed","control_restore_changed"].includes(event.type))applyPermissionNotices(d);
   if(["status","error","result"].includes(event.type)){
     // A result already on the wire cannot cancel an explicit stop intent.
@@ -1360,13 +1445,15 @@ function handleEvent(event){
   if(event.type==="run_activity"){globalThis.WorkspaceToolActivity?.runActivity(d);globalThis.WorkspaceStream?.changed();return;}
   if(event.type==="tool_activity"||event.type==="execution"||Array.isArray(d.toolActivity))globalThis.WorkspaceStream?.flush();
   if(Array.isArray(d.toolActivity))for(const record of d.toolActivity)globalThis.WorkspaceToolActivity?.render(record);
-  if(event.type==="queued_user"&&!renderedQueuedRequests.has(d.requestId)){if(d.requestId)renderedQueuedRequests.add(d.requestId);const message={role:"user",text:d.text,files:d.files||[],requestId:d.requestId,runId:d.runId};active.messages=active.messages||[];active.messages.push(message);$("conversation").querySelector(".conversation-empty")?.remove();renderMessage(message);}
+  if(event.type==="queued_user"&&!renderedQueuedRequests.has(d.requestId)){if(d.requestId)renderedQueuedRequests.add(d.requestId);const message={role:"user",text:d.text,files:d.files||[],requestId:d.requestId,runId:d.runId,entryId:d.entryId};active.messages=active.messages||[];active.messages.push(message);$("conversation").querySelector(".conversation-empty")?.remove();renderMessage(message);}
   if(["assistant","assistant_delta"].includes(event.type)){$("conversation").querySelector(".conversation-empty")?.remove();event.type==="assistant"?renderMessage({role:"assistant",...d}):renderDelta(d);}
   if(event.type==="status"){if(["stopped","error"].includes(d.state))globalThis.WorkspaceStream?.flush();if(d.state==="starting")active.verification=null;if(["stopped","error"].includes(d.state))active.choice=null;if(d.runId)active.lastRunId=d.runId;setStatus(d.state,d.label,d.runId);if(d.connection){active.connection=d.connection;if("modelOverride" in d.connection)active.modelOverride=d.connection.modelOverride;renderConnection(d.connection);}if(d.state==="stopped"){$("requests").replaceChildren();for(const node of streaming.values()){finishInterruptedBody(node.querySelector(".message-body"),node.dataset.streamText);node.classList.remove("streaming");node.append(el("small","중지 전까지 받은 내용","message-interrupted"));}streaming.clear();refreshInspector(true);}else if(d.state==="error")refreshInspector();}
   if(event.type==="connected"){
     // A CLI initialized event is live even on older runtimes that omitted this
     // field. An explicit false still wins during connection cleanup.
     active.connection={connected:true,...d};active.modelOverride=d.modelOverride||null;active.sessionId=d.sessionId;renderConnection(active.connection);globalThis.WorkspaceComposer?.connectionChanged();
+    const compact=compactRequests.get(active);
+    if(compact?.resultLabel&&compact.sessionId!==active.sessionId){compactRequests.delete(active);setStatus(active.state);}
   }
   if(event.type==="commands_changed"&&active.connection&&d.sessionId===active.sessionId&&Array.isArray(d.slashCommands)){
     active.connection.slashCommands=d.slashCommands;
@@ -1407,7 +1494,7 @@ function revealRequest(card){
 function sessionMetadata(item){reconcileSessionTitle(item);globalThis.WorkspaceBackgroundTasks?.reconcile(item);const metadata={kind:sessionKind(item),runtimeProfile:item.runtimeProfile,stopState:item.stopState,cleanupRetryable:item.cleanupRetryable,connectionStopped:item.connectionStopped,id:item.id,title:item.title,...(item.titleRevision!==undefined?{titleRevision:item.titleRevision}:{}),workspace:item.workspace,connectionState:item.connection?.connected?"live":item.connection?"last-seen":item.connectionState||"unavailable",created:item.created,updated:item.updated,...(item.lastActivityAt!==undefined?{lastActivityAt:item.lastActivityAt}:{}),pinned:item.pinned,state:item.state,artifactCount:item.artifactCount??item.artifacts?.length??0,resultReceipt:item.resultReceipt||null,...(Array.isArray(item.backgroundTasks)?{backgroundTasks:item.backgroundTasks,backgroundTasksRevision:item.backgroundTasksRevision,backgroundTasksMetadataOnly:item.backgroundTasksMetadataOnly===true,backgroundUnread:item.backgroundUnread}:{})};return globalThis.WorkspaceResultReceipts?.mergeSession(metadata)||metadata;}
 async function refreshSessionMeta(){if(!active)return;const id=active.id;try{const next=await api(`/api/session?id=${encodeURIComponent(id)}`);globalThis.WorkspaceBackgroundTasks?.applySession(next,{render:false});sessions=sessions.map(s=>s.id===id?sessionMetadata(next):s);if(active?.id===id){applyPermissionNotices(next);
       const operation=taskOperations.get(id)?.get("send"),index=pendingUserMessageIndex(next,operation?.pending,operation);
-      if(index>=0){const message=next.messages[index];operation.pending.dataset.runId=message.runId;operation.pending.dataset.recoveredRunId=message.runId;operation.message.runId=message.runId;mountRequestRecord(operation.pending);}
+      if(index>=0){const message=next.messages[index];operation.pending.dataset.runId=message.runId;operation.pending.dataset.recoveredRunId=message.runId;operation.message.runId=message.runId;globalThis.WorkspaceMessageTargets?.mount(operation.pending,message);mountRequestRecord(operation.pending);}
       globalThis.WorkspaceRequestTiming?.restore(next.messages);
       active.updated=next.updated;if(next.lastActivityAt!==undefined)active.lastActivityAt=next.lastActivityAt;active.artifactCount=next.artifactCount;active.title=next.title;active.titleRevision=next.titleRevision;if(isGeneralChat()){const latest=[...(next.messages||[])].reverse().find(row=>row.role==="user"),article=[...$("conversation").querySelectorAll(".message.user")].at(-1);if(article&&latest)renderAttachmentReads(article,latest.attachmentReads);}globalThis.WorkspaceProgressView?.metadata(next.progress);taskHeader();}renderSessions();}catch(e){toast(e.message);}}
 function approvalSummary(request){
@@ -1908,11 +1995,12 @@ function folderMode(){const managed=$("folder-mode-new").checked;$("folder-exist
 function chooseFolder(resume=false,{fresh=false}={}){if(appClosed)return;if(resume&&globalThis.WorkspaceRecovery?.needsRecovery()){void WorkspaceRecovery.open();return;}if(isGeneralChat())return ensureChatSession();folderContext={id:active?.id||null,generation:selectionGeneration,fresh};$("import-open").hidden=resume;$("folder-title").textContent=resume?"이전 업무 폴더에서 이어갈까요?":"새 업무를 시작해 볼까요?";$("folder-description").textContent=resume?"기존 대화와 폴더를 그대로 사용합니다. 이 폴더의 Claude 설정·후크·MCP 실행을 확인해 주세요.":"업무를 시작할 폴더를 고르세요.";$("folder-dialog").setAttribute("aria-label",resume?"기존 업무 폴더 확인":"새 업무 시작");$("confirm-folder-label").textContent=resume?"확인하고 이어가기":"업무 시작";folderChoiceGeneration++;$("confirm-folder").disabled=false;$("confirm-folder").setAttribute("aria-busy","false");managedRootChoice=null;$("folder-input").value=(!fresh&&active?.workspace)||boot.defaultWorkspace||"";clearFolderTrust();$("folder-form").dataset.resume=resume?"yes":"no";$("folder-form").dataset.afterTrust=resume&&globalThis.WorkspaceRecovery?.awaitingTrust()?"recovery":"";$("folder-input").readOnly=resume;$("browse-folder").disabled=resume;$("choose-managed").disabled=resume;$("folder-mode-new").disabled=$("folder-mode-existing").disabled=resume;$("folder-mode-new").checked=!resume;$("folder-mode-existing").checked=resume;$("task-name").value=resume?active.title:"";$("task-name").disabled=resume;folderMode();showDialog("folder-dialog");}
 async function submit(){
   if(pendingSelection)return;
-  if(active&&taskOperations.get(active.id)?.has("session-sync"))return;
+  if(contextCompacting()||(active&&taskOperations.get(active.id)?.has("session-sync")))return;
   if(sending||choiceSubmission||modelChanging||permissionChanging||active?.connection?.permissionModeChangePending===true||effortChanging||connectionPreparing||globalThis.WorkspaceConnectionRestart?.isCurrent()||globalThis.WorkspaceAttachments?.isUploading()||globalThis.WorkspaceWorkflow?.isSubmitting()||appClosed)return;
   if(globalThis.WorkspaceStop?.blocked()){saveDraft();toast(stopState()==="failed"?"중지 상태를 정리한 뒤 다시 보내 주세요. 작성한 요청은 유지됩니다.":"현재 작업의 중지가 끝난 뒤 다시 보내 주세요. 작성한 요청은 유지됩니다.");return;}
   if(!composerText().trim())return $("prompt").focus();
-  if(!isGeneralChat()&&/^\/(?:skills?|plugin|mcp)(?:\s|$)/u.test($("prompt").value.trim())){
+  if(globalThis.WorkspaceBookmarkReferences?.canSend()===false)return;
+  if(!isGeneralChat()&&/^\/(?:skills?|plugin|mcp)(?:\s|$)/i.test($("prompt").value.trim())){
     if(globalThis.WorkspaceCustomizations)await WorkspaceCustomizations.handleCommand($("prompt").value);
     else toast("설정 화면을 불러오지 못했어요. 작성한 명령은 유지됩니다.");
     return;
@@ -1931,30 +2019,84 @@ async function submit(){
     return;
   }
   if(!isGeneralChat()&&globalThis.WorkspaceComposer?.beforeSubmit()===false)return;
-  const owner=active,sid=active.id,ticket=selectionGeneration,stopRevision=globalThis.WorkspaceStop?.revision(active.id)||0,draftText=composerText(),text=draftText.trim(),files=[...attachments];
+  const draftText=composerText(true);
+  return sendRequest(composerText().trim(),[...attachments],draftText);
+}
+// Only live session views retain a compact indicator. A full snapshot can
+// rebuild an in-flight command without keeping a separate task history.
+const compactRequests=new WeakMap();
+const compactDoneLabel="대화 압축을 마쳤어요";
+function contextCompacting(){
+  const request=active&&compactRequests.get(active);
+  return !!request&&!request.resultLabel&&!appClosed&&["idle","done","starting","running"].includes(active.state);
+}
+function isCompactCommand(message){
+  return message?.role==="user"&&!message.files?.length&&/^\/compact(?:\s|$)/u.test(message.text);
+}
+function restoreCompactRequest(item,send,acknowledged,confirmed=item.contextCompacted===true){
+  // POST can be acknowledged while metadata refresh still owns the send
+  // operation. A newer snapshot already contains the authoritative run.
+  if(acknowledged<0&&send?.compact&&(!item.lastRunId||send.previousRunIds.has(item.lastRunId))){
+    compactRequests.set(item,send.compact);return;
+  }
+  compactRequests.delete(item);
+  if(isGeneralChat()||!item.lastRunId)return;
+  const completed=(item.state==="done"||item.state==="idle")&&!item.pendingRunId&&confirmed&&item.sessionId&&
+    (!item.connection?.sessionId||item.connection.sessionId===item.sessionId);
+  if(!completed&&!["starting","running"].includes(item.state))return;
+  const command=item.messages?.find(message=>message.role==="user"&&message.runId===item.lastRunId);
+  if(isCompactCommand(command))compactRequests.set(item,completed
+    ? {runId:item.lastRunId,sessionId:item.sessionId,resultLabel:compactDoneLabel}
+    : {runId:item.lastRunId});
+}
+function canCompactContext(){
+  return !!active?.sessionId&&!!active.contextUsage&&sessionKind(active)==="work"&&!isGeneralChat()&&
+    !secondaryViewOpen()&&!boot.demo&&!boot.error&&active.trusted===true&&active.branch?.status!=="pending"&&
+    (active.state==="done"||(active.state==="idle"&&!active.pendingRunId))&&!active.choice&&!$("requests").children.length&&
+    !pendingSelection&&!pendingConfirmation&&!quitting&&!connectionLocked()&&!controlRestoreState()&&
+    !contextCompacting()&&!taskOperations.has(active.id)&&!hidingSessionIds.has(active.id)&&
+    !attachmentPicking&&!globalThis.WorkspaceAttachments?.isUploading()&&!globalThis.WorkspaceWorkflow?.isSubmitting()&&
+    !globalThis.WorkspaceUpgrade?.isLocked()&&!globalThis.WorkspaceProductivityActions?.isContinuing?.(active.id);
+}
+function compactContext(){
+  if(!canCompactContext())return false;
+  return sendRequest("/compact",[],null);
+}
+async function sendRequest(text,files,draftText){
+  const owner=active,sid=active.id,ticket=selectionGeneration,stopRevision=globalThis.WorkspaceStop?.revision(active.id)||0;
   const operation=beginTaskOperation("send",sid),isSentDraft=draft=>!!draft&&draft.text===draftText&&JSON.stringify(draft.attachments||[])===JSON.stringify(files);
+  const message={role:"user",text,files};
+  if(!isGeneralChat()&&isCompactCommand(message)){
+    operation.compact={};
+    compactRequests.set(owner,operation.compact);
+  }else compactRequests.delete(owner);
   setStatus(active.state);renderAttachments();error("");
   $("conversation").querySelector(".conversation-empty")?.remove();
   const pending=renderMessage({role:"user",text,files,pending:true});pending.classList.add("pending");pending.dataset.previousRunId=active.lastRunId||"";pending.querySelector(".message-label").textContent="전송 중";globalThis.WorkspaceStream?.jump();
-  Object.assign(operation,{pending,message:{role:"user",text,files},viewOwner:owner,messageIndex:owner.messages?.length||0,
+  Object.assign(operation,{pending,message,viewOwner:owner,messageIndex:owner.messages?.length||0,
     previousRunIds:new Set([owner.lastRunId,...(owner.messages||[]).map(message=>message.runId)].filter(Boolean))});
   try{
-    await api("/api/send",{id:sid,text,attachments:files,trusted:active.trusted});
+    const submitted=await api("/api/send",{id:sid,text,attachments:files,trusted:active.trusted});
+    if(submitted?.entryId){operation.message.entryId=submitted.entryId;globalThis.WorkspaceMessageTargets?.mount(pending,operation.message);}
     const messageOwner=operation.viewOwner;messageOwner.messages=messageOwner.messages||[];
     if(pending.dataset.recoveredConfirmed!=="true")messageOwner.messages.splice(operation.messageIndex,0,operation.message);
     pending.classList.remove("pending");pending.querySelector(".message-label").textContent="나";if(active?.id===sid&&globalThis.WorkspaceRichContent&&files.length){pending.querySelector(".message-files")?.remove();WorkspaceRichContent.files(pending,files,{sessionId:sid,workspace:active.workspace});}
-    // Navigation, recovery or another input action may have saved a newer
-    // draft while this request was awaiting acknowledgement. Only consume the
-    // exact text and attachments that this operation submitted.
-    if(isSentDraft(drafts.get(sid)))drafts.delete(sid);
-    if(active?.id===sid){
-      if(isSentDraft({text:composerText(),attachments})){writeComposerText("");attachments=[];renderAttachments();globalThis.WorkspaceInputKeys?.reset();}
-      globalThis.WorkspaceShortcuts?.afterSend(sid);await refreshSessionMeta();
+    // Toolbar commands have no submitted draft, even if the user has
+    // typed exactly "/compact". Do not consume their files or shortcut stash.
+    if(draftText!==null){
+      if(isSentDraft(drafts.get(sid)))drafts.delete(sid);
+      if(active?.id===sid&&isSentDraft({text:composerText(true),attachments})){
+        writeComposerText("");attachments=[];renderAttachments();globalThis.WorkspaceInputKeys?.reset();
+      }
+      globalThis.WorkspaceShortcuts?.afterSend(sid);
     }
-    else globalThis.WorkspaceShortcuts?.afterSend(sid);
+    if(active?.id===sid)await refreshSessionMeta();
     // Keep the existing event cursor and streamed text. Re-selecting here could
     // discard partial messages received before the POST acknowledgement.
   }catch(e){
+    if(operation.compact&&!operation.compact.runId&&!operation.compact.resultLabel&&
+       pending.dataset.recoveredConfirmed!=="true"&&compactRequests.get(operation.viewOwner)===operation.compact)
+      compactRequests.delete(operation.viewOwner);
     if(pending.dataset.recoveredConfirmed==="true"){pending.classList.remove("pending");pending.querySelector(".message-label").textContent="나";}else pending.remove();
     if(globalThis.WorkspaceStop?.handleFailure(e,sid,stopRevision)){
       if(active?.id===sid&&selectionGeneration===ticket&&!appClosed)saveDraft();
@@ -2199,6 +2341,7 @@ function applyRestartSession(item){
   if(pollController)pollController.abort();
   globalThis.WorkspaceStream?.reset();globalThis.WorkspaceExecutionView?.reset(item.id);globalThis.WorkspaceRequestTiming?.reset(item.id);globalThis.WorkspaceToolActivity?.reset(item.id);globalThis.WorkspaceBackgroundTasks?.reset(item.id);
   streaming.clear();globalThis.WorkspaceBackgroundTasks?.reconcile(item);active=item;currentMode=sessionKind(item);syncTaskOperations();modeViews[currentMode].selected=item.id;persistMode();updateModeNavigation();applyStopState(item);started=null;choiceView=null;
+  restoreCompactRequest(item);
   globalThis.WorkspaceProgressView?.preserveReadingPositions?.();
   $("conversation").replaceChildren();$("requests").replaceChildren();renderedQueuedRequests.clear();
   restoreSavedMessages(item.messages||[]);
@@ -2490,7 +2633,7 @@ function confirmShutdownChallenge(confirmationId){
   nativeQuitConfirmation=confirmationId;
   void (async()=>{
     try{
-      const accepted=await confirmAction({title:sessions.some(row=>busyStates.has(row.state)||row.state==="stopping")||busyStates.has(active?.state)||active?.choice?"작업 중인 내용이 있습니다. 그래도 종료하시겠습니까?":"앱을 완전히 종료할까요?",message:"이 앱의 진행 중인 작업과 승인·답변 대기를 모두 중지하고 종료합니다. 이미 저장된 대화와 파일은 유지되며, 앱이 꺼져 있는 동안 예약은 실행되지 않습니다.",confirmLabel:"종료",danger:true});
+      const accepted=await confirmWorkspaceExit();
       if(accepted)await requestShutdown({confirmed:true,confirmationId});
       else await api("/api/quit",{confirmed:false,confirmationId});
     }catch(e){toast(e.code==="quit_confirmation_expired"?"종료 확인이 만료됐어요. 작업은 그대로입니다.":"종료 선택을 전달하지 못했어요. 앱 상태를 확인한 뒤 다시 시도해 주세요.");}
@@ -2509,7 +2652,7 @@ $("shutdown-retry").onclick=()=>shutdownState==="failed"?requestShutdown():check
 $("quit").onclick=async()=>{
   if(quitting||checkingShutdown||shutdownState==="closed")return;
   if(appClosed){if(shutdownState==="failed")await requestShutdown();return;}
-  if(!await confirmAction({title:sessions.some(row=>busyStates.has(row.state)||row.state==="stopping")||busyStates.has(active?.state)||active?.choice?"작업 중인 내용이 있습니다. 그래도 종료하시겠습니까?":"앱을 완전히 종료할까요?",message:"이 앱의 진행 중인 작업과 승인·답변 대기를 모두 중지하고 종료합니다. 이미 저장된 대화와 파일은 유지되며, 앱이 꺼져 있는 동안 예약은 실행되지 않습니다.",confirmLabel:"종료",danger:true}))return;
+  if(!await confirmWorkspaceExit())return;
   await requestShutdown({confirmed:true});
 };
 // A screen recovery carries only this tab's unsent drafts, never a request to execute.
@@ -2558,20 +2701,28 @@ async function restoreScreenRecovery(snapshot,{upgrade=false}={}){
     if(selected===false||active?.id!==id||selectionGeneration!==ticket)return {selectionChanged:true,conflicts:conflicts()};
     restoreDraft(id);return {conflicts:conflicts()};
   }
-  if(["chat","work"].includes(snapshot.mode)&&snapshot.mode!==currentMode){modeViews[snapshot.mode].selected=null;await switchMode(snapshot.mode);}
+  // A closing app may still show a read-only home draft for copying. Never
+  // display it in a live task's composer, including a newer pending selection.
+  if(active||pendingSelection)return {selectionChanged:true,conflicts:conflicts()};
+  if(["chat","work"].includes(snapshot.mode)&&snapshot.mode!==currentMode){
+    modeViews[snapshot.mode].selected=null;await switchMode(snapshot.mode);
+    if(active||pendingSelection||snapshot.mode!==currentMode)return {selectionChanged:true,conflicts:conflicts()};
+  }
   if(id&&!liveDraftIds.has(homeDraftKey())){const previous=drafts.get(id)||(upgrade&&snapshot.drafts.find(row=>row.id===id));if(previous)drafts.set(homeDraftKey(),{text:previous.text,attachments:[...previous.attachments]});}
   if(currentMode==="work"&&!drafts.has("home")&&drafts.has("home:work"))drafts.set("home",drafts.get("home:work"));
   restoreDraft(homeDraftKey());return {missingSession:!!id&&!exists,conflicts:conflicts()};
 }
 function addRecoveredDraft(row){
   if(appClosed||quitting||sending||choiceSubmission||globalThis.WorkspaceAttachments?.isUploading()||globalThis.WorkspaceUpgrade?.isLocked())throw new Error("현재 전송이나 전환이 끝난 뒤 초안을 복원해 주세요.");
-  const before=composerText(),combined=before&&row.text?before+"\n\n"+row.text:before||row.text;
+  const before=composerText(),recovered=globalThis.WorkspaceBookmarkReferences?.recovered(row.text) ?? row.text;
+  const combined=before&&recovered?before+"\n\n"+recovered:before||recovered;
   const seen=new Set(),paths=[...attachments,...row.attachments].filter(path=>{const key=path.replace(/\\/g,"/").toLowerCase();if(seen.has(key))return false;seen.add(key);return true;});
   const policy=isGeneralChat()?boot.chatAttachmentPolicy:boot.attachmentPolicy,max=policy?.maxAttachments||12;
   if(combined.length>($("prompt").maxLength>0?$("prompt").maxLength:32000)||paths.length>max)throw new Error("현재 입력과 합치면 글자 또는 첨부 개수 제한을 넘어요. 필요한 내용을 복사해 나누어 복원해 주세요.");
   writeComposerText(combined);attachments=paths;renderAttachments();saveDraft();
 }
 globalThis.WorkspaceDraftPersistence?.attach({api,notify:toast,selected:()=>active?.id||homeDraftKey(),
+  restoreCurrent:id=>{if(!appClosed&&!composerText()&&!attachments.length&&id===(active?.id||homeDraftKey()))restoreDraft(id);},
   stashes:()=>globalThis.WorkspaceShortcuts?.exportStashes()||[],
   restoreStashes:rows=>globalThis.WorkspaceShortcuts?.restoreStashes(rows,{includeArchived:true})});
 globalThis.WorkspaceRecovery?.mount({api,toast,showDialog,saveDraft,
@@ -2586,17 +2737,40 @@ globalThis.WorkspaceRecovery?.mount({api,toast,showDialog,saveDraft,
     saveDraft();
     if(!sessions.some(row=>row.id===item.id))sessions.unshift(item);
     renderSessions();
-    await selectSession(item.id);
+    const matches=target=>target?.id===item.id&&target.workspace===item.workspace&&target.trusted===true;
+    if(!await selectSession(item.id,{canActivate:matches}))throw Error("복구한 대화의 폴더를 다시 확인해 주세요.");
   }
 });
 globalThis.WorkspaceAttachmentStorage?.mount({api,toast,showDialog,isClosed:()=>appClosed});
-globalThis.WorkspaceArchivedTasks?.mount({api,toast,showDialog,isClosed:()=>appClosed,onRestore:async item=>{
+function forgetArchivedTask(id){
+  hiddenSessionIds.add(id);latestSessionTitles.delete(id);
+  globalThis.WorkspaceDraftPersistence?.forget(id);
+  globalThis.WorkspaceAttachments?.forgetSession(id);
+  globalThis.WorkspaceShortcuts?.forgetSession(id);
+  if(modeViews.work.selected===id){modeViews.work.selected=null;persistMode();}
+  // Removing a grouped task advances the server's group revision. A newer
+  // refresh or an edit that already finished takes precedence over this read.
+  const groups=boot.sessionGroups;
+  if(!appClosed&&groups?.assignments?.[id]){
+    void api("/api/session-groups").then(next=>{
+      if(!appClosed&&boot.sessionGroups===groups&&next.revision>groups.revision)boot.sessionGroups=next;
+    }).catch(()=>{}); // Group edits already refresh on a stale revision.
+  }
+}
+globalThis.WorkspaceArchivedTasks?.mount({api,toast,showDialog,confirmAction,isClosed:()=>appClosed,onDelete:forgetArchivedTask,onRestore:async item=>{
   const id=item.session?.id||item.id;
   hiddenSessionIds.delete(id);boot=await api("/api/bootstrap");sessions=boot.sessions;renderSessions();
   $("settings-dialog").close();await selectSession(id);
 }});
 globalThis.WorkspaceStartupHealth?.attach({
   report:record=>api("/api/ui-health",record),capture:captureScreenRecovery,restore:restoreScreenRecovery,
+  saveBeforeReload:async()=>{
+    const store=globalThis.WorkspaceDraftPersistence;
+    if(store){
+      saveDraft();await store.flush();
+      if(store.hasPending())throw Error("pending draft");
+    }
+  },
   canReload:()=>!hasTaskOperations()&&!restartingConnections.size&&!appClosed&&!quitting&&!sending&&!choiceSubmission&&!modelChanging&&!permissionChanging&&!effortChanging&&!connectionPreparing&&!connectionRestarting()&&!attachmentPicking&&!pendingConfirmation&&!globalThis.WorkspaceAttachments?.isUploading()&&!globalThis.WorkspaceWorkflow?.isSubmitting()
 });
 globalThis.WorkspaceUpgrade?.attach({
@@ -2692,12 +2866,15 @@ async function init(){try{
   if(shutdown){appClosed=true;shutdownState=shutdown;}
   sessions=boot.sessions;updateModeNavigation();$("demo-banner").hidden=!boot.demo;renderConnection(null);renderSessions();taskHeader();setPanel("sources");setStatus("idle");
   if(shutdown){enterShutdown(shutdown,boot.shutdownIssues);await globalThis.WorkspaceStartupHealth?.bootstrapReady();return;}
+  const startGeneration=selectionGeneration;
+  if(composerText()||attachments.length)saveDraft();
   const recovered=await globalThis.WorkspaceDraftPersistence?.load();
-  if(recovered?.untouched&&!active&&!$("prompt").value&&!attachments.length){
+  if(recovered?.untouched&&!active&&!pendingSelection&&!appClosed&&selectionGeneration===startGeneration){
     const selected=modeViews[currentMode].selected||(!["home","home:chat","home:work"].includes(recovered.selectedId)&&sessions.some(row=>row.id===recovered.selectedId&&sessionKind(row)===currentMode)?recovered.selectedId:null);
     if(selected&&sessions.some(row=>row.id===selected&&sessionKind(row)===currentMode)){
-      await selectSession(selected,{keepDraft:true});restoreDraft(selected);
-    }else {if(!drafts.has("home")&&drafts.has("home:work"))drafts.set("home",drafts.get("home:work"));restoreDraft(homeDraftKey());}
+      const opening=selectSession(selected,{keepDraft:true}),ticket=selectionGeneration;
+      if(await opening&&active?.id===selected&&ticket===selectionGeneration&&!appClosed)restoreDraft(selected);
+    }
   }
   void loadExtensions(boot.extensions);
   globalThis.WorkspaceLlmUsage?.start({api});globalThis.WorkspaceAttention?.start();if(boot.historyWarning)error(boot.historyWarning);if(boot.visibilityWarning)error(boot.visibilityWarning);if(boot.error)error(boot.error,null,null,boot.launchDiagnostic);await globalThis.WorkspaceStartupHealth?.bootstrapReady();await globalThis.WorkspaceUpgrade?.bootstrap(boot);globalThis.WorkspaceRegistration?.start(boot.appRegistration);globalThis.WorkspaceAppUpdates?.start(boot.appUpdate,boot.appUpdateWarning);

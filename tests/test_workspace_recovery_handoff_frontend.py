@@ -119,6 +119,34 @@ class RecoveryHandoffFrontendTests(unittest.TestCase):
           assert.equal(requests.filter(r=>r.path.includes('recovery-handoff')).length,0);
         ''')
 
+    def test_retry_sends_fresh_request_and_confirmed_child_is_only_reopened(self):
+        self.run_case(r'''
+          note.summaryMethod='app-excerpt';
+          await ui.openHandoff();const first=requests.at(-1).body;
+          assert.equal($('handoff-title').textContent,'기록으로 새 대화');
+          assert.match($('handoff-explainer').textContent,/새 대화를 준비/);
+          assert.equal(first.refresh,undefined);assert.match(first.requestId,/^[a-f0-9]{32}$/);
+          handler=async(path,body)=>path.endsWith('-preview')?
+            {...note,summary:'정리 완료',confirmationToken:'fresh',summaryMethod:'claude'}:{ok:true,session:child};
+          $('handoff-retry').onclick();$('handoff-retry').onclick();await settle();
+          const retry=requests.at(-1).body;assert.equal(retry.refresh,true);
+          assert.notEqual(first.requestId,retry.requestId);
+          assert.equal(requests.filter(r=>r.path.endsWith('-preview')).length,2);
+          assert.equal($('handoff-summary').textContent,'정리 완료');
+          await commit();assert.equal(requests.at(-1).body.confirmationToken,'fresh');
+          assert.equal(requests.filter(r=>r.path.endsWith('-cancel')).length,0);
+        ''')
+        self.run_case(r'''
+          handler=async path=>path.includes('workspace-status')?available:
+            path.endsWith('-preview')?{...note,reused:true}:{ok:true,reused:true,session:child};
+          await ui.openHandoff();assert.equal($('handoff-retry').hidden,true);
+          assert.equal($('handoff-title').textContent,'복구한 대화 이어가기');
+          assert.match($('handoff-explainer').textContent,/기존 대화/);
+          assert.doesNotMatch($('handoff-summary').attrs['aria-label'],/새 대화/);
+          assert.equal($('handoff-apply').textContent,'기존 대화 열기');
+          await commit();assert.match(messages.at(-1),/이전에 복구한 대화/);
+        ''')
+
     def test_preview_failure_can_retry_after_folder_was_recovered(self):
         self.run_case(r'''
           handler=async path=>path.startsWith('/api/session/workspace-status')?available:Promise.reject(Error('요약을 정리하지 못했어요'));
@@ -134,17 +162,41 @@ class RecoveryHandoffFrontendTests(unittest.TestCase):
         self.run_case(r'''
           let resolve,signal;
           handler=(path,body,s)=>path.startsWith('/api/session/workspace-status')?Promise.resolve(available):
-            new Promise(r=>{resolve=r;signal=s;});
+            path.endsWith('-cancel')?Promise.resolve({ok:true}):new Promise(r=>{resolve=r;signal=s;});
           const pending=ui.openHandoff();await settle();
           $('handoff-cancel').onclick();assert.equal(signal.aborted,true);
+          const preview=requests.find(r=>r.path.endsWith('-preview')).body;
+          assert.match(preview.requestId,/^[a-f0-9]{32}$/);
+          assert.deepEqual(requests.find(r=>r.path.endsWith('-cancel')).body,{id:'A',requestId:preview.requestId});
           resolve(note);await pending;assert.equal($('handoff-dialog').open,false);
           assert.equal($('handoff-summary').textContent,'');assert.equal(handed.length,0);
           assert.equal(requests.filter(r=>r.path==='/api/session/recovery-handoff').length,0);
         ''')
 
+    def test_immediate_reopen_waits_for_its_cancel_and_ignores_old_close_event(self):
+        self.run_case(r'''
+          let release,late,previews=0;
+          handler=async path=>{
+            if (path.includes('workspace-status')) return available;
+            if (path.endsWith('-cancel')) return new Promise(r=>release=r);
+            if (previews++===0) return new Promise(r=>late=r);
+            return {...note,summary:'새 정리'};
+          };
+          const first=ui.openHandoff();await settle();
+          $('handoff-cancel').onclick();const second=ui.openHandoff();await settle();
+          assert.equal(previews,1);
+          release({cancelled:true});await second;
+          assert.equal(previews,2);assert.equal($('handoff-dialog').open,true);
+          $('handoff-dialog').onclose();late(note);await first;
+          assert.equal($('handoff-summary').textContent,'새 정리');
+          assert.equal($('handoff-apply').disabled,false);
+          assert.equal(requests.filter(r=>r.path.endsWith('-cancel')).length,1);
+        ''')
+
     def test_selection_change_ignores_late_preview(self):
         self.run_case(r'''
-          let resolve;handler=path=>path.startsWith('/api/session/workspace-status')?Promise.resolve(available):new Promise(r=>resolve=r);
+          let resolve;handler=path=>path.startsWith('/api/session/workspace-status')?Promise.resolve(available):
+            path.endsWith('-cancel')?Promise.resolve({ok:true}):new Promise(r=>resolve=r);
           const pending=ui.openHandoff();await settle();
           active={id:'B',kind:'work',workspace:'C:/B',generation:2};ui.reset();resolve(note);await pending;
           assert.equal(active.id,'B');assert.equal($('handoff-dialog').open,false);

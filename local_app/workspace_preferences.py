@@ -89,6 +89,14 @@ class WorkspacePreferences:
             pass
         return {}
 
+    def delete_session(self, sid):
+        """A shared workspace approval belongs to the folder, not the archived task."""
+        with self.lock:
+            if sid in self.data['modes']:
+                modes = dict(self.data['modes'])
+                del modes[sid]
+                self._save({**self.data, 'modes': modes})
+
     def remember_mode(self, item, mode, *, inherit=False):
         if mode is not None and mode not in ORDINARY_MODES:
             # Never persist a Bypass authorization. Returning next time to

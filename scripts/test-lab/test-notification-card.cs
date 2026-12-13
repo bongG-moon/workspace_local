@@ -232,9 +232,12 @@ internal static class TestNotificationCard
         var action = (Button)cardType.GetField("openButton", Private).GetValue(card);
         Check(Math.Abs(status.Font.Size - 11 * scale) < .01f && Math.Abs(title.Font.Size - 14 * scale) < .01f
             && Math.Abs(action.Font.Size - 12 * scale) < .01f, "Typography hierarchy or DPI sizing changed");
+        Check(!title.AutoEllipsis && !summary.AutoEllipsis, "Card text must not create native tooltip windows");
+        Check(SystemInformation.HighContrast || (bool)cardType.GetField("darkAppearance", Private).GetValue(card)
+            || status.ForeColor == Color.FromArgb(94, 102, 122), "Light status label has insufficient contrast");
         if (hasSummary)
         {
-            Check(summary.Top > title.Bottom && summary.AutoEllipsis, "Request summary must be bounded below the task title");
+            Check(summary.Top > title.Bottom, "Request summary must be bounded below the task title");
             Check(summary.Height <= 36 * scale + 1 && Math.Abs(summary.Font.Size - 12 * scale) < .01f,
                 "Request summary must retain compact two-line sizing");
             bool dark = (bool)cardType.GetField("darkAppearance", Private).GetValue(card);
@@ -481,7 +484,10 @@ internal static class TestNotificationCard
                 {
                     Present(card, main.Handle); NativeVisible(card);
                     if (i % 8 == 0) await Task.Delay(1);
-                    Check(ObservedActiveWindow() == main.Handle && trace.Activated == 0 && trace.Focused == 0, "Repeated show changed focus");
+                    var observed = ObservedActiveWindow();
+                    if (observed != main.Handle || trace.Activated != 0 || trace.Focused != 0)
+                        throw new Exception(String.Format("Repeated show changed focus: iteration={0} expected={1} active={2} card={3} activated={4} focused={5}",
+                            i, main.Handle, observed, card.Handle, trace.Activated, trace.Focused));
                     Finish(card, false);
                     Check(card.IsDisposed && !TimerEnabled(card), "Repeated close leaked form or timer");
                 }
@@ -587,10 +593,35 @@ internal static class TestNotificationCard
                     }
                     Arrange(card, new Rectangle(100, 50, 320, 160), 192);
                 }
+            foreach (string suffix in new[] { "분기 1", "분기 2", "😀A\u0301" })
+            {
+                string name = "국내영업 출고 정산 검증 결과 및 거래처별 실적 확인 " + suffix;
+                using (var preview = Card("completed", name))
+                {
+                    var title = (Label)cardType.GetField("titleLabel", Private).GetValue(preview);
+                    foreach (uint dpi in new uint[] { 96, 120, 144, 192, 96 })
+                    {
+                        Arrange(preview, new Rectangle(0, 0, 1280, 720), dpi);
+                        Check(title.AccessibleName == name && preview.AccessibleDescription.StartsWith(name, StringComparison.Ordinal),
+                            "Truncation altered accessible task name");
+                        Check(title.Text.StartsWith("국내영업", StringComparison.Ordinal) && title.Text.Contains("…")
+                            && title.Text.EndsWith(suffix, StringComparison.Ordinal), "Long title lost its prefix or distinguishing suffix");
+                        using (var graphics = Graphics.FromHwnd(IntPtr.Zero))
+                        {
+                            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                            Check(graphics.MeasureString(title.Text, title.Font).Width <= title.Width, "Condensed title still overflows");
+                        }
+                        if (dpi == 144 && suffix.StartsWith("분기"))
+                            Render(preview, Path.Combine(output, "branch-" + suffix.Substring(3) + "-144.png"));
+                    }
+                }
+            }
             using (var preview = Card("attention", "분기 실적 보고서 정리"))
             {
                 Arrange(preview, new Rectangle(0, 0, 1280, 720), 144);
                 CompactLayout(preview, 144);
+                Check(((Label)cardType.GetField("titleLabel", Private).GetValue(preview)).Text == "분기 실적 보고서 정리",
+                    "Short title was unnecessarily truncated");
                 Render(preview, Path.Combine(output, "attention-144-short.png"));
             }
             foreach (string summary in new[] { "", "검증 스크립트 실행 승인이 필요해요", new String('가', 99) + "…" })

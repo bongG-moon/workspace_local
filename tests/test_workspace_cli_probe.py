@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from local_app.bridge import CHAT_REQUIRED_FLAGS, ClaudeSession, LaunchDiagnosticError, chat_runtime_capability, probe_cli
+from local_app.bridge import (CHAT_REQUIRED_FLAGS, CHAT_RUNTIME_PROFILE, BridgeError, ClaudeSession,
+                              LaunchDiagnosticError, chat_runtime_capability, cli_arguments, probe_cli)
 
 
 VERSION = '2.1.316 (Claude Code)'
@@ -63,6 +64,36 @@ class CLIProbeTests(unittest.TestCase):
         self.assertEqual(self.probe(VERSION + NOISE, help_text)['help'], help_text)
         with self.assertRaisesRegex(ValueError, '대화 연결 기능'):
             self.probe(VERSION, '--input-format --output-format')
+
+    def test_new_permission_help_still_uses_sdk_stdio_for_approvals(self):
+        for advertised in ('--permission-prompt-tool <tool>', '--permission-prompts <target>',
+                           '--permission-prompts <target> "host" (SDK or --permission-prompt-tool)'):
+            with self.subTest(advertised=advertised):
+                info = self.probe(VERSION, '--input-format --output-format ' + advertised)
+                args = cli_arguments(['fixture-cli'], info)
+                self.assertEqual(args[args.index('--permission-prompt-tool') + 1], 'stdio')
+                self.assertNotIn('--permission-prompts', args)
+                self.assertNotIn('--permission-mode', args)
+
+    def test_larger_flag_names_do_not_enable_transport_or_chat(self):
+        for flag in ('--permission-prompts-extra', '--permission-prompt-tool-legacy', 'x--permission-prompts'):
+            with self.subTest(flag=flag), self.assertRaises(LaunchDiagnosticError):
+                self.probe(VERSION, '--input-format --output-format ' + flag)
+        for flag in ('--disallowed-tools-extra', '--disallowedTools-extra', 'x--disallowed-tools'):
+            with self.subTest(flag=flag):
+                info = self.probe(VERSION, HELP.replace('--disallowedTools', flag))
+                self.assertFalse(chat_runtime_capability(info)['available'])
+                with self.assertRaises(BridgeError):
+                    cli_arguments(['fixture-cli'], info, runtime_profile=CHAT_RUNTIME_PROFILE)
+
+    def test_chat_uses_advertised_aliases_with_all_isolation_arguments(self):
+        info = self.probe(VERSION, '-p ' + HELP.replace('--disallowedTools', '--disallowed-tools <tools...>'))
+        args = cli_arguments(['fixture-cli'], info, runtime_profile=CHAT_RUNTIME_PROFILE)
+        for value in ('-p', '--tools=', '--safe-mode', '--strict-mcp-config', '--no-chrome',
+                      '--disable-slash-commands', '--disallowed-tools=*'):
+            self.assertIn(value, args)
+        self.assertNotIn('--disallowedTools=*', args)
+        self.assertNotIn('--print', args)
 
     def test_failure_exit_is_never_hidden_by_a_valid_version(self):
         for failed_flag in (0, 1):

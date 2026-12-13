@@ -160,16 +160,24 @@ class ProgressStore:
         self._metadata_cache = {}
         self.failures = set()
 
-    def _path(self, sid):
+    def _files(self, sid):
         if not isinstance(sid, str) or str(uuid.UUID(sid)) != sid:
             raise ValueError('대화 ID를 확인해 주세요.')
-        path = safe(self.directory / (sid + '.sqlite3'))
+        # Validate all sidecars before opening or removing any file.
+        return tuple(safe(self.directory / (sid + '.sqlite3' + suffix))
+                     for suffix in ('', '-journal', '-wal', '-shm'))
+
+    def _path(self, sid):
+        path = self._files(sid)[0]
         if path.exists() and path.stat().st_size > self.max_bytes:
             raise ValueError('상세 진행 기록의 저장 한도를 초과했습니다.')
-        # SQLite creates its journal next to the database; never follow links.
-        for suffix in ('-journal', '-wal', '-shm'):
-            safe(Path(str(path) + suffix))
         return path
+
+    def delete_session(self, sid):
+        with self.lock:
+            for path in self._files(sid):
+                path.unlink(missing_ok=True)
+            self.forget(sid)
 
     def _connect(self, sid, *, create=False):
         path = self._path(sid)

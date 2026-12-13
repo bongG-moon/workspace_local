@@ -71,7 +71,7 @@ class TaskHandoffTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.work = self.root / 'workspace'
         self.work.mkdir()
         self.config = self.root/'config'
@@ -95,6 +95,7 @@ class TaskHandoffTests(unittest.TestCase):
         return sid
 
     def test_explicit_only_fresh_child_retry_and_resume(self):
+        self.app.info['help'] += ' --system-prompt-snapshot-file <path>'
         sid = self.source()
         old = self.app.public(self.app.get(sid))
         source_file = self.config/'projects'/'sample-work'/(old['sessionId'] + '.jsonl')
@@ -105,6 +106,7 @@ class TaskHandoffTests(unittest.TestCase):
         receipt = json.loads((self.work/'summary-call.json').read_bytes())
         self.assertIn('--tools=', receipt['argv'])
         self.assertIn('--fork-session', receipt['argv'])
+        self.assertNotIn('--system-prompt-snapshot', receipt['argv'])
         self.assertIn('--no-session-persistence', receipt['argv'])
         self.assertEqual(receipt['source'],old['messages'][0]['text'])
         target = child['id']
@@ -114,7 +116,9 @@ class TaskHandoffTests(unittest.TestCase):
         self.app.close()
         self.app = self.open_app()
         with patch.object(task_handoff, 'summarize', side_effect=AssertionError('duplicate model call')):
-            self.assertEqual(self.app.continue_work(sid)['session']['id'], target)
+            retry = self.app.continue_work(sid)
+            self.assertTrue(retry['reused'])
+            self.assertEqual(retry['session']['id'], target)
         self.app.send(target,'/context',[])
         until(lambda:self.app.sessions[target]['state']=='done')
         self.app.send(target,'FAIL_ONCE',[])
@@ -135,6 +139,37 @@ class TaskHandoffTests(unittest.TestCase):
             user = next(m for m in row['messages'] if m['text']==prefix)
             self.assertTrue(_same(user,dict(role='user',text=received)))
         self.assertNotIn('_handoffPromptDigest', str(self.app.public(row)))
+
+    def test_previously_reconnected_child_never_redirects_source_to_another_folder(self):
+        sid = self.source()
+        child_id = self.app.continue_work(sid)['session']['id']
+        self.app.close()
+        moved, other = self.root / 'moved', self.root / 'other'
+        self.work.rename(moved)
+        other.mkdir()
+        self.app = self.open_app()
+        review = self.app.check_workspace_recovery(child_id, str(self.work), 'connect', str(other))
+        self.app.recover_workspace(child_id, str(self.work), 'connect', str(other),
+                                   review['confirmationToken'], trusted=True)
+        moved.rename(self.work)
+        self.app.close()
+        self.app = self.open_app()
+        with patch.object(task_handoff, 'summarize', side_effect=AssertionError('duplicate summary')):
+            with self.assertRaisesRegex(ValueError, '폴더가 달라요') as error:
+                self.app.continue_work(sid)
+        self.assertIn(str(self.work), str(error.exception))
+        self.assertIn(str(other), str(error.exception))
+        self.assertEqual(str(other), self.app.get(child_id)['workspace'])
+        self.assertTrue(self.app.get(child_id)['trusted'])
+        self.assertEqual({sid, child_id}, set(self.app.sessions))
+
+    def test_previous_continuation_must_use_same_config_root(self):
+        sid = self.source()
+        child = self.app.get(self.app.continue_work(sid)['session']['id'])
+        child['handoff']['configRoot'] = str(self.root / 'other-config')
+        with self.assertRaisesRegex(ValueError, '설정 폴더'):
+            self.app.continue_work(sid)
+        self.assertEqual(2, len(self.app.sessions))
 
     def test_work_and_source_preserved_on_failure_or_change(self):
         sid = self.source()

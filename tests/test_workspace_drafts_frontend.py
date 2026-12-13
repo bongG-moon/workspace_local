@@ -14,9 +14,12 @@ const ctx={console,Set,Map,JSON,Number,Error,
 vm.createContext(ctx);vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),ctx);
 const service=ctx.WorkspaceDraftPersistence,map=service.createMap();
 let api=async(path,body)=>{if(!body)return {entries:persisted,archivedIds,selectedId:'home'};requests.push(JSON.parse(JSON.stringify(body)));return {revision:body.revision+1};};
-service.attach({api:(...args)=>api(...args),notify(){},selected:()=>selected,stashes:()=>stashes,restoreStashes:rows=>{const merged=new Map(stashes.map(row=>[row.id,row]));for(const row of rows)merged.set(row.id,row);stashes=[...merged.values()];}});
+const displayed=[],alerts=[];
+service.attach({api:(...args)=>api(...args),notify:value=>alerts.push(value),selected:()=>selected,stashes:()=>stashes,
+ restoreCurrent:id=>displayed.push(map.get(id)),
+ restoreStashes:rows=>{const merged=new Map(stashes.map(row=>[row.id,row]));for(const row of rows)merged.set(row.id,row);stashes=[...merged.values()];}});
 (async()=>{await vm.runInNewContext('(async()=>{'+process.argv[3]+'})()',
- {assert,service,map,timers,requests,node,getRequests:()=>requests,getStashes:()=>stashes,
+ {assert,service,map,timers,requests,node,displayed,alerts,select:id=>{selected=id;service.viewed(id)},getRequests:()=>requests,getStashes:()=>stashes,
  setApi:fn=>api=fn,setRows:rows=>persisted=rows,setArchivedIds:rows=>archivedIds=rows,setStashes:rows=>stashes=rows});})().catch(e=>{console.error(e);process.exitCode=1;});
 '''
 
@@ -42,6 +45,80 @@ class DraftFrontendTests(unittest.TestCase):
     def test_deleting_after_send_saves_tombstone(self):
         self.run_case("""await service.load();map.set('home',{text:'send',attachments:['copy']});await service.flush();
         map.delete('home');await service.flush();assert.equal(requests[1].draft,null);assert.equal(requests[1].revision,1);""")
+
+    def test_navigation_before_load_displays_only_the_open_task_and_preserves_all_rows(self):
+        self.run_case("""let done;setApi(()=>new Promise(r=>done=r));const first=service.load();
+        select('A');select('B');
+        done({selectedId:'A',entries:['home','A','B'].map(id=>({id,revision:8,draft:{text:id,attachments:[id+'.csv']},stash:null}))});
+        assert.equal((await first).untouched,false);assert.equal(displayed.length,1);assert.equal(displayed[0].text,'B');
+        assert.equal(displayed[0].attachments[0],'B.csv');assert.equal(map.get('A').text,'A');assert.equal(map.get('home').text,'home');
+        setApi(async(p,b)=>{requests.push(b);return {revision:b.revision};});await service.flush();
+        assert.equal(requests.length,1);assert.equal(requests[0].draft.text,'B');assert.equal(requests[0].selectedId,'B');
+        assert.equal(Object.keys(requests[0]).length,5);""")
+
+    def test_two_failed_reads_retry_automatically_and_save_only_the_edit(self):
+        self.run_case("""let reads=0;
+        setApi(async(p,b)=>{if(b){requests.push(b);return {revision:4};}
+          if(++reads<=2)throw Error('offline');
+          return {entries:[{id:'home',revision:3,draft:{text:'old',attachments:['old.csv']},stash:null}]};});
+        const first=service.load();assert.equal(service.load(),first);assert.equal(await first,null);
+        map.set('home',{text:'fresh',attachments:['fresh.csv']});
+        for(const ms of [1200,3000]){
+          assert.equal(timers.size,1);const retry=[...timers.values()][0];assert.equal(retry.ms,ms);
+          timers.clear();retry.fn();await service.load();
+        }
+        assert.equal(reads,3);assert.equal(alerts.length,0);assert.equal(displayed.length,0);
+        assert.equal(map.get('home').text,'fresh');assert.equal(service.isReady(),true);
+        const write=[...timers.values()].find(t=>t.ms===800);write.fn();await service.flush();
+        assert.equal(timers.size,0);assert.equal(requests.length,1);
+        assert.equal(requests[0].revision,3);assert.equal(requests[0].draft.text,'fresh');
+        assert.equal(requests[0].draft.attachments.join(','),'fresh.csv');
+        assert.equal(Object.keys(requests[0]).sort().join(','),'draft,id,revision,selectedId,stash');""")
+
+    def test_retry_restores_untouched_text_and_files_without_a_manual_action(self):
+        self.run_case("""let attempts=0;
+        setApi(async()=>{if(++attempts===1)throw Error('offline');
+          return {entries:[{id:'home',revision:2,draft:{text:'saved',attachments:['file.csv']},stash:null}]};});
+        await service.load();const retry=[...timers.values()][0];timers.clear();retry.fn();
+        for(let i=0;i<10;i++)await Promise.resolve();
+        assert.equal(attempts,2);assert.equal(displayed.length,1);assert.equal(displayed[0].text,'saved');
+        assert.equal(displayed[0].attachments[0],'file.csv');assert.equal(timers.size,0);
+        assert.equal(service.hasPending(),false);assert.equal(alerts.length,0);""")
+
+    def test_read_failure_stops_when_idle_and_restarts_for_an_edit(self):
+        self.run_case("""let reads=0;setApi(async()=>{reads++;throw Error('offline')});await service.load();
+        for(let n=0;n<3;n++){const retry=[...timers.values()][0];timers.clear();retry.fn();await service.load();}
+        assert.equal(reads,4);assert.equal(timers.size,0);assert.equal(alerts.length,0);
+        map.set('home',{text:'pending',attachments:[]});assert.equal(reads,5);
+        await assert.rejects(service.flush());assert.equal(alerts.length,1);assert.equal(timers.size,1);
+        assert.equal(map.get('home').text,'pending');assert.equal(service.hasPending(),true);
+        setApi(async(p,b)=>b?{revision:1}:{entries:[]});await service.flush();
+        assert.equal(service.hasPending(),false);assert.equal(timers.size,0);assert.equal(node.hidden,true);""")
+
+    def test_clean_quit_and_later_retry_on_permanent_read_error(self):
+        self.run_case("""setApi(async()=>{throw Error('offline')});await service.load();await service.flush();
+        map.set('home',{text:'typed',attachments:[]});await assert.rejects(service.flush());
+        assert.equal(map.get('home').text,'typed');assert.equal(service.hasPending(),true);
+        setApi(async(p,b)=>b?{revision:1}:{entries:[]});await service.load();await service.flush();
+        assert.equal(service.hasPending(),false);assert.equal(timers.size,0);""")
+
+    def test_selecting_a_sent_draft_does_not_mutate_its_tombstone(self):
+        self.run_case("""setRows([{id:'A',revision:5,draft:null,stash:null}]);await service.load();
+        select('A');await service.flush();assert.equal(requests[0].draft,null);assert.equal(requests[0].selectedId,'A');""")
+
+    def test_edit_then_clear_during_load_wins_without_erasing_a_separate_stash(self):
+        self.run_case("""const stash={text:'manual',attachments:['saved.csv'],selectionStart:0,selectionEnd:0};
+        setRows([{id:'home',revision:5,draft:{text:'old',attachments:['old.csv']},stash}]);
+        const read=service.load();map.set('home',{text:'temporary',attachments:[]});map.delete('home');
+        await read;await service.flush();assert.equal(displayed.length,0);assert.equal(map.has('home'),false);
+        assert.equal(requests.length,1);assert.equal(requests[0].draft,null);
+        assert.equal(requests[0].revision,5);assert.equal(requests[0].stash.text,'manual');""")
+
+    def test_same_draft_at_boot_is_written_only_on_intentional_send(self):
+        self.run_case("""const draft={text:'same',attachments:[]};map.set('home',draft);
+        setRows([{id:'home',revision:4,draft,stash:null}]);await service.load();await service.flush();
+        assert.equal(requests.length,0);map.delete('home');await service.flush();
+        assert.equal(requests.length,1);assert.equal(Object.keys(requests[0]).length,5);""")
 
     def test_failed_flush_preserves_pending_and_can_retry(self):
         self.run_case("""await service.load();map.set('home',{text:'keep',attachments:[]});
@@ -71,6 +148,16 @@ class DraftFrontendTests(unittest.TestCase):
     def test_restored_stash_and_empty_draft_do_not_auto_send(self):
         self.run_case("""setRows([{id:'home',revision:2,draft:null,stash:{text:'saved',attachments:['a'],selectionStart:0,selectionEnd:2}}]);
         await service.load();assert.equal(map.get('home').text,'');assert.equal(getStashes()[0].text,'saved');assert.equal(requests.length,0);""")
+
+    def test_forgetting_archived_draft_rejects_late_history_and_preserves_other_task(self):
+        self.run_case("""const row=id=>({id,draft:{text:id,attachments:[]},revision:1,stash:{text:id,attachments:[]}});
+        setRows([row('A'),row('B')]);setArchivedIds(['A','B']);
+        await service.load();assert(service.isArchived('A'));assert(service.isArchived('B'));
+        service.forget('A');await service.load();service.resume('A');service.resume('B');
+        assert(!service.isArchived('A'));assert(!service.keepForRecovery('A',row('A').draft));
+        assert(!map.has('A'));assert.equal(map.get('B').text,'B');
+        assert.equal(getStashes().length,1);assert.equal(getStashes()[0].id,'B');
+        await service.flush();assert(!requests.some(row=>row.id==='A'));""")
 
     def test_archived_dirty_draft_is_excluded_while_current_draft_still_saves(self):
         self.run_case("""await service.load();

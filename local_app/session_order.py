@@ -52,6 +52,15 @@ class SessionOrder:
             raise ValueError('고정한 업무와 일반 업무는 각각 같은 그룹 안에서 이동해 주세요.')
         ids = [item['id'] for item in ordered if item['id'] != sid]
         ids.insert(ids.index(target) + (position == 'after'), sid)
+        return self._save(ids)
+
+    def delete_session(self, sid):
+        if self.warning:
+            raise ValueError(self.warning)
+        if sid in (self.ids or ()):
+            self._save([key for key in self.ids if key != sid])
+
+    def _save(self, ids):
         payload = json.dumps({'schemaVersion': 1, 'ids': ids}, ensure_ascii=True).encode('ascii')
         # The in-memory order changes only after atomic persistence succeeds.
         HistoryStore(self.path.parent)._write(self.path, payload)

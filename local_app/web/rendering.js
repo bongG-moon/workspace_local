@@ -112,7 +112,9 @@ globalThis.WorkspaceStream = (() => {
     if (event.button === 0 && event.isPrimary !== false && conversation.contains?.(source) &&
         !globalThis.WorkspaceAttachments?.isDragSource?.(source) &&
         !source?.closest?.('button,input,textarea,select,summary,[contenteditable="true"]')) {
-      selectionGesture = {pointerId:event.pointerId, sessionId:active?.id, epoch};pause();
+      // A press only holds rendering through click dispatch. A real selection
+      // or upward scroll can still pause following while the pointer is down.
+      selectionGesture = {pointerId:event.pointerId, sessionId:active?.id, epoch};
     }
     flushSelected();
   }, {capture:true, passive:true});
@@ -147,8 +149,9 @@ globalThis.WorkspaceStream = (() => {
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = null;
       if (ticket !== epoch || sid !== active?.id || document.hidden || !visible()) return;
-      // Selection change events can arrive after an already queued RAF.
-      if (selectionGesture || readingSelection()) { pause(); return; }
+      // A frame queued before pointerdown must also respect the temporary hold.
+      if (selectionGesture) return;
+      if (readingSelection()) { pause(); return; }
       if (following && !dragging && touchY === null) area.scrollTop = area.scrollHeight;
       badge();
     });

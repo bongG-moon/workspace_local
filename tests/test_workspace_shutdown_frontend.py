@@ -158,7 +158,15 @@ class WorkspaceShutdownFrontendTests(unittest.TestCase):
           $('prompt').value='keep draft';
           $('settings-dialog').showModal();
           api=async()=>{throw new Error('must not call');};
-          const pending=$('quit').onclick();$('action-cancel').onclick();await pending;
+          const pending=$('quit').onclick();
+          assert.ok($('action-dialog').classList.contains('exit-confirm'));
+          assert.equal($('action-confirm').textContent,'완전 종료');
+          assert.match($('action-message').querySelector('.exit-note').textContent,/예약/);
+          $('action-cancel').onclick();await pending;
+          const next=confirmAction({title:'삭제',message:'다른 확인창',danger:true});
+          assert.ok(!$('action-dialog').classList.contains('exit-confirm'));
+          assert.ok($('action-confirm').classList.contains('danger-button'));
+          $('action-cancel').onclick();await next;
           assert.equal($('settings-dialog').open,true);
           assert.equal($('prompt').value,'keep draft');
           assert.equal(appClosed,false);assert.equal(quitting,false);
@@ -173,7 +181,8 @@ class WorkspaceShutdownFrontendTests(unittest.TestCase):
           assert.equal(confirmShutdownChallenge(id),true);
           assert.equal(confirmShutdownChallenge(id),true);
           assert.match($('action-title').textContent,/작업 중인 내용/);
-          assert.equal($('action-confirm').textContent,'종료');
+          assert.equal($('action-confirm').textContent,'완전 종료');
+          assert.ok($('action-dialog').classList.contains('exit-confirm'));
           assert.equal(calls.length,0);assert.equal(appClosed,false);
           $('action-cancel').onclick();await Promise.resolve();await Promise.resolve();
           assert.deepEqual(calls,[['/api/quit',{confirmed:false,confirmationId:id}]]);

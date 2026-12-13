@@ -36,6 +36,9 @@ class RuntimeControlTests(unittest.TestCase):
         self.app = LocalApp(self.root / 'state', command=FAKE, info=probe_cli(FAKE), managed_workspace_root=self.root)
         self.addCleanup(self.app.close)
         self.sid = self.app.create(str(self.root), True)['id']
+        # Exercise the CLI's own starting mode and the exact explicit control
+        # sequence. The workspace Auto default is covered in test_workspace_preferences.
+        self.item()['_inheritPermissionMode'] = True
         self.app.connect(self.sid)
 
     def item(self):

@@ -313,20 +313,31 @@ class AttachmentStore:
                 result.append(str(target.absolute()))
             return list(dict.fromkeys(result))
 
-    def delete_session(self, sid):
-        """Explicit chat deletion may reclaim used copies, within provenance."""
-        sid = str(uuid.UUID(sid))
+    def _session_copies(self, sid):
+        self._load()
+        if self._manifest_warning:
+            raise ValueError('첨부 소유 기록을 확인하지 못해 대화 파일 정리를 보류했어요.')
+        bucket = safe(self.root / str(uuid.UUID(sid)))
+        if any(path.is_relative_to(bucket) for path in self._inflight):
+            raise ValueError('첨부 전송 중인 파일은 전송 종료 후 정리합니다.')
+        return bucket, [key for key in self._records if key.startswith(bucket.name + '/')]
+
+    def has_session_copies(self, sid):
+        """Avoid reading other sessions' file references when none are needed."""
         with self.lock:
-            self._load()
-            if self._manifest_warning:
-                raise ValueError('첨부 소유 기록을 확인하지 못해 대화 파일 정리를 보류했어요.')
-            bucket = safe(self.root / sid)
-            if any(path.is_relative_to(bucket) for path in self._inflight):
-                raise ValueError('첨부 전송 중인 파일은 전송 종료 후 정리합니다.')
-            relatives = [key for key in self._records if key.startswith(sid + '/')]
+            _, relatives = self._session_copies(sid)
+            return bool(relatives)
+
+    def delete_session(self, sid, *, protected_paths=()):
+        """Explicit deletion may reclaim used copies, never another task's references."""
+        with self.lock:
+            bucket, relatives = self._session_copies(sid)
+            protected = {self._key(p) for p in protected_paths if isinstance(p, (str, Path))}
             try:
                 for relative in relatives:
                     target = safe(self.root / relative)
+                    if self._key(target) in protected:
+                        continue
                     record = self._records[relative]
                     if target.exists():
                         if self._identity(target) != record['identity']:
@@ -338,14 +349,11 @@ class AttachmentStore:
                     self._records.pop(relative, None)
                     self._record_keys.pop(self._key(target), None)
                     self._metadata_dirty = True
-                    try:
-                        safe(target.parent).rmdir()
-                    except FileNotFoundError:
-                        pass
-                # Unknown files or directories are never recursively removed.
-                if bucket.exists():
-                    for child in bucket.iterdir():
-                        safe(child).rmdir()
+                    # Leave shared and untracked files and directories untouched.
+                    group = safe(target.parent)
+                    if group.exists() and not any(group.iterdir()):
+                        group.rmdir()
+                if bucket.exists() and not any(bucket.iterdir()):
                     bucket.rmdir()
             finally:
                 if self._metadata_dirty:

@@ -65,6 +65,56 @@ class CustomizationsFrontendTests(unittest.TestCase):
           assert.ok(flatText($('customizations-list')).includes('report'));
         })()''')
 
+    def test_mixed_case_management_commands_never_send_or_enqueue(self):
+        self.run_case(r'''(async()=>{
+          let enqueued=0;globalThis.WorkspaceWorkflow={isSubmitting:()=>false,send:()=>enqueued++};
+          for(const [command,tab] of [['/SKILL','skills'],['/SKILLS','skills'],['/PlUgIn','plugins'],['/MCP','mcp']]){
+            $('prompt').value=command;await submit();
+            assert.equal($('customizations-dialog').open,true);
+            assert.equal($('customizations-'+tab).getAttribute('aria-pressed'),'true');
+            assert.equal($('prompt').value,'');$('customizations-close').onclick();
+          }
+          $('prompt').value='/MCP option';await submit();
+          assert.equal($('customizations-dialog').open,false);
+          assert.equal($('prompt').value,'/MCP option');
+          assert.equal(enqueued,0);assert.equal(calls.length,4);
+          assert.ok(calls.every(row=>!row.body&&/^\/api\/(customizations|capabilities)\?/.test(row.path)));
+          assert.equal(await WorkspaceCustomizations.handleCommand('/skills-more'),false);
+        })()''')
+
+    def test_help_matches_active_tab_and_empty_search_is_distinct(self):
+        self.run_case(r'''(async()=>{
+          await WorkspaceCustomizations.open('skills');
+          assert.equal($('customizations-skill-help').hidden,false);
+          assert.equal($('customizations-shared-inherit').hidden,false);
+          assert.equal($('customizations-plugin-help').hidden,true);
+          $('customizations-search').value='no-match';$('customizations-search').oninput();
+          assert.match(flatText($('customizations-list')),/검색 조건에 맞는 스킬이 없어요/);
+          $('customizations-help').open=true;$('customizations-plugins').onclick();
+          assert.equal($('customizations-help').open,false);
+          assert.equal($('customizations-skill-help').hidden,true);
+          assert.equal($('customizations-shared-inherit').hidden,true);
+          assert.equal($('customizations-plugin-help').hidden,false);
+          assert.match(flatText($('customizations-list')),/검색 조건에 맞는 플러그인이 없어요/);
+          $('customizations-search').value='';$('customizations-search').oninput();
+          assert.match(flatText($('customizations-list')),/format@test/);
+          assert.equal(calls.length,1);
+        })()''')
+
+    def test_failed_tab_load_keeps_requested_tab_without_stale_settings_path(self):
+        self.run_case(r'''(async()=>{
+          await WorkspaceCustomizations.open('skills');
+          assert.equal($('customizations-path').textContent,catalog().settingsPath);
+          $('customizations-close').onclick();
+          api=async()=>{throw new Error('목록 오류');};
+          await WorkspaceCustomizations.open('plugins');
+          assert.equal($('customizations-plugins').getAttribute('aria-pressed'),'true');
+          assert.equal($('customizations-skills').getAttribute('aria-pressed'),'false');
+          assert.equal($('customizations-settings-path').hidden,true);
+          assert.equal($('customizations-path').textContent,'');
+          assert.equal($('customizations-status').textContent,'목록 오류');
+        })()''')
+
     def test_change_is_scoped_to_displayed_task_and_preserves_running_request(self):
         self.run_case(r'''(async()=>{
           await WorkspaceCustomizations.open('skills');
@@ -346,7 +396,8 @@ class CustomizationsFrontendTests(unittest.TestCase):
           assert.match($('customizations-inherit-description').textContent,/프로젝트별 설정이나 회사 정책/);
           const selector=$('customizations-list').children[0].children[1];
           assert.equal(selector.children[0].textContent,'스킬 기본 설정 따르기');
-          assert.match(flatText($('customizations-list')),/스킬은 삭제하지 않습니다/);
+          assert.equal(selector.getAttribute('aria-describedby'),'customizations-shared-inherit');
+          assert.doesNotMatch(flatText($('customizations-list')),/스킬은 삭제하지 않습니다/);
         })()''')
 
     def test_pending_apply_remains_explicit_after_reopen_refresh_and_scope_change(self):

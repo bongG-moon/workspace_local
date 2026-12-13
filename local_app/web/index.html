@@ -45,6 +45,7 @@
   <script src="/error-help.js" defer></script>
   <script src="/workspace-recovery.js" defer></script>
   <link rel="stylesheet" href="/workspace-recovery.css">
+  <script src="/message-targets.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/background-tasks.js" defer></script>
   <script src="/background-receipts.js" defer></script>
@@ -85,11 +86,19 @@
   <script src="/palette.js" defer></script>
   <script src="/layout.js" defer></script>
   <link rel="stylesheet" href="/result-explorer.css">
+  <link rel="stylesheet" href="/message-targets.css">
+  <link rel="stylesheet" href="/message-search.css">
+  <script src="/message-search.js" defer></script>
+  <link rel="stylesheet" href="/bookmark-picker.css">
+  <link rel="stylesheet" href="/bookmark-references.css">
+  <script src="/bookmark-picker.js" defer></script>
+  <script src="/bookmark-references.js" defer></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3Z"/><path d="M9 20v-7h6v7"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.8L5 21V4a1 1 0 0 1 1-1Z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
     <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 15h10"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h6l2 3h10v12H3Z"/><path d="M3 11h18"/></symbol>
@@ -139,7 +148,7 @@
         <button id="new-chat" class="new-chat" aria-label="새 업무" title="새 업무"><svg class="icon"><use href="#i-plus"/></svg><span>새 업무</span></button>
         <nav class="primary-nav" aria-label="주 메뉴"><button id="capabilities-open" class="nav-button" aria-label="스킬과 기능" aria-current="false" title="스킬과 기능"><svg class="icon"><use href="#i-box"/></svg><span>스킬과 기능</span></button></nav>
       </div>
-      <label class="session-search"><svg class="icon"><use href="#i-search"/></svg><input id="session-search" type="search" placeholder="업무 찾기" aria-label="업무 검색" autocomplete="off"></label>
+      <div class="message-search-wrap"><label class="session-search"><svg class="icon"><use href="#i-search"/></svg><input id="session-search" type="search" placeholder="업무 찾기" aria-label="업무 검색" autocomplete="off"></label></div>
       <div class="sidebar-label"><span>업무 목록</span><button id="task-group-create" class="task-group-create" type="button" title="업무 폴더 만들기" aria-label="업무 폴더 만들기"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>새 폴더</span></button></div>
       <nav id="sessions" class="session-list" aria-label="업무 폴더와 최근 업무"><p class="sidebar-empty">진행한 업무가 이곳에 모여요.</p></nav>
       <div class="sidebar-footer">
@@ -189,12 +198,45 @@
 
     <main>
       <header class="topbar">
-        <div class="topbar-context"><div class="title-row"><div class="title-copy"><h1 id="chat-title">내 업무 공간</h1><button id="workspace-summary" class="workspace-summary">자료와 대화, 결과를 한곳에서</button></div><button id="task-title" class="icon-button" aria-label="업무 이름 변경" title="업무 이름 변경" hidden><svg class="icon"><use href="#i-edit"/></svg></button><button id="task-pin" class="icon-button" aria-label="업무 고정" title="업무 고정" aria-pressed="false" hidden><span class="session-pin-icon" aria-hidden="true"></span></button><button id="branch-open" class="quiet-button branch-launch" type="button" aria-haspopup="dialog" aria-controls="branch-dialog" hidden>이어가기 <svg class="action-link-icon" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg></button><button id="session-id-copy" class="quiet-button session-id-copy" type="button" title="Claude 이어가기 명령 복사" hidden>세션 ID <svg class="action-link-icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button></div></div>
+        <div class="topbar-context"><div class="title-row"><div class="title-copy"><h1 id="chat-title">내 업무 공간</h1><button id="workspace-summary" class="workspace-summary">자료와 대화, 결과를 한곳에서</button></div><button id="task-title" class="icon-button" aria-label="업무 이름 변경" title="업무 이름 변경" hidden><svg class="icon"><use href="#i-edit"/></svg></button><button id="task-pin" class="icon-button" aria-label="업무 고정" title="업무 고정" aria-pressed="false" hidden><span class="session-pin-icon" aria-hidden="true"></span></button><button id="branch-open" class="quiet-button branch-launch" title="요약 또는 대화 기록을 새 업무로 가져오기" type="button" aria-haspopup="dialog" aria-controls="branch-dialog" hidden>이어가기 <svg class="action-link-icon" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg></button><button id="session-id-copy" class="quiet-button session-id-copy" type="button" title="Claude 이어가기 명령 복사" hidden>세션 ID <svg class="action-link-icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button>
+          <div id="context-control" hidden>
+            <button id="context-meter" type="button" aria-expanded="false" aria-controls="context-panel" aria-label="컨텍스트 사용량" hidden>
+              <svg viewBox="0 0 22 22" fill="none" aria-hidden="true">
+                <circle cx="11" cy="11" r="8.5" stroke="var(--context-track)" stroke-width="2.8"/>
+                <circle id="context-ring" cx="11" cy="11" r="8.5" stroke="var(--context-tone)" pathLength="100" stroke-width="2.8" transform="rotate(-90 11 11)" stroke-linecap="round"/>
+              </svg>
+              <span id="context-percent"></span>
+            </button>
+            <section id="context-panel" aria-label="컨텍스트 사용량" hidden>
+              <div class="context-heading"><span>컨텍스트 사용량</span><span id="context-basis" hidden>자동 압축 기준</span><strong id="context-value"></strong></div>
+              <div class="context-track" aria-hidden="true"><span id="context-fill"></span></div>
+              <div class="context-counts"><span id="context-count"></span><span id="context-remaining"></span></div>
+              <div id="context-model" hidden></div>
+              <div class="context-choices">
+                <button id="context-compact" type="button">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h14M10 1.5V7m-3-3 3 3 3-3M10 18.5V13m-3 3 3-3 3 3"/></svg>
+                  <span>현재 대화 압축<small>같은 업무에서 계속 대화해요</small></span><span class="context-command">/compact</span>
+                </button>
+                <button id="context-handoff" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg>
+                  <span>새 업무로 이어가기<small>요약을 새 업무로 가져가요</small></span><span class="context-command">handoff</span>
+                </button>
+              </div>
+            </section>
+          </div>
+        </div></div>
         <div class="top-actions"><button id="desktop-open" class="attention-button" type="button">알림 <span id="desktop-count" hidden>0</span></button><button id="attention-open" class="attention-button" type="button" hidden>응답 대기 <span id="attention-count">0</span></button><span id="connection-badge" class="pill">연결 확인 중</span><button id="restart-connection" class="icon-button connection-restart-button" type="button" aria-label="Claude Code 재시작" title="Claude Code 재시작" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button><button id="appearance-toggle" class="icon-button appearance-toggle" type="button" aria-label="어두운 모드로 전환" title="어두운 모드로 전환" aria-busy="false" disabled><svg class="icon" aria-hidden="true"><use id="appearance-toggle-icon" href="#i-moon"/></svg></button><button id="mini-mode-toggle" class="icon-button mini-mode-toggle" type="button" aria-pressed="false" aria-label="간편 화면" title="간편 화면 켜기 · 채팅과 업무 목록만 표시"><svg class="icon" aria-hidden="true"><use href="#i-simple-view"/></svg></button><button id="materials-button" class="icon-button materials-button" type="button" aria-label="자료와 결과 펼치기" title="자료와 결과 펼치기" aria-expanded="true" aria-controls="inspector-panel" hidden><svg class="icon"><use href="#i-inspector"/></svg></button><button id="workspace-button" class="icon-button" aria-label="업무 저장 위치 선택" title="업무 저장 위치"><svg class="icon"><use href="#i-folder"/></svg></button></div>
       </header>
       <section id="context-notice" class="context-notice" aria-labelledby="context-notice-title" hidden>
-        <div aria-live="polite"><strong id="context-notice-title"></strong><p>지금까지 진행한 일과 결정 사항, 남은 일을 정리해 새 업무에서 이어갈 수 있어요.</p></div>
-        <div class="context-notice-actions"><button id="context-continue" class="quiet-button" type="button">요약으로 이어가기 (handoff)</button><button id="context-stay" class="text-button" type="button">여기서 계속하기</button></div>
+        <div aria-live="polite">
+          <strong id="context-notice-title"></strong><span id="context-notice-basis" hidden>자동 압축 기준</span>
+          <p><span class="context-suggestion">대화를 압축하거나 요약을 새 업무로 가져갈 수 있어요.</span><span class="context-exact"><span class="context-track" aria-hidden="true"><span id="context-notice-fill"></span></span><span id="context-notice-count"></span><span id="context-notice-model" hidden></span></span></p>
+        </div>
+        <div class="context-notice-actions">
+          <button id="context-notice-compact" class="quiet-button" type="button">현재 대화 압축</button>
+          <button id="context-continue" class="quiet-button" type="button">새 업무로 이어가기</button>
+          <button id="context-stay" class="text-button" type="button">여기서 계속하기</button>
+        </div>
       </section>
       <p id="selection-status" class="selection-status" role="status" aria-live="polite" hidden></p>
       <div id="startup-health" class="startup-health" role="status" aria-live="polite" hidden><p id="startup-health-text"></p><button id="startup-health-check" type="button" hidden>다시 확인</button><button id="startup-health-reload" type="button" hidden>화면 다시 열기</button></div>
@@ -267,7 +309,10 @@
         </div>
       </div>
       <div class="composer-wrap">
-        <button id="latest-response" type="button" class="latest-response" hidden>최신 응답으로 이동 ↓</button>
+        <div class="conversation-jumps">
+          <button id="background-jump" type="button" class="latest-response" aria-controls="conversation" hidden></button>
+          <button id="latest-response" type="button" class="latest-response" hidden>최신 응답으로 이동 ↓</button>
+        </div>
         <section id="inline-queue" class="inline-queue" aria-label="이어 할 일" hidden>
           <div class="inline-queue-heading"><strong id="inline-queue-title">이어 할 일</strong><button id="inline-queue-manage" type="button" class="text-button">목록 관리</button></div>
           <div id="inline-queue-notice" class="inline-queue-notice" hidden><span id="inline-queue-notice-text" role="status" aria-live="polite" aria-atomic="true"></span><button id="inline-queue-review" type="button" class="text-button">확인하기</button></div>
@@ -305,10 +350,10 @@
       </div>
     </main>
 
-    <div id="inspector-resizer" class="inspector-resizer" role="separator" aria-label="자료와 결과 너비 조절" aria-orientation="vertical" aria-controls="inspector-panel" aria-describedby="inspector-resize-help" aria-valuemin="260" aria-valuemax="560" aria-valuenow="292" tabindex="0" title="드래그로 너비 조절 · 더블클릭으로 기본 너비" hidden></div>
+    <div id="inspector-resizer" class="inspector-resizer" role="separator" aria-label="자료와 결과 너비 조절" aria-orientation="vertical" aria-controls="inspector-panel" aria-describedby="inspector-resize-help" aria-valuemin="260" aria-valuenow="320" tabindex="0" title="드래그로 너비 조절 · 더블클릭으로 기본 너비" hidden></div>
     <span id="inspector-resize-help" class="sr-only">왼쪽 화살표로 넓히고 오른쪽 화살표로 줄입니다. Enter를 누르면 기본 너비로 돌아갑니다.</span>
     <aside id="inspector-panel" class="inspector" aria-label="자료와 결과">
-      <div class="inspector-head"><span class="inspector-heading">자료와 결과</span><div class="inspector-actions"><button id="refresh-files" class="icon-button" type="button" aria-label="자료와 결과 새로고침" title="자료와 결과 새로고침" aria-busy="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button><button id="close-materials" class="icon-button materials-button" aria-label="자료와 결과 접기" title="자료와 결과 접기"><svg class="icon"><use href="#i-inspector"/></svg></button></div></div>
+      <div class="inspector-head"><span class="inspector-heading">자료와 결과</span><div class="inspector-actions"><button id="inspector-width-reset" class="text-button" type="button" title="자료와 결과를 처음 설치했을 때의 너비로 되돌리기" hidden>기본 너비</button><button id="refresh-files" class="icon-button" type="button" aria-label="자료와 결과 새로고침" title="자료와 결과 새로고침" aria-busy="false" disabled><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button><button id="close-materials" class="icon-button materials-button" aria-label="자료와 결과 접기" title="자료와 결과 접기"><svg class="icon"><use href="#i-inspector"/></svg></button></div></div>
       <div class="inspector-tabs" role="tablist" aria-label="자료와 결과 선택"><button id="files-tab" class="inspector-tab" role="tab" aria-selected="true" aria-controls="source-panel"><svg class="icon"><use href="#i-folder"/></svg>자료<span id="file-count">0</span></button><button id="results-tab" class="inspector-tab" role="tab" aria-selected="false" aria-controls="results-panel"><svg class="icon"><use href="#i-box"/></svg>이번 결과<span id="result-count">0</span></button></div>
       <section id="source-panel" class="inspector-panel" role="tabpanel" aria-labelledby="files-tab">
         <div class="folder-card">
@@ -325,7 +370,7 @@
       </section>
 <section id="results-panel" class="inspector-panel" role="tabpanel" aria-labelledby="results-tab" hidden><div class="result-intro"><h2>이번 요청의 결과</h2></div><button id="changes-open" class="quiet-button changes-launch" type="button">파일 변경 비교</button><div id="results-list" class="results-list"></div><div id="empty-results" class="empty-files"><div class="empty-file-icon"><svg class="icon"><use href="#i-box"/></svg></div><strong>표시할 결과 파일이 없어요</strong><p>이번 요청에서 바뀐 파일이 표시돼요. 다른 파일은 ‘자료’에서 확인하세요.</p></div></section>
       <section id="result-explorer" class="result-explorer" aria-labelledby="explorer-title" hidden>
-        <div class="explorer-nav"><button id="explorer-back" class="text-button" type="button">← 목록으로</button><div class="explorer-view-actions"><button id="explorer-expand" class="quiet-button" type="button" aria-pressed="false">넓게 보기</button><button id="explorer-popup" class="quiet-button" type="button" aria-haspopup="dialog" aria-controls="explorer-dialog" aria-expanded="false">팝업으로 보기</button></div></div>
+        <div class="explorer-nav"><button id="explorer-back" class="text-button" type="button">← 목록으로</button><div class="explorer-view-actions"><button id="explorer-popup" class="quiet-button" type="button" aria-haspopup="dialog" aria-controls="explorer-dialog" aria-expanded="false">팝업으로 보기</button></div></div>
         <h2 id="explorer-title" tabindex="-1"></h2>
         <p id="explorer-location" class="explorer-location" hidden></p>
         <div id="explorer-content" class="explorer-content"></div>
@@ -360,7 +405,7 @@
       <div class="workspace-recovery-current"><span id="workspace-recovery-handoff-source"></span><p id="workspace-recovery-handoff-path"></p></div>
       <p id="workspace-recovery-handoff-status" role="status" aria-live="polite"></p>
       <div id="workspace-recovery-handoff-summary" class="workspace-recovery-handoff-summary" tabindex="0" aria-label="새 대화에 전달할 내용" hidden></div>
-      <p class="workspace-recovery-explainer">기존 업무는 보관하고 새 대화를 준비해요. 다음 요청은 직접 보내 주세요.</p>
+      <p id="workspace-recovery-handoff-explainer" class="workspace-recovery-explainer">기존 업무는 보관하고 새 대화를 준비해요. 다음 요청은 직접 보내 주세요.</p>
       <p id="workspace-recovery-handoff-message" class="workspace-recovery-message" role="alert"></p>
       <div class="dialog-actions"><button id="workspace-recovery-handoff-retry" type="button" class="text-button">다시 정리</button><button id="workspace-recovery-handoff-cancel" type="button" class="quiet-button">취소</button><button id="workspace-recovery-handoff-apply" type="submit" class="send-button" disabled>확인하고 새 대화 시작</button></div>
     </form>
@@ -466,18 +511,22 @@
     </ol>
     <h3 class="help-section-title">필요할 때 찾아보기</h3>
     <div class="help-note">
+      <p><strong>이전 업무나 답변을 찾으려면</strong><br>왼쪽 검색창에서 ‘전체 보기’를 누르세요. ‘업무’ 탭 왼쪽에는 이름과 저장 위치가, 오른쪽에는 시간과 상태가 보여요. ‘대화 내용’에서 질문과 답변을 검색하고 ‘책갈피’에서 표시해 둔 답변을 열 수 있어요. 다른 업무에서 참고하려면 ‘자료 추가’ 옆 화살표에서 ‘책갈피에서 가져오기’를 선택하세요. <a href="/manual/guide#message-search" target="_blank" rel="noopener noreferrer">검색과 책갈피 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>파일과 결과를 확인하려면</strong><br>오른쪽 ‘자료와 결과’에서 파일을 여세요. 미리보기가 안 되면 ‘기본 앱에서 열기’나 ‘폴더에서 보기’를 사용하세요. <a href="/manual/guide#files" target="_blank" rel="noopener noreferrer">파일과 변경 내용 보기 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>표의 일부만 질문하려면</strong><br>표에서 셀을 클릭하거나 드래그한 뒤 ‘이 범위로 질문’을 누르세요. 질문창에 선택 범위가 붙으면 궁금한 내용을 적고 보내세요. 표시된 미리보기 범위도 함께 확인해 주세요. <a href="/manual/guide#files" target="_blank" rel="noopener noreferrer">표를 보며 질문하기 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>답변을 멈추거나 다음 요청을 바꾸려면</strong><br>입력창 위 ‘답변 중지’는 현재 요청만 멈춥니다. ‘이어 할 일’에서 다음 요청을 확인하고 순서를 바꿀 수 있어요. 연결을 닫으려면 ‘설정 → 업무 연결 종료’를 사용하세요. <a href="/manual/guide#productivity" target="_blank" rel="noopener noreferrer">중지와 이어 할 일 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
+      <p><strong>대화가 길어지면</strong><br>업무 상단의 세션 ID 옆 원을 눌러 컨텍스트 사용량을 확인하세요. 같은 업무에서 계속하려면 ‘현재 대화 압축’을, 요약을 새 업무로 가져가려면 ‘새 업무로 이어가기’를 선택하세요. <a href="/manual/guide#context-usage" target="_blank" rel="noopener noreferrer">압축과 이어가기 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>시간을 정해 실행하려면</strong><br>업무 입력창 아래 ‘실행 예약’에서 내용과 시간을 정하세요. 왼쪽 아래 ‘전체 예약’에서 모아 봅니다. 예약 시간에는 PC와 앱이 켜져 있어야 해요. <a href="/manual/guide#scheduling" target="_blank" rel="noopener noreferrer">예약 방법 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>업무 목록을 정리하려면</strong><br>이름에 마우스를 올리면 이름 변경, 고정, 삭제 버튼이 보여요. 폴더로 묶거나 순서를 바꿀 수도 있습니다. 업무의 ‘목록에서 삭제’는 대화와 실제 파일을 보존해요. <a href="/manual/guide#usage" target="_blank" rel="noopener noreferrer">목록과 폴더 관리 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
+      <p><strong>보관한 업무를 복원하거나 완전히 삭제하려면</strong><br>설정에서 ‘보관한 업무’를 열고 ‘목록에 복원’이나 휴지통을 선택하세요. 완전 삭제한 업무의 앱 기록과 책갈피는 복구할 수 없어요. 실제 업무 폴더와 파일은 남습니다. <a href="/manual/guide#saved-work" target="_blank" rel="noopener noreferrer">복원과 삭제 범위 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>일반 대화를 삭제하면</strong><br>앱의 대화 기록, 초안, 첨부 사본과 전용 폴더를 함께 정리합니다. 직접 첨부했던 원본 파일은 남아요. 업무의 ‘목록에서 삭제’와 정리 범위가 다르니 확인창을 읽어 주세요. <a href="/manual/guide#general-chat-delete" target="_blank" rel="noopener noreferrer">대화 삭제 범위 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>스킬이나 플러그인을 사용하려면</strong><br>왼쪽 ‘스킬과 기능’에서 목록을 확인하세요. 켜거나 끄려면 업무 입력창에 /skills 또는 /plugin을 입력합니다. /mcp는 같은 창에서 연결 서버와 도구를 확인합니다. 저장 후 ‘지금 적용’을 누르면 해당 업무에 다시 연결해요. <a href="/manual/guide#claude-settings-commands" target="_blank" rel="noopener noreferrer">저장 범위와 적용 방법 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>P&amp;T AI Square 메뉴가 보인다면</strong><br>별도로 설치한 스토어 확장입니다. 도구를 골라 상세 안내를 읽고 사용할 업무나 공통 범위를 선택하세요. 설치 방법은 도구마다 다릅니다. <a href="/manual/guide#organization-store-guide" target="_blank" rel="noopener noreferrer">스토어 설치와 업데이트 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>‘LLM 토큰 사용량’은 무엇인가요?</strong><br>팀 예산의 사용 금액과 한도입니다. 토큰 개수는 아니며, 조회가 안 돼도 대화와 업무는 사용할 수 있어요. <a href="/manual/guide#llm-usage-guide" target="_blank" rel="noopener noreferrer">사용량 표시와 조회 오류 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
+      <p><strong>클릭이나 드래그가 잘 안 된다면</strong><br>설정에서 ‘클릭 호환성’을 확인하세요. 변경 사항은 선택을 저장하고 앱을 완전히 종료한 뒤 다시 열면 적용됩니다. <a href="/manual/guide#input-compatibility" target="_blank" rel="noopener noreferrer">클릭 호환성 설정 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>오류가 나거나 연결이 안 된다면</strong><br>오류 옆에 ‘확인할 사항’이 보이면 눌러 원인과 조치 방법을 읽으세요. 해결되지 않으면 사용 안내서의 ‘도움이 필요할 때’를 확인해 주세요. <a href="/manual/guide#claude-error-help" target="_blank" rel="noopener noreferrer">오류별 해결 방법 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
     </div>
-    <div class="help-start"><p>창의 X를 눌러도 트레이에 앱 아이콘이 남아 있으면 작업은 계속됩니다. 완전히 끝내려면 <strong>설정 → 완전히 종료</strong>를 선택하세요. <a href="/manual/guide#background" target="_blank" rel="noopener noreferrer">창 닫기와 알림 안내 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p><p>입력 방법은 왼쪽 아래 <strong>단축키</strong>에서 빠르게 찾을 수 있어요.</p></div>
+    <div class="help-start"><p>창의 X를 눌러도 트레이에 앱 아이콘이 남아 있으면 작업은 계속됩니다. 앱을 끝내려면 <strong>설정 → 완전히 종료</strong> 또는 <strong>트레이 아이콘 우클릭 → 완전 종료</strong>를 선택하세요. <a href="/manual/guide#background" target="_blank" rel="noopener noreferrer">창 닫기와 알림 안내 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p><p>입력 방법은 왼쪽 아래 <strong>단축키</strong>에서 빠르게 찾을 수 있어요.</p></div>
     </div></dialog>
   <dialog id="shortcuts-dialog" class="shortcuts-dialog" aria-labelledby="shortcuts-title" aria-describedby="shortcuts-description">
     <header class="shortcuts-head"><div class="shortcuts-heading"><span class="shortcuts-symbol" aria-hidden="true"><svg class="icon"><use href="#i-keyboard"/></svg></span><div><h2 id="shortcuts-title" tabindex="-1" autofocus>단축키</h2><p id="shortcuts-description">Claude Code의 주요 입력 키와 앱에서 사용하는 동작을 확인하세요.</p></div></div><button id="shortcuts-close" class="icon-button" type="button" aria-label="단축키 안내 닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
@@ -613,23 +662,23 @@
   <dialog id="branch-dialog" class="branch-dialog" aria-labelledby="branch-title">
     <div class="dialog-head"><h2 id="branch-title">새 업무에 무엇을 가져갈까요?</h2><button id="branch-close" class="icon-button" type="button" aria-label="업무 이어가기 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div>
     <div class="branch-source"><span>현재 업무</span><strong id="branch-source-title"></strong><small id="branch-source-path"></small></div>
-    <div class="continuation-choices">
+    <div class="continuation-choices" id="continuation-choices">
       <section class="branch-option" aria-labelledby="handoff-choice-title">
         <h3 id="handoff-choice-title">요약만 가져오기 <small>(handoff)</small></h3>
         <p>진행한 일, 결정 사항, 남은 일만 정리해서 새 대화를 시작해요.</p>
         <p class="branch-example">예를 들어 초안 작성을 마치고 검토부터 이어갈 때</p>
         <button id="handoff-create" class="quiet-button" type="button">요약으로 시작</button>
-        <p id="handoff-status" role="status" hidden></p>
       </section>
       <section id="branch-choice" class="branch-option" aria-labelledby="fork-choice-title">
         <h3 id="fork-choice-title">대화 기록 복사하기 <small>(기존 대화 분기)</small></h3>
         <p>마지막으로 완료한 대화까지 이전 질문과 답변을 그대로 가져와요.</p>
         <p class="branch-example">예를 들어 같은 대화를 바탕으로 다른 초안도 만들어 볼 때</p>
         <button id="branch-create" class="quiet-button" type="button">대화 기록으로 시작</button>
-        <p id="branch-status" role="status"></p>
       </section>
     </div>
-    <p class="branch-shared-note">원래 대화는 그대로 남아요. 두 업무는 같은 폴더를 쓰므로 파일을 수정하면 양쪽에 반영돼요.</p>
+    <p id="handoff-status" role="status"></p>
+    <p id="branch-status" role="status"></p>
+    <p id="branch-shared-note" class="branch-shared-note">원래 대화는 그대로 남아요. 두 업무는 같은 폴더를 쓰므로 파일을 수정하면 양쪽에 반영돼요.</p>
     <div class="branch-actions"><button id="branch-cancel" class="quiet-button" type="button">닫기</button></div>
   </dialog>
 
@@ -678,26 +727,32 @@
   <aside id="app-update-activity" class="app-update-activity" aria-label="앱 업데이트 진행" hidden><span class="update-spinner" aria-hidden="true"></span><div role="status" aria-live="polite"><strong id="app-update-activity-title">업데이트 진행 중</strong><p id="app-update-activity-detail"></p></div><button id="app-update-activity-open" type="button" class="text-button" aria-haspopup="dialog" aria-controls="app-update-dialog">보기</button></aside>
 <dialog id="customizations-dialog" class="customizations-dialog" aria-labelledby="customizations-title">
   <header class="customizations-header"><div><h2 id="customizations-title">스킬, 플러그인과 MCP</h2><p id="customizations-context" class="composer-note"></p></div><button id="customizations-close" class="icon-button" type="button" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
-  <div class="customizations-body">
+  <div id="customizations-body" class="customizations-body">
   <div class="customizations-toolbar">
     <div class="customizations-tabs" role="group" aria-label="관리할 항목"><button id="customizations-skills" class="quiet-button" type="button" aria-pressed="true">스킬</button><button id="customizations-plugins" class="quiet-button" type="button" aria-pressed="false">플러그인</button><button id="customizations-mcp" class="quiet-button" type="button" aria-pressed="false">MCP</button></div>
+    <input id="customizations-search" aria-label="항목 찾기" type="search" placeholder="이름이나 설명으로 검색" aria-controls="customizations-list">
     <div class="customizations-scope-row"><label id="customizations-scope-label" for="customizations-scope">저장 범위 <select id="customizations-scope" aria-describedby="customizations-scope-hint"><option value="local">이 프로젝트에서만</option><option value="user">사용자 공통</option></select></label><button id="customizations-refresh" class="quiet-button" type="button">다시 확인</button><button id="customizations-connect" class="quiet-button" type="button" hidden>연결 목록 확인</button></div>
   </div>
-  <p id="customizations-scope-hint" class="composer-note">선택한 범위에 사용 상태를 저장해요. 스킬 원본과 플러그인 설치 파일은 그대로 유지합니다.</p>
-  <p id="customizations-mcp-help" class="composer-note" hidden>선택한 업무의 MCP 서버 상태와 제공 도구를 확인해요. ‘다시 확인’은 받은 목록을 읽고, ‘연결 목록 확인’은 이 업무의 Claude 연결에서 상태를 확인합니다. AI 요청은 보내지 않습니다. 서버 추가와 인증, 사용 설정은 기존 Claude 설정에서 관리합니다.</p>
-  <details id="customizations-help" class="customizations-help"><summary>사용 상태·저장 범위 도움말</summary><div class="customizations-help-content">
+  <p id="customizations-scope-hint" class="sr-only">선택한 범위에 사용 상태를 저장해요. 스킬 원본과 플러그인 설치 파일은 그대로 유지합니다.</p>
+  <p id="customizations-mcp-help" class="composer-note" hidden>‘다시 확인’은 목록을 새로 읽고 ‘연결 목록 확인’은 Claude에 연결해요. AI 요청은 보내지 않습니다. 서버 추가와 인증은 Claude 설정에서 관리하세요.</p>
+  <details id="customizations-help" class="customizations-help"><summary><span id="customizations-help-title">스킬 설정 도움말</span><span id="customizations-shared-inherit">‘따르기’는 이 범위의 별도 지정만 해제해요. 스킬은 삭제하지 않습니다.</span></summary>
+  <div class="customizations-help-content">
+    <div id="customizations-skill-help">
     <p class="customizations-help-key"><strong id="customizations-inherit-title">공통·기존 설정 따르기</strong>는 이 범위의 별도 지정만 지워요. <strong>사용 안 함</strong>은 끄는 값을 저장해요.</p>
     <h3>스킬 사용 상태</h3>
     <dl><dt id="customizations-inherit-term">공통·기존 설정 따르기</dt><dd id="customizations-inherit-description">이 프로젝트에서 별도로 지정한 값만 지우고 공통 설정과 기존 프로젝트 설정, 스킬 원래 규칙을 따릅니다. 스킬을 삭제하거나 반드시 켜는 기능은 아니에요.</dd><dt>사용</dt><dd>Claude에 이름과 설명을 제공하고, /스킬이름으로 직접 호출할 수 있게 설정해요.</dd><dt>이름만 제공</dt><dd>Claude에는 설명 없이 이름만 제공해요. /스킬이름으로 직접 호출할 수도 있어요.</dd><dt>직접 호출만</dt><dd>Claude가 스스로 고르는 목록에는 숨기고, 내가 /스킬이름으로 호출할 때 사용해요.</dd><dt>사용 안 함</dt><dd>Claude와 / 목록에서 숨기고, 이름을 직접 입력해도 실행하지 않도록 설정해요. 파일은 지우지 않습니다.</dd></dl>
-    <p class="customizations-help-example">예: 사용자 공통에서 끈 스킬은 프로젝트에서 ‘공통·기존 설정 따르기’를 선택해도 꺼진 상태를 따릅니다. 이 프로젝트에서만 켜려면 ‘사용’을 선택하세요.</p>
-    <h3>저장 범위와 플러그인</h3>
-    <dl><dt>이 프로젝트에서만</dt><dd>현재 업무 폴더에 저장해요. 같은 폴더를 사용하는 다른 업무와 Claude 터미널에도 적용됩니다.</dd><dt>사용자 공통</dt><dd>같은 Claude 사용자 설정을 사용하는 여러 프로젝트에 적용해요. 프로젝트에 별도 설정이 있으면 그 설정이 우선할 수 있습니다.</dd><dt>플러그인 사용 / 사용 안 함</dt><dd>설치된 플러그인을 켜거나 꺼요. 플러그인이 제공하는 스킬도 함께 관리하며, 삭제하거나 새로 설치하지 않습니다.</dd></dl>
-    <p class="composer-note">저장 후 ‘지금 적용’을 선택하면 이 관리창에 표시된 업무의 Claude Code를 재연결해요. 작업 중이면 중지할 내용을 먼저 안내합니다. ‘나중에’를 선택하면 현재 연결을 유지하며, ‘저장한 설정 적용’이나 상단 재시작 버튼으로 적용할 수 있어요. 다른 업무와 터미널은 각각 재시작해야 합니다. ‘다시 확인’은 목록만 새로 읽어요. 회사 정책이나 스킬 원래 규칙이 변경을 제한할 수 있습니다.</p>
-    <p class="composer-note">표시된 상태는 저장된 설정입니다. 사용자 공통 값보다 이 프로젝트의 별도 설정이 우선하면 변경이 잠기며 이유를 표시합니다. 해당 프로젝트 설정을 먼저 확인하세요.</p>
+    <p class="customizations-help-example">사용자 공통에서 끈 스킬은 프로젝트에서 ‘공통·기존 설정 따르기’를 선택해도 꺼진 상태를 따릅니다. 이 프로젝트에서만 켜려면 ‘사용’을 선택하세요.</p>
     <p class="composer-note">스킬의 ‘사용 안 함’은 스킬 호출과 목록 제공을 끄는 설정입니다. 원본 파일을 삭제하거나 일반 파일 읽기 권한을 차단하지 않습니다.</p>
-    <p class="composer-note">재연결해도 대화는 유지됩니다. 꺼진 플러그인의 이전 지침이 답변에 계속 영향을 준다면 같은 폴더에서 ‘새 업무’로 시작해 확인해 주세요. 별도로 등록된 후크·스킬·프로젝트 지침은 해당 플러그인을 끄는 것만으로 삭제되지 않습니다.</p>
+    </div>
+    <div id="customizations-plugin-help" hidden>
+      <p class="customizations-help-key">플러그인을 끄면 함께 제공되는 스킬도 꺼져요. 설치 파일은 그대로 남습니다.</p>
+      <p class="composer-note">재연결 후에도 이전 지침이 답변에 영향을 준다면 같은 폴더에서 새 업무를 시작해 보세요. 별도로 등록된 후크, 스킬과 프로젝트 지침은 그대로 유지됩니다.</p>
+    </div>
+    <h3>저장 범위</h3>
+    <dl><dt>이 프로젝트에서만</dt><dd>현재 업무 폴더에 저장해요. 같은 폴더를 사용하는 다른 업무와 Claude 터미널에도 적용됩니다.</dd><dt>사용자 공통</dt><dd>같은 Claude 사용자 설정을 사용하는 여러 프로젝트에 적용해요. 프로젝트에 별도 설정이 있으면 그 설정이 우선할 수 있습니다.</dd></dl>
+    <p class="composer-note">‘지금 적용’을 누르면 대화를 유지한 채 이 업무의 Claude Code를 재연결해요. 진행 중인 작업은 중지 전에 알려 드려요. ‘나중에’를 선택하면 현재 연결을 유지하고, ‘저장한 설정 적용’이나 상단 재시작 버튼으로 반영할 수 있어요. 다른 업무와 터미널은 각각 재시작하세요. ‘다시 확인’은 목록만 새로 읽어요.</p>
+    <p class="composer-note">목록에는 저장한 설정이 표시돼요. 프로젝트 설정이나 회사 정책 등으로 변경이 제한되면 항목에 이유가 표시됩니다.</p>
   </div></details>
-  <label for="customizations-search">항목 찾기</label><input id="customizations-search" type="search" placeholder="이름이나 설명으로 검색">
   <p id="customizations-status" role="status" class="composer-note"></p><button id="customizations-apply" class="quiet-button" type="button" hidden>저장한 설정 적용</button><div id="customizations-list"></div>
   <details id="customizations-settings-path"><summary>설정 저장 위치</summary><p id="customizations-path" class="composer-note"></p></details></div>
 </dialog>

@@ -23,7 +23,9 @@ Element.prototype.removeAttribute=function(name){delete this.attributes[name];};
 Element.prototype.contains=function(node){for(let n=node;n;n=n.parent)if(n===this)return true;return false;};
 Element.prototype.getBoundingClientRect=function(){return {left:20,right:240,top:50,bottom:80,width:220,height:30};};
 Element.prototype.closest=function(selector){
-  if(selector==='#sessions .session-title-button[data-session-tooltip]')return this.tooltipOwner||null;
+  if(selector.includes('#sessions .session-title-button[data-session-tooltip]'))
+    return this.tooltipOwner||(this.getAttribute('title')!==null?this:null);
+  if(selector==='dialog[open]')return this.dialog||null;
   if(selector==='.session-background-badge')return this.isBadge?this:null;
   return null;
 };
@@ -50,6 +52,119 @@ class SessionTooltipFrontendTests(unittest.TestCase):
             capture_output=True, timeout=20,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_dialog_close_button_uses_its_existing_accessible_label(self):
+        self.run_case("""
+          const close=el('button');close.tooltipOwner=close;
+          close.matches=sel=>sel.includes('dialog button');
+          close.setAttribute('aria-label','보관한 업무 닫기');
+          handlers.pointerover({...move,target:close});flushTimers();
+          assert.equal(tip.dataset.kind,'close');
+          assert.equal(tip.children[0].textContent,'보관한 업무 닫기');
+          assert.equal(close.getAttribute('title'),null);
+          handlers.pointerout({target:close,relatedTarget:null});assert.equal(tip.hidden,true);
+          assert.equal(close.getAttribute('aria-label'),'보관한 업무 닫기');
+        """)
+
+    def test_control_replaces_native_hint_and_restores_title_after_dismissal(self):
+        self.run_case("""
+          const control=el('button');control.setAttribute('title','밝은 모드로 전환');
+          control.setAttribute('aria-describedby','help');
+          const over={...move,target:control};
+          handlers.pointerover(over);
+          assert.equal(control.getAttribute('title'),'');assert.equal(tip.hidden,true);
+          flushTimers();assert.equal(tip.dataset.compact,'true');
+          assert.equal(tip.children[0].textContent,'밝은 모드로 전환');
+          assert.equal(control.getAttribute('aria-describedby'),'help session-tooltip');
+          handlers.keydown({key:'Escape'});handlers.pointermove(over);flushTimers();
+          assert.equal(tip.hidden,true);assert.equal(control.getAttribute('title'),'');
+          assert.equal(control.getAttribute('aria-describedby'),'help');
+          handlers.pointerout({...over,relatedTarget:null});
+          assert.equal(control.getAttribute('title'),'밝은 모드로 전환');
+          handlers.focusin(over);flushTimers();assert.equal(tip.hidden,false);
+          handlers.focusout(over);assert.equal(tip.hidden,true);
+        """)
+
+    def test_new_title_wins_and_dialog_hint_uses_the_modal_layer(self):
+        self.run_case("""
+          const dialog=el('dialog'), control=el('button');control.dialog=dialog;
+          control.setAttribute('title','간편 화면 켜기 · 채팅과 업무 목록만 표시');
+          control.id='mini-mode-toggle';
+          const event={...move,target:control};
+          let open=false;
+          tip.showPopover=()=>{open=true;};tip.hidePopover=()=>{open=false;};
+          tip.matches=selector=>selector===':popover-open'&&open;
+          handlers.pointerover(event);flushTimers();assert.equal(open,true);
+          assert.ok(dialog.contains(tip));assert.equal(tip.dataset.compact,'false');
+          assert.equal(tip.children[0].textContent,'간편 화면 켜기');
+          assert.equal(tip.children[1].textContent,'채팅과 업무 목록만 표시');
+          handlers.pointerdown(event);assert.equal(open,false);
+          control.setAttribute('title','간편 화면 끄기 · 전체 도구 표시');
+          handlers.close({target:dialog});
+          assert.equal(control.getAttribute('title'),'간편 화면 끄기 · 전체 도구 표시');
+        """)
+
+    def test_chart_text_and_multiline_titles_are_inert_and_hover_is_cancelable(self):
+        self.run_case("""
+          const mark=el('rect');mark.tooltipOwner=mark;mark.dataset.chartHint='true';
+          mark.setAttribute('aria-label','자료 A · 수량 -1.5건');
+          handlers.pointerover({...move,target:mark});flushTimers();
+          assert.equal(tip.dataset.kind,'chart');
+          assert.equal(tip.children[0].textContent,mark.getAttribute('aria-label'));
+          handlers.pointerout({target:mark,relatedTarget:null});
+          const file=el('button');file.setAttribute('title','<b>제목</b>\\n폴더 경로');
+          const event={...move,target:file};
+          handlers.pointerover(event);handlers.pointerout({...event,relatedTarget:null});
+          flushTimers();assert.equal(tip.hidden,true);
+          handlers.pointerover(event);flushTimers();
+          assert.equal(tip.children[0].textContent,'<b>제목</b>');
+          assert.equal(tip.children[1].textContent,'폴더 경로');
+          windowHandlers.blur();assert.equal(tip.hidden,true);
+          assert.equal(file.getAttribute('title'),'<b>제목</b>\\n폴더 경로');
+        """)
+
+    def test_answer_hint_distinguishes_work_chat_and_removal(self):
+        self.run_case("""
+          const mark=el('button',null,'answer-bookmark');mark.tooltipOwner=mark;
+          const hover={...move,target:mark};
+          mark.setAttribute('aria-pressed','false');
+          mark.matches=()=>true;
+          handlers.pointerover(hover);assert.equal(tip.hidden,true);
+          handlers.scroll();flushTimers();
+          assert.equal(tip.dataset.kind,'bookmark');
+          assert.equal(tip.children[0].textContent,'책갈피 추가');
+          assert.match(tip.children[1].textContent,/검색/);
+          assert.match(tip.children[1].textContent,/다른 업무/);
+          assert.equal(mark.getAttribute('aria-describedby'),'session-tooltip');
+          handlers.pointerout({...hover,relatedTarget:null});
+          assert.equal(mark.getAttribute('aria-describedby'),null);
+          currentMode='chat';handlers.focusin(hover);flushTimers();
+          assert.match(tip.children[1].textContent,/전체 보기/);
+          assert.doesNotMatch(tip.children[1].textContent,/다른 업무/);
+          handlers.focusout(hover);mark.setAttribute('aria-pressed','true');
+          handlers.pointerover(hover);flushTimers();
+          assert.equal(tip.children[0].textContent,'책갈피 해제');
+          assert.match(tip.children[1].textContent,/원래 답변/);
+          handlers.scroll();mark.setAttribute('aria-disabled','true');
+          handlers.pointermove(hover);flushTimers();assert.equal(tip.hidden,true);
+          handlers.pointerover(move);flushTimers();assert.equal(tip.dataset.kind,'title');
+        """)
+
+    def test_bookmark_hint_respects_drag_escape_and_screen_edges(self):
+        self.run_case("""
+          const mark=el('button',null,'answer-bookmark');mark.tooltipOwner=mark;
+          mark.getBoundingClientRect=()=>({top:10,bottom:36,left:12,right:38,width:26});
+          const hover={...move,target:mark};
+          handlers.pointerover({...hover,buttons:1});flushTimers();assert.equal(tip.hidden,true);
+          handlers.pointerover(hover);flushTimers();
+          assert.equal(tip.style.left,'12px');assert.equal(tip.style.top,'44px');
+          handlers.keydown({key:'Escape'});handlers.pointermove(hover);flushTimers();
+          assert.equal(tip.hidden,true);
+          handlers.pointerout({...hover,relatedTarget:null});
+          mark.getBoundingClientRect=()=>({top:700,bottom:726,left:1140,right:1166,width:26});
+          handlers.focusin(hover);flushTimers();
+          assert.equal(tip.style.left,'968px');assert.equal(tip.style.top,'662px');
+        """)
 
     def test_scroll_and_resize_resume_without_restarting_hover_timer(self):
         self.run_case("""

@@ -2,9 +2,10 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from local_app.server import LocalApp
+from local_app.server import Handler, LocalApp
 
 
 class ContextNoticeTests(unittest.TestCase):
@@ -19,6 +20,10 @@ class ContextNoticeTests(unittest.TestCase):
 
     def usage(self, used):
         self.item['contextUsage'] = {'usedTokens': used, 'windowTokens': 100000, 'percent': 60}
+
+    def post(self, **data):
+        handler = SimpleNamespace(server=SimpleNamespace(app=self.app), reply=lambda result: result)
+        return Handler.dispatch_post(handler, '/api/session/context-notice', {'id': self.sid, **data})
 
     def test_exact_threshold_and_busy_states_do_not_consume_notice_or_save(self):
         with patch.object(self.app, 'save') as save:
@@ -57,3 +62,161 @@ class ContextNoticeTests(unittest.TestCase):
         other = self.app.create(self.item['workspace'], True)['id']
         self.app.get(other)['contextUsage'] = dict(self.item['contextUsage'])
         self.assertTrue(self.app.claim_context_notice(other)['show'])
+
+    def test_critical_has_one_claim_after_advisory_and_persists_across_restart(self):
+        self.item.update(sessionId='native', lastRunId='first')
+        self.usage(89999)  # Rounded display alone cannot claim a critical warning.
+        self.assertFalse(self.post(critical=True, runId='first')['show'])
+        self.assertEqual(self.post(critical=False, runId='first'), {'show': True, 'contextNoticeShown': True})
+        self.item['lastRunId'] = 'next'
+        self.usage(90000)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            replies = list(pool.map(lambda _: self.post(critical=True, runId='next'), range(4)))
+        self.assertEqual(sum(reply['show'] for reply in replies), 1)
+        self.assertTrue(all(r['contextCriticalNoticeShown'] and r['contextNoticeShown'] for r in replies))
+        restarted = LocalApp(self.app.state, demo=True)
+        self.addCleanup(restarted.close)
+        restored = restarted.public(restarted.get(self.sid))
+        self.assertTrue(restored['contextNoticeShown'])
+        self.assertTrue(restored['contextCriticalNoticeShown'])
+        self.assertEqual(restored['contextUsage']['usedTokens'], 90000)
+        with patch.object(restarted, 'save') as save:
+            self.assertFalse(restarted.claim_context_notice(self.sid)['show'])
+            save.assert_not_called()
+
+    def test_direct_critical_supersedes_advisory_without_altering_receipt(self):
+        self.item['resultReceipt'] = {'runId': 'receipt', 'revision': 3, 'seenRevision': 2}
+        before = self.app.public(self.item)['resultReceipt'].copy()
+        self.usage(100000)
+        self.assertEqual(self.post(critical=True, runId=None),
+                         {'show': True, 'contextNoticeShown': True, 'contextCriticalNoticeShown': True})
+        self.usage(70000)
+        self.assertFalse(self.post(critical=False, runId=None)['show'])
+        self.assertEqual(self.app.public(self.item)['resultReceipt'], before)
+
+    def test_stale_claim_bad_measurement_and_chat_do_not_consume_warning(self):
+        self.item['lastRunId'] = 'current'
+        self.usage(92000)
+        with patch.object(self.app, 'save') as save:
+            self.assertFalse(self.post(critical=True, runId='older')['show'])
+            self.assertFalse(self.post(critical=False, runId='current')['show'])
+            for bad in ({'critical': True}, {'critical': 1, 'runId': 'current'},
+                        {'critical': True, 'runId': []}, {'critical': True, 'runId': 'current', 'extra': 1}):
+                with self.assertRaises(ValueError):
+                    self.post(**bad)
+            for used in (100001, True, 90000.0):
+                self.usage(used)
+                self.assertFalse(self.post()['show'])
+            save.assert_not_called()
+        chat = self.app.create(kind='chat')['id']
+        self.app.get(chat)['contextUsage'] = {'usedTokens': 90, 'windowTokens': 100}
+        with self.assertRaises(ValueError):
+            self.app.claim_context_notice(chat)
+        self.usage(95000)
+        self.assertTrue(self.post(critical=True, runId='current')['show'])
+
+    def test_failed_critical_save_rolls_back_only_new_flags(self):
+        for earlier in (False, True):
+            if earlier:
+                self.usage(80000)
+                self.assertTrue(self.post()['show'])
+            self.usage(99000)
+            with patch.object(self.app, 'save', side_effect=OSError('fixture')):
+                with self.assertRaises(OSError):
+                    self.post(critical=True, runId=None)
+            public = self.app.public(self.item)
+            self.assertEqual(public['contextNoticeShown'], earlier)
+            self.assertFalse(public['contextCriticalNoticeShown'])
+        self.assertTrue(self.post(critical=True, runId=None)['show'])
+
+    def test_compact_result_without_usage_keeps_boundary_and_discards_old_reading(self):
+        self.item.update(state='running', sessionId='native', lastRunId='compact')
+        self.item['messages'] = [{'role': 'user', 'text': '/compact', 'runId': 'compact'}]
+        self.usage(94000)
+        self.app.emit(self.sid, 'result', {'sessionId': 'native', 'contextCompacted': True})
+        self.assertIsNone(self.app.public(self.item)['contextUsage'])
+        result = self.item['events'][-1]
+        self.assertEqual(result['type'], 'result')
+        self.assertTrue(result['data']['contextCompacted'])
+        self.assertIsNone(result['data']['contextUsage'])
+        self.assertFalse(self.post(critical=True, runId='compact')['show'])
+        self.assertIs(self.app.public(self.item)['contextCompacted'], True)
+        self.assertNotIn('contextCompacted', self.app.bootstrap()['sessions'][0])
+        snapshot = self.app.poll_events(self.sid, self.item['seq'] + 1, timeout=0)['recovery']['session']
+        self.assertIs(snapshot['contextCompacted'], True)
+        self.assertEqual(snapshot['lastRunId'], 'compact')
+        restarted = LocalApp(self.app.state, demo=True)
+        self.addCleanup(restarted.close)
+        loaded = restarted.get(self.sid)
+        self.assertIs(restarted.public(loaded)['contextCompacted'], True)
+        loaded['lastRunId'] = 'another'
+        self.assertNotIn('contextCompacted', restarted.public(loaded))
+        loaded.update(lastRunId='compact', sessionId='another-session')
+        self.assertNotIn('contextCompacted', restarted.public(loaded))
+
+    def test_unconfirmed_and_unrelated_results_cannot_keep_completion(self):
+        self.item.update(state='running', sessionId='native', lastRunId='compact')
+        self.item['messages'] = [{'role': 'user', 'text': '/compact', 'runId': 'compact'}]
+        self.app.emit(self.sid, 'result', {'sessionId': 'native', 'contextCompacted': True})
+        for fields in ({}, {'contextCompacted': 1}, {'contextCompacted': True, 'runId': 'old'},
+                       {'contextCompacted': True, 'sessionId': 'other'}):
+            self.app.emit(self.sid, 'result', {'sessionId': 'native', **fields})
+            self.assertNotIn('contextCompacted', self.app.public(self.item))
+            self.assertNotIn('contextCompacted', self.item['events'][-1]['data'])
+        chat = self.app.create(kind='chat')['id']
+        entry = self.app.get(chat)
+        entry.update(state='running', sessionId='chat', lastRunId='chat-run')
+        self.app.emit(chat, 'result', {'sessionId': 'chat', 'contextCompacted': True})
+        self.assertNotIn('contextCompacted', self.app.public(entry))
+        self.assertNotIn('contextCompacted', entry['events'][-1]['data'])
+
+    def test_rearm_only_after_confirmed_compact_or_clear(self):
+        self.item.update(state='done', sessionId='native', lastRunId='first')
+        self.usage(95000)
+        self.assertTrue(self.post(critical=True, runId='first')['show'])
+        for data in ({}, dict(contextCompacted=True, runId='old')):
+            self.app.emit(self.sid, 'result', dict(sessionId='native', **data))
+            self.assertTrue(self.item['contextCriticalNoticeShown'])
+        self.item.update(state='running', lastRunId='auto-compact')
+        self.app.emit(self.sid, 'result', dict(sessionId='native', contextCompacted=True))
+        self.assertFalse(self.app.public(self.item)['contextNoticeShown'])
+        self.usage(91000)
+        self.assertTrue(self.post(critical=True, runId='auto-compact')['show'])
+        self.item.update(state='running', lastRunId='clear')
+        self.app.emit(self.sid, 'conversation_reset', {
+            'sessionId': 'native', 'trigger': 'clear', 'conversationId': 'a' * 8 + '-aaaa-aaaa-aaaa-' + 'a' * 12})
+        self.assertFalse(self.app.public(self.item)['contextCriticalNoticeShown'])
+        self.assertFalse(self.app.public(self.item)['contextNoticeShown'])
+
+    def test_async_measurement_persists_and_cannot_reopen_a_previous_turn(self):
+        self.item.update(state='running', sessionId='native', lastRunId='new')
+        self.app.emit(self.sid, 'result', dict(sessionId='native',
+                      contextUsage=dict(usedTokens=360000, windowTokens=1000000)))
+        update = dict(runId='new', sessionId='native', contextUsage=dict(
+                      usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000))
+        for fields in (dict(runId='old'), dict(sessionId='other'), dict(contextUsage={})):
+            self.app.emit(self.sid, 'context_usage', {**update, **fields})
+        self.assertEqual(self.item['contextUsage']['percent'], 36)
+        self.app.emit(self.sid, 'context_usage', update)
+        self.assertEqual(self.item['contextUsage']['percent'], 90)
+        self.assertTrue(self.post(critical=True, runId='new')['show'])
+        restarted = LocalApp(self.app.state, demo=True)
+        self.addCleanup(restarted.close)
+        self.assertEqual(restarted.public(restarted.get(self.sid))['contextUsage'],
+                         dict(usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000, percent=90))
+        self.app.emit(self.sid, 'model_changed', {'model': 'another'})
+        self.app.emit(self.sid, 'context_usage', update)
+        self.assertIsNone(self.app.public(self.item)['contextUsage'])
+
+    def test_reset_and_next_run_retire_completion(self):
+        self.item.update(state='running', sessionId='native', lastRunId='compact')
+        self.app.emit(self.sid, 'result', {'sessionId': 'native', 'contextCompacted': True})
+        self.item['state'] = 'running'
+        self.app.emit(self.sid, 'conversation_reset', {
+            'sessionId': 'native', 'trigger': 'clear', 'conversationId': 'a' * 8 + '-aaaa-aaaa-aaaa-' + 'a' * 12})
+        self.assertNotIn('contextCompaction', self.item)
+        self.app.emit(self.sid, 'connected', {'sessionId': 'native'})
+        self.app.emit(self.sid, 'result', {'sessionId': 'native', 'contextCompacted': True})
+        self.assertIs(self.app.public(self.item)['contextCompacted'], True)
+        self.app.emit(self.sid, 'status', {'state': 'starting'})
+        self.assertNotIn('contextCompaction', self.item)

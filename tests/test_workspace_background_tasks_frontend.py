@@ -151,6 +151,59 @@ class BackgroundTasksFrontendTests(unittest.TestCase):
           assert.equal(resets,2);assert.equal(WorkspaceBackgroundTasks.unread(active).length,1);
         """)
 
+    def test_clipped_unread_summaries_stay_separate_and_stable_until_reopen(self):
+        self.run_case("""
+          const task=(id,state,seen=false)=>({id,runId:'old-'+id,state,completionReceipt:{id:id.repeat(64),seen}});
+          active={id:'s1',state:'running',lastRunId:'new',backgroundTasks:[
+            task('a','completed'),task('b','error'),task('c','cancelled'),task('d','completed',true),
+            task('e','running'),task('f','unknown'),{id:'legacy',state:'completed',runId:'old'}]};
+          sessions=[active];renderSessions=()=>{};
+          const queue=[];requestAnimationFrame=fn=>queue.push(fn);
+          const flush=()=>{while(queue.length)queue.shift()();};
+          const tasks=WorkspaceBackgroundTasks,conversation=$('conversation'),latest=el('article',null,'message');
+          latest.dataset.runId='new';conversation.append(latest);
+          tasks.reset(active.id);tasks.restore();flush();
+          const group=conversation.querySelector('.background-earlier-results');
+          assert.equal(conversation.children.length,2);assert.equal(conversation.children[0],latest);
+          assert.equal(group.dataset.runId,undefined);
+          assert.equal(group.firstChild.textContent,'이전 요청의 백그라운드 결과');
+          const ids=section=>section.children.slice(1).map(card=>card.dataset.backgroundTaskId).join(',');
+          assert.equal(ids(group),'a,b,c');assert.equal(group.children[1].dataset.runId,'old-a');
+          const original=group.children[1];original.firstChild.open=true;
+          tasks.acknowledge('s1',['a'.repeat(64)]);flush();
+          assert.equal(group.children[1],original);assert.equal(original.firstChild.open,true);
+          assert.equal(original.dataset.backgroundReceiptSeen,'true');assert.equal(ids(group),'a,b,c');
+          assert.equal(tasks.unread(active).length,2);
+          tasks.reset();assert.equal(group.parent,null);tasks.restore();flush();
+          const reopened=conversation.querySelector('.background-earlier-results');
+          assert.equal(ids(reopened),'b,c');
+          tasks.acknowledge('s1',['b'.repeat(64),'c'.repeat(64)]);flush();
+          assert.equal(tasks.status(active),null);assert.equal(ids(reopened),'b,c');
+          tasks.reset();tasks.restore();flush();
+          assert.equal(conversation.querySelector('.background-earlier-results'),null);
+          assert.equal(conversation.children.length,1);
+        """)
+
+    def test_unread_card_moves_with_its_original_anchor_and_never_claims_the_current_run(self):
+        self.run_case("""
+          const receipt={id:'job',runId:'earlier',state:'completed',completionReceipt:{id:'a'.repeat(64),seen:false}};
+          active={id:'s1',state:'running',lastRunId:'new',backgroundTasks:[receipt]};sessions=[active];
+          const queue=[];requestAnimationFrame=fn=>queue.push(fn);
+          const paint=()=>{WorkspaceBackgroundTasks.sync();while(queue.length)queue.shift()();};
+          const conversation=$('conversation'),latest=el('article',null,'message'),old=el('article',null,'message');
+          latest.dataset.runId='new';old.dataset.runId='earlier';old.nextSibling=latest;
+          conversation.append(old,latest);WorkspaceBackgroundTasks.reset(active.id);paint();
+          const card=conversation.children[1];assert.equal(card.dataset.backgroundTaskId,'job');
+          assert.equal(conversation.querySelector('.background-earlier-results'),null);
+          old.remove();paint();
+          assert.equal(conversation.children.length,2);assert.equal(conversation.firstChild,latest);
+          assert.equal(conversation.children[1].children[1],card);
+          conversation.prepend(old);paint();
+          assert.equal(conversation.querySelector('.background-earlier-results'),null);
+          assert.equal(conversation.children[1],card);assert.equal(card.dataset.runId,'earlier');
+          assert.equal(conversation.children[2],latest);assert.equal(active.state,'running');
+        """)
+
     def test_restart_metadata_counts_hydrate_at_same_revision_without_losing_receipt_identity(self):
         self.run_case("""
           const metadata={id:'s1',backgroundTasks:[],backgroundTasksRevision:7,backgroundTasksMetadataOnly:true,

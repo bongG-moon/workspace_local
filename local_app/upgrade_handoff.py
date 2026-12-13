@@ -192,6 +192,46 @@ class UpgradeHandoff:
         except (OSError, ValueError):
             self.warning = '이전 초안 보관 위치를 확인하지 못했습니다. 저장 기록은 유지됩니다.'
 
+    def delete_session(self, sid):
+        """Remove just this work's drafts from ready and retained update snapshots.
+
+        Caller holds app.lock. Return the files still needed by other drafts,
+        including retained snapshots not currently offered to the UI.
+        """
+        folder = safe(self.app.state / 'upgrade-recovery')
+        paths = [safe(self.path)]
+        if folder.exists():
+            paths.extend(p for p in folder.iterdir() if re.fullmatch(r'[0-9a-f]{32}\.json', p.name))
+        protected = set()
+        for path in paths:
+            if not safe(path).exists():
+                continue
+            try:
+                record = read(path, MAX_SNAPSHOT + 4096)
+                restored = _restore_record(record, self.version)
+                if path != self.path and (not restored or path.stem != restored['requestId']):
+                    raise ValueError('이전 초안의 식별자를 확인할 수 없어요.')
+            except (TypeError, AttributeError, RecursionError) as exc:
+                raise ValueError('이전 초안 기록을 확인할 수 없어요.') from exc
+            original = record['snapshot']
+            updated = dict(original)
+            if original['sessionId'] == sid:
+                updated['sessionId'] = None
+            for field in ('drafts', 'stashes'):
+                if field in original:
+                    updated[field] = [row for row in original[field] if row['id'] != sid]
+                    for row in updated[field]:
+                        protected.update(row['attachments'])
+            if updated == original:
+                continue
+            if path == self._restore_path:
+                self._checked_restore(path)
+            record['snapshot'] = updated
+            HistoryStore(self.app.state)._write(path, json.dumps(record, ensure_ascii=False).encode('utf-8'))
+            if path == self._restore_path:
+                self.restore['snapshot'] = snapshot(updated)
+        return protected
+
     def _checked_restore(self, path):
         stored = _restore_record(read(safe(path), MAX_SNAPSHOT + 4096), self.version)
         if (stored is None or stored['requestId'] != self.restore['requestId']

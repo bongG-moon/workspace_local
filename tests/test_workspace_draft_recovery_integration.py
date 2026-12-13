@@ -11,7 +11,10 @@ LOAD = r'''
 context.fixture=JSON.parse(process.argv[6]);context.requests=[];
 context.fetch=async(route,options={})=>{
   const body=options.body?JSON.parse(options.body):null;context.requests.push({route,body});
-  return {ok:true,json:async()=>route==='/api/bootstrap'?{sessions:[],demo:true}:
+  if(context.fixture.hold && route.split('?')[0]===context.fixture.hold&&!body){
+    await new Promise(resolve=>context.release=resolve);
+  }
+  return {ok:true,json:async()=>route==='/api/bootstrap'?{sessions:context.fixture.sessions,demo:true}:
     route==='/api/drafts'?(body?{id:body.id,revision:body.revision+1}:context.fixture):{ok:true}};
 };
 for(const file of JSON.parse(process.argv[4]))vm.runInContext(fs.readFileSync(file,'utf8'),context,{filename:file});
@@ -22,15 +25,57 @@ for(const file of JSON.parse(process.argv[5]))vm.runInContext(fs.readFileSync(fi
 
 @unittest.skipUnless(NODE, 'Node.js is required')
 class DraftRecoveryIntegrationTests(unittest.TestCase):
-    def run_case(self, scenario, entries=()):
+    def run_case(self, scenario, entries=(), *, hold=None, selected='home', sessions=()):
         harness = HARNESS.replace('Date,Map,Set,', 'Date,Map,Set,TextEncoder,').replace(
             "vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context,{filename:'app.js'});", LOAD)
         result = subprocess.run([NODE, '-', str(ROOT/'local_app/web/app.js'), '(async()=>{'+scenario+'})()',
             json.dumps([str(ROOT/'local_app/web/drafts.js'), str(ROOT/'local_app/web/upgrade-handoff.js')]),
             json.dumps([str(ROOT/'local_app/web/chat-shortcuts.js')]),
-            json.dumps({'entries':list(entries), 'selectedId':'home'})], input=harness,
+            json.dumps({'entries':list(entries), 'selectedId':selected, 'hold':hold, 'sessions':list(sessions)})], input=harness,
             text=True, encoding='utf-8', capture_output=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stderr or result.stdout)
+
+    def test_cancelled_automatic_restore_does_not_paste_work_files_into_chat(self):
+        self.run_case(r'''
+          assert.equal(pendingSelection.id,'A');
+          await switchMode('chat');release();
+          for(let n=0;n<20;n++)await Promise.resolve();
+          assert.equal(active,null);assert.equal(currentMode,'chat');
+          assert.equal($('prompt').value,'chat only');assert.equal(attachments.length,0);
+          assert.equal(drafts.get('A').attachments[0],'A.csv');
+          assert.equal(drafts.get('home').text,'work home');await WorkspaceDraftPersistence.flush();
+          assert.equal(requests.filter(r=>r.route==='/api/send').length,0);
+        ''', [{'id':'home','revision':1,'draft':{'text':'work home','attachments':[]},'stash':None},
+              {'id':'home:chat','revision':1,'draft':{'text':'chat only','attachments':[]},'stash':None},
+              {'id':'A','revision':2,'draft':{'text':'A','attachments':['A.csv']},'stash':None}],
+              hold='/api/session', selected='A', sessions=[{'id':'A','title':'A','kind':'work','state':'idle'}])
+
+    def test_typing_before_read_does_not_merge_old_files_or_change_other_drafts(self):
+        self.run_case(r'''
+          assert.equal(WorkspaceDraftPersistence.isReady(),false);
+          $('prompt').value='새 질문';saveDraft();
+          await switchMode('chat');release();await WorkspaceDraftPersistence.load();
+          assert.equal($('prompt').value,'chat only');
+          await switchMode('work');await WorkspaceDraftPersistence.flush();
+          assert.equal($('prompt').value,'새 질문');assert.equal(attachments.length,0);
+          const writes=requests.filter(r=>r.route==='/api/drafts'&&r.body&&r.body.id==='home');
+          assert.equal(writes.length,1);assert.equal(writes[0].body.revision,7);
+          assert.equal(writes[0].body.draft.text,'새 질문');assert.equal(writes[0].body.draft.attachments.length,0);
+          assert.equal(requests.filter(r=>r.route==='/api/send').length,0);
+        ''', [{'id':'home','revision':7,'draft':{'text':'기존 질문','attachments':['old.csv']},'stash':None},
+              {'id':'home:chat','revision':1,'draft':{'text':'chat only','attachments':[]},'stash':None}],hold='/api/drafts')
+
+    def test_early_switch_restores_both_home_drafts_without_overwriting_either(self):
+        self.run_case(r'''
+          assert.equal(WorkspaceDraftPersistence.isReady(),false);
+          await switchMode('chat');release();await WorkspaceDraftPersistence.load();
+          await WorkspaceDraftPersistence.flush();
+          assert.equal($('prompt').value,'chat');assert.equal(attachments.length,0);
+          assert.equal(drafts.get('home').text,'work');assert.equal(drafts.get('home').attachments[0],'A.csv');
+          const writes=requests.filter(r=>r.route==='/api/drafts'&&r.body);
+          assert.equal(writes.length,1);assert.equal(writes[0].body.id,'home:chat');assert.equal(writes[0].body.draft.text,'chat');
+        ''', [{'id':'home','revision':1,'draft':{'text':'work','attachments':['A.csv']},'stash':None},
+              {'id':'home:chat','revision':1,'draft':{'text':'chat','attachments':[]},'stash':None}],hold='/api/drafts')
 
     def test_durable_stash_tombstone_rejects_stale_handoff(self):
         self.run_case(r'''

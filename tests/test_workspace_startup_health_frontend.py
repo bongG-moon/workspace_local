@@ -20,6 +20,8 @@ const controls=['new-chat','settings-open','shortcuts-open','workflow-open','sch
 modules['session-groups']='WorkspaceSessionGroups';controls.push('task-group-create');
 modules['release-history']='WorkspaceReleaseHistory';controls.push('release-history-open','release-history-refresh');
 modules['conversation-nav']='WorkspaceConversationNav';
+modules['message-targets']='WorkspaceMessageTargets';modules['message-search']='WorkspaceMessageSearch';
+modules['bookmark-picker']='WorkspaceBookmarkPicker';modules['bookmark-references']='WorkspaceBookmarkReferences';
 const posted=[],restores=[],directCalls=[];
 const context={assert,console,URL,URLSearchParams,Math,JSON,Object,Map,Set,Date:{now:()=>now},location:{href:'http://127.0.0.1:1234/',hash:'#token=TEST_AUTH_SECRET',reload:()=>reloads++},
  crypto:{randomUUID:()=> '12345678-abcd-1234-abcd-123456789abc'},
@@ -326,6 +328,25 @@ class WorkspaceStartupHealthFrontendTests(unittest.TestCase):
           assert.equal(storage.has('workspace.uiRecovery.v1'),false);
         })()""")
 
+    def test_reopen_waits_for_storage_and_only_accepts_known_home_namespaces(self):
+        self.run_case(r"""(async()=>{
+          let allow=false,owner='home:chat';
+          health.attach({...hooks,saveBeforeReload:async()=>{if(!allow)throw Error('not saved')},
+            capture:()=>({sessionId:null,drafts:[{id:owner,text:'draft',attachments:[]}],
+              stashes:[{id:'home:work',text:'work',attachments:[],selectionStart:0,selectionEnd:1}]})});
+          assert.equal(await health.requestRecovery(),false);assert.equal(readReloads(),0);
+          allow=true;owner='home:unknown';assert.equal(await health.requestRecovery(),false);
+          owner='home:chat';assert.equal(await health.requestRecovery(),true);assert.equal(readReloads(),1);
+        })()""")
+
+    def test_screen_recovery_does_not_discard_conflicting_storage(self):
+        self.run_case(r"""(async()=>{
+          const raw=JSON.stringify({version:1,savedAt:1000000,sessionId:'A',drafts:[{id:'A',text:'edit',attachments:[]}]});
+          storage.set('workspace.uiRecovery.v1',raw);health.attach({...hooks,restore:async()=>({conflicts:['A']})});
+          installAll();fire('DOMContentLoaded');await health.bootstrapReady();await flush();
+          assert.equal(storage.get('workspace.uiRecovery.v1'),raw);
+        })()""")
+
     def test_stash_snapshot_roundtrip_preserves_utf16_selection_and_attachments(self):
         self.run_case(r"""(async()=>{
           const saved={sessionId:'A',drafts:[],stashes:[{id:'A',text:'A😀한글',attachments:['C:/원본.png'],selectionStart:1,selectionEnd:5}]};
@@ -484,6 +505,16 @@ class WorkspaceScreenRecoveryIntegrationTests(unittest.TestCase):
           assert.equal(drafts.has('home'),false);
           await recoveryHooks.restore({sessionId:null,drafts:[{id:'home',text:'old home draft',attachments:['C:/old.csv']}]});
           assert.equal($('prompt').value,'typed before composer loaded');assert.equal(attachments[0],'C:/new.csv');
+        })()""")
+
+    def test_home_snapshot_cannot_replace_an_open_tasks_input(self):
+        self.run_case(r"""(async()=>{
+          active={id:'A',state:'idle'};sessions=[{id:'A'}];
+          $('prompt').value='task A';attachments=['A.csv'];
+          const outcome=await recoveryHooks.restore({sessionId:null,drafts:[{id:'home',text:'home',attachments:[]}]});
+          assert.equal(outcome.selectionChanged,true);assert.equal($('prompt').value,'task A');
+          saveDraft();assert.equal(drafts.get('A').text,'task A');assert.equal(drafts.get('A').attachments[0],'A.csv');
+          assert.equal(drafts.get('home').text,'home');
         })()""")
 
     def test_late_recovery_selection_cannot_overwrite_another_tasks_draft(self):

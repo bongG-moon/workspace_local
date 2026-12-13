@@ -97,6 +97,32 @@ class WorkspaceDialogTests(unittest.TestCase):
           assert.equal(selected,'6');assert.equal($('tasks-dialog').open,false);
         })()""")
 
+    def test_full_list_keeps_task_details_and_omits_chat_storage(self):
+        self.run_case(r"""(async()=>{
+          const work={id:'work',title:'긴 제목 '.repeat(20),workspace:'C:\\기록\\자료 (최종)',state:'running',pinned:true,updated:100};
+          const chat={...work,id:'chat',kind:'chat',title:'간단한 질문',workspace:'private-chat-storage'};
+          sessions=[work,chat];renderSessions();$('tasks-open').onclick();
+          const list=$('all-sessions'),button=list.querySelector('.all-session');
+          assert.equal(list.children.length,1);
+          assert.equal(button.querySelector('.session-kicker'),null);
+          assert.equal(button.querySelector('.session-title').textContent,work.title);
+          assert.equal(button.querySelector('.all-session-path').querySelector('bdi').textContent,work.workspace);
+          assert.equal(button.querySelector('time').textContent,when(work.updated));
+          for(const text of ['고정한 업무',work.title,work.workspace,'진행 중']){
+            assert.ok(button.title.includes(text));assert.ok(button.getAttribute('aria-label').includes(text));
+          }
+          assert.equal(list.querySelector('.session-pin').getAttribute('aria-pressed'),'true');
+          work.state='error';work.pinned=false;renderAllSessions();
+          assert.equal(list.querySelector('.all-session'),button);
+          assert.equal(button.querySelector('.session-meta').dataset.state,'error');
+          assert.ok(button.title.includes('확인 필요')&&!button.title.includes('고정한 업무'));
+          currentMode='chat';renderAllSessions();
+          const conversation=list.querySelector('.all-session');
+          assert.equal(conversation.querySelector('.all-session-path'),null);
+          assert.ok(conversation.title.includes(chat.title)&&!conversation.title.includes(chat.workspace));
+          assert.ok(!conversation.getAttribute('aria-label').includes(chat.workspace));
+        })()""")
+
     def test_stale_task_selection_cannot_close_list_before_latest_selection_fails(self):
         self.run_case(r"""(async()=>{
           sessions=['A','B'].map(id=>({id,title:'업무 '+id,workspace:'C:\\fixture\\'+id,

@@ -7,7 +7,7 @@ import uuid
 from unittest.mock import patch
 
 from local_app.artifacts import snapshot, changes
-from local_app.history import HistoryStore, row, normalize_artifact_observation
+from local_app.history import HistoryStore, entry_id, row, normalize_artifact_observation
 from local_app.server import LocalApp
 
 
@@ -96,7 +96,8 @@ class IncompleteRequestHistoryTests(unittest.TestCase):
                     result = app.public(app.get(sid))
                     self.assertEqual('idle', result['state'])
                     self.assertEqual('pending-run', result['pendingRunId'])
-                    self.assertEqual(item['messages'], result['messages'])
+                    question = item['messages'][0]
+                    self.assertEqual([dict(question, entryId=entry_id(sid, 0, question))], result['messages'])
                     observed = app.results(sid)['observation']
                     self.assertTrue(observed['limited'])
                     self.assertEqual(3, observed['maxDepth'])
