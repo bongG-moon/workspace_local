@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 import uuid
 
 from local_app.history import entry_id
-from local_app.server import LocalApp, Server
+from local_app.server import LocalApp, Server, WORKSPACE_VERSION
 from local_app.session_visibility import SessionVisibility
 
 
@@ -174,7 +174,7 @@ class ArchivedDeletionTests(unittest.TestCase):
     def test_update_recovery_keeps_only_other_work_and_its_shared_attachment(self):
         upload = self.upload('공유.txt')
         self.app.hide_session(self.sid, True)
-        saved = {'schemaVersion': 1, 'status': 'ready', 'targetVersion': '0.23.53',
+        saved = {'schemaVersion': 1, 'status': 'ready', 'targetVersion': WORKSPACE_VERSION,
                  'requestId': 'a'*32, 'snapshot': {'sessionId': self.sid, 'drafts': [
                      {'id': self.sid, 'text': '정리할 초안', 'attachments': []},
                      {'id': self.other, 'text': '남길 초안', 'attachments': [upload]}]}}
