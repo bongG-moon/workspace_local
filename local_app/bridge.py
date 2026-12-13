@@ -20,7 +20,8 @@ import unicodedata
 import uuid
 from collections import OrderedDict, deque
 
-from .context_usage import capture_sample, reported_usage, supports_summary
+from .context_report import report_header
+from .context_usage import capture_sample, models_match, reported_usage, supports_summary
 from .permission_contract import help_permission_modes, help_bypass_opt_in, BYPASS_MODE, mode_options, mode_label, mode_cycle, mode_wire_value, observed_mode, session_choices, request_context
 from .windows_job import CREATE_SUSPENDED, WindowsJob
 from .owned_process import CancelledError, run_owned
@@ -629,6 +630,7 @@ class ClaudeSession:
         self.turn_model = None
         self._context_sample = None
         self._context_request = None
+        self._context_command = False
         self._context_summary_enabled = runtime_profile == 'work' and supports_summary(info.get('version'))
         self._compact_session = None
         self._turn_model_error = None
@@ -1409,6 +1411,8 @@ class ClaudeSession:
             self.turn_model = None
             self._context_sample = None
             self._context_request = None
+            self._context_command = (self.runtime_profile == 'work' and isinstance(prompt, str)
+                                     and prompt.strip().casefold() == '/context')
             self._compact_session = None
             self._turn_model_error = None
             self._turn_submitted = False
@@ -1545,30 +1549,39 @@ class ClaudeSession:
                 and not self.stopping and not data.get('parent_tool_use_id') and not data.get('isReplay')):
             previous = None if starting else self._context_sample
             same_session = self.session_id is None or data.get('session_id') == self.session_id
-            self._context_sample = capture_sample(data, message, previous) if same_session and not data.get('error') else None
+            self._context_sample = (capture_sample(data, message, previous, context_command=self._context_command)
+                                    if same_session and not data.get('error') else None)
+
+    def _can_request_context_summary(self, sample, epoch):
+        return (self._context_summary_enabled and self._initialized and not self.closed
+                and not self.busy and not self.stopping and not self._control_active and not self.pending
+                and epoch == self._turn_epoch and sample.session == self.session_id
+                and self._context_request is None)
 
     def _request_context_summary(self, sample, usage, epoch, run_id):
         # Optional post-result telemetry. Never wait on the stdout reader,
         # reserve a control slot, start a timer or retain the response body.
         with self.lock:
-            if (not self._context_summary_enabled or not self._initialized or self.closed
-                    or self.busy or self.stopping or self._control_active or self.pending
-                    or epoch != self._turn_epoch or sample.session != self.session_id
-                    or self._context_request is not None):
+            if not self._can_request_context_summary(sample, epoch):
                 return
             rid = 'context-' + uuid.uuid4().hex
-            self._context_request = (rid, epoch, run_id, sample, usage['windowTokens'], time.monotonic())
+            capacity = usage['windowTokens'] if usage else None
+            self._context_request = (rid, epoch, run_id, sample, capacity, time.monotonic())
             try:
                 self._write({'type': 'control_request', 'request_id': rid,
                              'request': {'subtype': 'get_context_usage', 'detail': 'summary'}})
             except (OSError, ValueError):
                 self._context_request = None
 
-    def _accept_context_summary(self, response):
+    def _accept_context_summary(self, data):
+        response = data.get('response')
         with self.lock:
             pending = self._context_request
-            if not pending or pending[0] != response.get('request_id'):
+            if not pending or not isinstance(response, dict) or pending[0] != response.get('request_id'):
                 return False
+            if (data.get('isReplay') or data.get('parent_tool_use_id')
+                    or data.get('session_id') not in (None, self.session_id)):
+                return True
             self._context_request = None
             _, epoch, run_id, sample, capacity, sent = pending
             if (self.closed or self.busy or self.stopping or epoch != self._turn_epoch
@@ -1580,8 +1593,9 @@ class ClaudeSession:
                 return True
             detail = response.get('response')
             usage = reported_usage(detail, capacity)
-            if (not usage or detail.get('model') != sample.model or usage['usedTokens'] != sample.used
-                    or usage['windowTokens'] >= capacity):
+            if (not usage or not models_match(detail.get('model'), sample.model)
+                    or (sample.used is not None and usage['usedTokens'] != sample.used)
+                    or (capacity is not None and usage['windowTokens'] >= capacity)):
                 return True
         # Server validates the current child, run and session again. Avoid
         # the lock inversion between the controller reader and LocalApp.
@@ -2165,7 +2179,7 @@ class ClaudeSession:
                 pass
         if kind == "control_response":
             response = data.get("response", {})
-            if self._accept_context_summary(response):
+            if self._accept_context_summary(data):
                 return
             if self._handle_stop_response(response):
                 return
@@ -2269,6 +2283,7 @@ class ClaudeSession:
                 self.resume_id = None
                 self._context_sample = None
                 self._context_request = None
+                self._context_command = False
                 self._compact_session = None
                 if self.stopping and self._stop_attempt is not None:
                     self._stop_attempt['failed'] = True
@@ -2282,6 +2297,8 @@ class ClaudeSession:
                     and (subtype in ('compact_boundary', 'model_fallback') or
                          subtype == 'status' and data.get('status') == 'compacting')):
                 self._context_sample = None
+                self._context_request = None
+                self._context_command = False
                 # A successful slash-command result can also mean "nothing to compact".
                 if (subtype == 'compact_boundary' and not background_scope
                         and self.busy and self._turn_submitted
@@ -2407,7 +2424,8 @@ class ClaudeSession:
             self._tool_activity_capture().progress(data)
         elif kind == "assistant":
             message = data.get('message')
-            self._capture_context_message(data, message)
+            if not background_scope:
+                self._capture_context_message(data, message)
             blocks = message.get('content', []) if isinstance(message, dict) else []
             if data.get('error') and data.get('isReplay'):
                 return
@@ -2474,6 +2492,9 @@ class ClaudeSession:
             parent = data.get('parent_tool_use_id')
             message = data.get('message')
             blocks = message.get('content', []) if isinstance(message, dict) else []
+            if (self._context_command and not background_scope
+                    and report_header(blocks).lstrip().startswith('<local-command-stdout>')):
+                self._capture_context_message(data, message)
             if isinstance(blocks, list):
                 # The CLI's native result belongs to one call. Never apply an
                 # ambiguous frame-level result to several different paths.
@@ -2598,10 +2619,18 @@ class ClaudeSession:
                 # It must not publish a completed-work notification after Stop.
                 self._record_stop_terminal(stop_attempt)
             elif not self.tasks:
-                sample = self._context_sample if self.busy else None
+                eligible = (self.runtime_profile == 'work' and self.busy and self._turn_submitted is True
+                            and not self.stopping and not background_scope and not data.get('isReplay')
+                            and data.get('session_id') and previous_session in (None, data['session_id']))
+                sample = self._context_sample if eligible else None
+                if eligible and (self._context_command or 'context_usage' in data or 'contextUsage' in data):
+                    # Some CLI versions only put the /context report on the terminal result.
+                    sample = capture_sample(data, {'content': text}, sample,
+                                            context_command=self._context_command) or sample
                 context_usage = sample.for_result(data) if sample else None
                 epoch, run_id = self._turn_epoch, getattr(self, '_tool_activity_run_id', None)
                 self._context_sample = None
+                self._context_command = False
                 compacted = (self.busy and self._compact_session is not None
                              and self._compact_session == data.get('session_id')
                              and not data.get('isReplay') and not data.get('parent_tool_use_id'))
@@ -2612,11 +2641,15 @@ class ClaudeSession:
                 problems = [state for state in getattr(self, '_hook_states', {}).values()
                             if state.get('state') == 'needs-review']
                 verification = at_result(problems[-1] if problems else None)
+                query_summary = (sample is not None and sample.window is None and not compacted
+                                 and (context_usage is not None or bool(run_id))
+                                 and self._can_request_context_summary(sample, epoch))
                 self.emit("result", {"sessionId": self.session_id, "durationMs": data.get("duration_ms"),
                     "usage": data.get("usage", {}), "costUsd": data.get("total_cost_usd"),
                     "verification": verification, "contextUsage": context_usage,
-                    **({"contextCompacted": True} if compacted else {})})
-                if context_usage and sample.window is None and not data.get('parent_tool_use_id'):
+                    **({"contextCompacted": True} if compacted else {}),
+                    **({"contextPending": True} if query_summary and not context_usage else {})})
+                if query_summary:
                     self._request_context_summary(sample, context_usage, epoch, run_id)
             else:
                 self.emit("status", {"state": "running", "label": "작업자의 결과를 기다리고 있어요"})

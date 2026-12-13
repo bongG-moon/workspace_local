@@ -361,6 +361,23 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal(meter.hidden,true);assert.deepEqual(calls,[]);
         })()""")
 
+    def test_meter_shows_rounded_command_totals_without_polling(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter');
+          const calls=[];api=async path=>calls.push(path);
+          active.lastRunId='report';
+          active.contextUsage={usedTokens:16700,windowTokens:220000,estimated:true};
+          for(let i=0;i<500;i++)update();
+          assert.equal(meter.hidden,false);assert.equal($('context-percent').textContent,'8%');
+          meter.dispatchEvent({type:'pointerenter',pointerType:'mouse'});
+          assert.equal($('context-panel').hidden,false);
+          assert.equal($('context-count').textContent,'약 16,700 / 220,000 토큰');
+          assert.equal($('context-model').hidden,true);
+          active.contextUsage.estimated=false;update();
+          assert.equal($('context-count').textContent,'16,700 / 220,000 토큰');
+          assert.deepEqual(calls,[]);
+        })()""")
+
     def test_meter_explains_the_session_window_only_when_below_model_capacity(self):
         self.run_case(r"""(async()=>{
           const update=WorkspaceProductivityActions.update, meter=$('context-meter');

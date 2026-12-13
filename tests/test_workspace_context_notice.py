@@ -208,6 +208,51 @@ class ContextNoticeTests(unittest.TestCase):
         self.app.emit(self.sid, 'context_usage', update)
         self.assertIsNone(self.app.public(self.item)['contextUsage'])
 
+    def test_pending_first_measurement_survives_view_recovery_but_not_restart(self):
+        self.item.update(state='running', sessionId='native', lastRunId='new')
+        self.app.emit(self.sid, 'result', dict(sessionId='native', contextUsage=None, contextPending=True))
+        result = self.item['events'][-1]['data']
+        self.assertIs(result['contextPending'], True)
+        self.assertIsNone(result['contextUsage'])
+        snapshot = self.app.poll_events(self.sid, self.item['seq'] + 1, timeout=0)['recovery']['session']
+        self.assertIs(snapshot['contextPending'], True)
+        restarted = LocalApp(self.app.state, demo=True)
+        self.addCleanup(restarted.close)
+        self.assertFalse(restarted.public(restarted.get(self.sid)).get('contextPending'))
+        update = dict(runId='new', sessionId='native', contextUsage=dict(usedTokens=16700, windowTokens=220000))
+        for fields in (dict(runId='old'), dict(sessionId='other'), dict(contextUsage={})):
+            self.app.emit(self.sid, 'context_usage', {**update, **fields})
+        self.assertIsNone(self.item['contextUsage'])
+        self.app.emit(self.sid, 'context_usage', update)
+        self.assertFalse(self.app.public(self.item).get('contextPending'))
+        self.assertEqual(self.item['contextUsage'], dict(usedTokens=16700, windowTokens=220000, percent=8))
+        # The grant is consumed. A later correction still needs the original
+        # input count and the matching model capacity.
+        seq = self.item['seq']
+        for used, capacity in ((16699, 220000), (16700, 200000), (16700, None)):
+            usage = dict(usedTokens=used, windowTokens=180000, modelWindowTokens=capacity)
+            self.app.emit(self.sid, 'context_usage', dict(update, contextUsage=usage))
+        self.assertEqual(self.item['seq'], seq)
+
+    def test_missing_measurement_does_not_accept_unsolicited_or_retired_updates(self):
+        update = dict(runId='new', sessionId='native', contextUsage=dict(usedTokens=16700, windowTokens=220000))
+        for fields in ({}, dict(contextPending=1), dict(contextPending=True, contextCompacted=True),
+                       dict(contextPending=True, runId='old'), dict(contextPending=True, lastRunId='old')):
+            self.item.update(state='running', sessionId='native', lastRunId='new')
+            self.app.emit(self.sid, 'result', dict(sessionId='native', **fields))
+            self.assertNotIn('contextPending', self.item['events'][-1]['data'])
+            self.app.emit(self.sid, 'context_usage', update)
+            self.assertIsNone(self.item.get('contextUsage'))
+        for kind, data in [('model_changed', {'model': 'other'}), ('connected', {'sessionId': 'native'}),
+                           ('status', {'state': 'starting'}), ('status', {'state': 'stopped'}),
+                           ('error', {'message': 'failed'})]:
+            self.item.update(state='running', sessionId='native', lastRunId='new')
+            self.app.emit(self.sid, 'result', dict(sessionId='native', contextPending=True))
+            self.app.emit(self.sid, kind, data)
+            self.assertFalse(self.app.public(self.item).get('contextPending'), kind)
+            self.app.emit(self.sid, 'context_usage', update)
+            self.assertIsNone(self.item.get('contextUsage'), kind)
+
     def test_reset_and_next_run_retire_completion(self):
         self.item.update(state='running', sessionId='native', lastRunId='compact')
         self.app.emit(self.sid, 'result', {'sessionId': 'native', 'contextCompacted': True})

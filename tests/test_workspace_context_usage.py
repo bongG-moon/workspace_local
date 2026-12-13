@@ -89,6 +89,110 @@ class ContextUsageTests(unittest.TestCase):
                              dict(usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000, percent=90))
             write.assert_not_called()
 
+    def start_turn(self, prompt):
+        self.bridge.busy = False
+        with patch('local_app.bridge.threading.Thread'):
+            self.bridge.send(prompt)
+        self.bridge._turn_submitted = True
+        self.bridge._tool_activity_run_id = 'current-run'
+
+    def test_workspace_context_command_uses_actual_report_not_suffix_or_category_totals(self):
+        text = ('## Context Usage\n\n**Model:** Example-Latest[1m]  \n\n**Tokens:** 16.7k / 220k (8%)\n\n'
+                'Estimated usage by category\nFree space 174.3k\nAutocompact buffer 29k')
+        for source in ('assistant', 'result', 'both', 'stdout'):
+            with self.subTest(source=source):
+                self.start_turn('/context')
+                if source in ('assistant', 'both'):
+                    self.frame('assistant', message={'model': '<synthetic>', 'content': [{'type': 'text', 'text': text}]})
+                if source == 'stdout':
+                    self.frame('user', message={'content': '<local-command-stdout>' + text + '</local-command-stdout>'})
+                with patch.object(self.bridge, '_write') as write:
+                    usage = self.result({'Example-Latest': {'contextWindow': 1000000}},
+                                        result=text if source in ('result', 'both') else '')
+                    self.assertEqual(usage, dict(usedTokens=16700, windowTokens=220000, percent=8, estimated=True))
+                    write.assert_not_called()
+                self.assertIsNone(self.bridge._context_sample)
+                self.assertFalse(self.bridge._context_command)
+
+    def test_split_command_body_and_wrapped_user_blocks(self):
+        for role in ('assistant', 'user'):
+            self.start_turn('/context')
+            text = '## Context Usage\n**Tokens:** 3k / 5k (60%)'
+            if role == 'user':
+                text = '<local-command-stdout>' + text + '</local-command-stdout>'
+            self.frame(role, message={'content': [{'type': 'text', 'text': t} for t in (text[:24], text[24:])]})
+            self.assertEqual(self.result({})['percent'], 60)
+
+    def test_report_does_not_override_native_totals_or_change_another_turn(self):
+        text = 'Context Usage\nModel: Example\nTokens: 1.25M / 2.5M (50%)'
+        self.start_turn('/context')
+        self.frame('assistant', message={'content': [{'type': 'text', 'text': text}]})
+        fields = dict(contextUsage={'totalTokens': 1250123, 'maxTokens': 2500000})
+        self.assertEqual(self.result({}, result=text, **fields),
+                         dict(usedTokens=1250123, windowTokens=2500000, percent=50))
+        for prompt in ('Show /context', '/context is a command', 'hello', '/compact'):
+            self.start_turn(prompt)
+            self.frame('assistant', message={'content': [{'type': 'text', 'text': text}]})
+            self.assertIsNone(self.result({}, result=text))
+        self.start_turn('/context')
+        for excluded in [dict(isReplay=True), dict(parent_tool_use_id='worker'), dict(session_id=str(uuid.uuid4()))]:
+            self.frame('assistant', message={'content': [{'type': 'text', 'text': text}]}, **excluded)
+        self.assertIsNone(self.result({}))
+        self.start_turn('/context')
+        self.assertIsNone(self.result({}, result=text, session_id=str(uuid.uuid4())))
+
+    def test_model_case_and_optional_suffix_only_when_unambiguous(self):
+        for name, models, window in [
+            ('Example[1m]', {'example': 220000, 'other': 900000}, 220000),
+            ('example', {'Example [2M]': 64000}, 64000),
+            ('example', {'example': 80000, 'EXAMPLE[1M]': 30000}, 80000),
+            ('example', {'Example[1m]': 220000, 'Example[200k]': 50000}, None),
+            ('example[1m]', {'Example[200k]': 50000}, None),
+            ('example[1m]', {'different': 1000000}, None),
+            ('example[1m]', {}, None),
+        ]:
+            with self.subTest(name=name, models=models):
+                self.bridge.busy = True
+                self.frame('assistant', message=self.message({'input_tokens': 16700}, model=name))
+                result = self.result({k: {'contextWindow': v} for k,v in models.items()})
+                self.assertEqual(result and result['windowTokens'], window)
+
+    def test_missing_window_or_count_can_receive_first_summary_after_completion(self):
+        bridge = self.bridge
+        bridge._context_summary_enabled = bridge._initialized = True
+        for tokens in ({'input_tokens': 16700}, None):
+            self.start_turn('question')
+            self.frame('assistant', message=self.message(tokens, model='Example[1m]'))
+            with patch.object(bridge, '_write') as write:
+                self.assertIsNone(self.result({'unrelated': {'contextWindow': 999999}}))
+                self.assertTrue(self.events[-1][1]['contextPending'])
+                write.assert_called_once()
+                request = write.call_args.args[0]
+                self.assertEqual(request['request'], {'subtype': 'get_context_usage', 'detail': 'summary'})
+            self.assertFalse(bridge.busy or bridge._control_active or bridge._control_waiters)
+            self.reply(request['request_id'], model='example', totalTokens=16700, maxTokens=220000)
+            self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='current-run',
+                             contextUsage=dict(usedTokens=16700, windowTokens=220000, percent=8))))
+
+    def test_no_initial_summary_on_wrong_model_count_compaction_or_stale_turn(self):
+        bridge = self.bridge
+        bridge._context_summary_enabled = bridge._initialized = True
+        for action in ('wrong', 'count', 'compaction', 'new-turn', 'fallback'):
+            self.start_turn('question')
+            self.frame('assistant', message=self.message({'input_tokens': 16700}, model='Example[1m]'))
+            with patch.object(bridge, '_write') as write:
+                self.assertIsNone(self.result({}))
+                request = write.call_args.args[0]
+            if action == 'compaction':
+                self.frame('system', subtype='compact_boundary')
+            if action == 'fallback':
+                self.frame('system', subtype='model_fallback')
+            if action == 'new-turn':
+                self.start_turn('next')
+            self.reply(request['request_id'], model='other' if action == 'wrong' else 'example',
+                       totalTokens=42 if action == 'count' else 16700, maxTokens=220000)
+            self.assertNotIn('context_usage', [k for k, _ in self.events])
+
     def request_summary(self):
         bridge = self.bridge
         bridge.busy = bridge._context_summary_enabled = bridge._initialized = True
@@ -105,6 +209,16 @@ class ContextUsageTests(unittest.TestCase):
     def reply(self, rid, **extra):
         data = dict(totalTokens=85000, maxTokens=400000, model='gateway-model')
         self.frame('control_response', response=dict(request_id=rid, subtype='success', response={**data, **extra}))
+
+    def test_wrong_session_replay_and_child_cannot_consume_summary_request(self):
+        rid = self.request_summary()
+        response = dict(request_id=rid, subtype='success', response=dict(
+            totalTokens=85000, maxTokens=400000, model='gateway-model'))
+        for excluded in [dict(isReplay=True), dict(parent_tool_use_id='worker'), dict(session_id=str(uuid.uuid4()))]:
+            self.frame('control_response', response=response, **excluded)
+            self.assertEqual(self.events[-1][0], 'result')
+        self.bridge.handle(dict(type='control_response', response=response))
+        self.assertEqual(self.events[-1][0], 'context_usage')
 
     def test_async_session_window_once_only_after_result(self):
         rid = self.request_summary()

@@ -33,7 +33,7 @@ class ReleaseBundleGateTests(unittest.TestCase):
         # Copy that real, stdlib-only import closure into this isolated fixture.
         (self.root / 'local_app').mkdir()
         for name in ('__init__.py', 'registration.py', 'history.py',
-                     'context_usage.py', 'executions.py', 'tool_activity.py', 'background_tasks.py'):
+                     'context_usage.py', 'context_report.py', 'executions.py', 'tool_activity.py', 'background_tasks.py'):
             shutil.copyfile(ROOT / 'local_app' / name, self.root / 'local_app' / name)
         shutil.copyfile(ROOT / 'deploy/New-WorkspaceRelease.ps1', deploy / 'New-WorkspaceRelease.ps1')
         shutil.copyfile(ROOT / 'deploy/Workspace.BuildPaths.ps1', deploy / 'Workspace.BuildPaths.ps1')

@@ -31,7 +31,8 @@ globalThis.WorkspaceProductivityActions = (() => {
     return !!a && !!b && a.id === b.id && a.sessionId === b.sessionId && a.runId === b.runId;
   }
   function sameReading(a,b) {
-    return sameTurn(a,b) && a.used === b.used && a.capacity === b.capacity && a.modelCapacity === b.modelCapacity;
+    return sameTurn(a,b) && a.used === b.used && a.capacity === b.capacity && a.modelCapacity === b.modelCapacity &&
+      a.estimated === b.estimated;
   }
   // Only use the most recent root model's measured input. Missing readings
   // (e.g. immediately after /compact) must never look like an empty window.
@@ -42,7 +43,7 @@ globalThis.WorkspaceProductivityActions = (() => {
         capacity <= 0 || used < 0 || used > capacity) return null;
     const modelCapacity = Number.isSafeInteger(modelWindowTokens) && modelWindowTokens > capacity ? modelWindowTokens : null;
     return {id:active.id, sessionId:active.sessionId, runId:active.lastRunId || null, modelCapacity,
-      used, capacity, percent:Math.round(100 * used / capacity), critical:100 * used >= 90 * capacity};
+      used, capacity, estimated:active.contextUsage.estimated === true, percent:Math.round(100 * used / capacity), critical:100 * used >= 90 * capacity};
   }
   function closeContextPanel() {
     if (!expanded) return;
@@ -110,7 +111,7 @@ globalThis.WorkspaceProductivityActions = (() => {
     meterOwner = sample;
     meter.disabled = false;
     const {used,capacity,percent,modelCapacity} = sample;
-    const counts = used.toLocaleString("ko-KR") + " / " + capacity.toLocaleString("ko-KR") + " 토큰";
+    const counts = (sample.estimated ? "약 " : "") + used.toLocaleString("ko-KR") + " / " + capacity.toLocaleString("ko-KR") + " 토큰";
     const ratio = used * 100 / capacity;
     control.dataset.level = ratio >= 80 ? "high" : "normal";
     $("context-percent").textContent = $("context-value").textContent = percent + "%";

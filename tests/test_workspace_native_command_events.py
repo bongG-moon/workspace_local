@@ -166,6 +166,25 @@ class NativeCommandEventFrontendTests(unittest.TestCase):
           handleEvent({type:'commands_changed',data:{sessionId:'other',slashCommands:[]}});
           assert.deepEqual(active.connection.slashCommands,['fresh']);assert.equal(refreshes,1);''')
 
+    def test_pending_usage_accepts_first_reading_only_for_the_live_work_result(self):
+        self.run_case(r'''active={id:'A',kind:'work',sessionId:'native',state:'running',messages:[],
+          lastRunId:'run',connection:{sessionId:'native'}};
+          refreshInspector=refreshSessionMeta=async()=>{};
+          const finish=(fields={})=>handleEvent({type:'result',data:{
+            lastRunId:'run',sessionId:'native',contextPending:true,...fields}});
+          const update=(fields={})=>handleEvent({type:'context_usage',data:{
+            runId:'run',sessionId:'native',contextUsage:{usedTokens:16700,windowTokens:220000,percent:8},...fields}});
+          finish();
+          update({runId:'other'});update({sessionId:'other'});update({contextUsage:null});
+          assert.equal(active.contextUsage,null);assert.equal(active.contextPending,true);
+          update();assert.equal(active.contextUsage.percent,8);assert.equal(active.contextPending,false);
+          finish();handleEvent({type:'model_changed',data:{model:'another'}});update();
+          assert.equal(active.contextUsage,null);assert.equal(active.contextPending,false);
+          finish();handleEvent({type:'status',data:{state:'running',runId:'next'}});
+          assert.equal(active.contextPending,false);
+          finish({contextCompacted:true});update();
+          assert.equal(active.contextUsage,null);assert.equal(active.contextPending,false);''')
+
     def test_clear_resets_context_only_and_does_not_invent_new_session(self):
         self.run_case(r'''active={id:'A',sessionId:'native',state:'running',messages:[{role:'user',text:'keep'}],contextUsage:{percent:80},connection:{sessionId:'native'},branch:{},handoff:{}};
           let refreshes=0;globalThis.WorkspaceProductivityActions={contextChanged:()=>refreshes++};

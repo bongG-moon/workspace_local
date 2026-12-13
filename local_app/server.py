@@ -675,6 +675,7 @@ class LocalApp:
                     previous_updated = item['updated']
                     previous_activity = last_activity_at(item)
                     previous_context = item.pop('contextUsage', None)
+                    previous_pending = item.pop('_contextPending', None)
                     previous_compaction = item.pop('contextCompaction', None)
                     for index, row in enumerate(original):
                         if id(row) in legacy_resolved:
@@ -690,6 +691,8 @@ class LocalApp:
                         item['lastActivityAt'] = previous_activity
                         if previous_context is not None:
                             item['contextUsage'] = previous_context
+                        if previous_pending is not None:
+                            item['_contextPending'] = previous_pending
                         if previous_compaction is not None:
                             item['contextCompaction'] = previous_compaction
                         raise
@@ -1331,6 +1334,7 @@ class LocalApp:
                if item.get('_displayError') and item.get('_displayFailure') and item.get('state') == 'error' else {}),
             'resultReceipt': normalize_result_receipt(item.get('resultReceipt')),
             'contextUsage': item.get('contextUsage'),
+            'contextPending': item.get('_contextPending') == (item.get('sessionId'), item.get('lastRunId')),
             **({'contextCompacted': True} if current_compaction(item) else {}),
             'pendingRunId': item.get('pendingRunId'),
             'contextNoticeShown': item.get('contextNoticeShown') is True,
@@ -3432,10 +3436,15 @@ class LocalApp:
         item.pop('contextCriticalNoticeShown', None)
 
     @staticmethod
+    def _clear_context_usage(item):
+        item.pop('contextUsage', None)
+        item.pop('_contextPending', None)
+
+    @staticmethod
     def _retire_conversation_context(item):
         """Keep UI records/profile while retiring cleared native context."""
         LocalApp._reset_context_notices(item)
-        item.pop('contextUsage', None)
+        LocalApp._clear_context_usage(item)
         item.pop('contextCompaction', None)
         handoff = item.get('handoff')
         if (isinstance(handoff, dict) and handoff.get('configRoot')
@@ -3526,13 +3535,19 @@ class LocalApp:
                 if (not isinstance(data, dict) or item.get('kind') != 'work' or item.get('state') != 'done'
                         or not data.get('runId') or item.get('lastRunId') != data['runId']
                         or not data.get('sessionId') or item.get('sessionId') != data['sessionId']
-                        or item.get('_modelUpdating') or item.get('pendingRunId')):
+                        or item.get('_modelUpdating') or item.get('pendingRunId') or self.stop_state(item)):
                     return
                 previous = normalize_snapshot(item.get('contextUsage'))
                 current = normalize_snapshot(data.get('contextUsage'))
-                if (not previous or not current or previous['usedTokens'] != current['usedTokens']
-                        or previous['windowTokens'] != current.get('modelWindowTokens')):
+                if not current:
                     return
+                if previous:
+                    if (previous['usedTokens'] != current['usedTokens']
+                            or previous['windowTokens'] != current.get('modelWindowTokens')):
+                        return
+                elif item.get('_contextPending') != (data['sessionId'], data['runId']):
+                    return
+                item.pop('_contextPending', None)
                 item['contextUsage'] = current
                 data = dict(runId=item['lastRunId'], sessionId=item['sessionId'], contextUsage=current)
             if kind in {'commands_changed', 'conversation_reset'}:
@@ -3670,7 +3685,7 @@ class LocalApp:
             elif kind == "status":
                 item["state"] = data["state"]
                 if data['state'] in {'starting', 'running', 'stopped'}:
-                    item.pop('contextUsage', None)
+                    self._clear_context_usage(item)
                     item.pop('contextCompaction', None)
                 if data["state"] == "stopped":
                     item["requests"].clear()
@@ -3686,7 +3701,7 @@ class LocalApp:
                         item['connection'] = self.public(item)['connection']
                         data['connection'] = item['connection']
             elif kind == "connected":
-                item.pop('contextUsage', None)
+                self._clear_context_usage(item)
                 item["connection"] = data
                 if item.get('sessionId') != data.get('sessionId'):
                     item.pop('contextCompaction', None)
@@ -3694,7 +3709,7 @@ class LocalApp:
                 item['modelOverride'] = data.get('modelOverride')
                 item['permissionModeOverride'] = data.get('permissionModeOverride')
             elif kind == "model_changed":
-                item.pop('contextUsage', None)
+                self._clear_context_usage(item)
                 item.setdefault('connection', {}).update(data)
                 item['modelOverride'] = data.get('modelOverride')
             elif kind == 'permission_mode_changed':
@@ -3742,12 +3757,22 @@ class LocalApp:
                 from .context_usage import normalize_snapshot
                 context = (normalize_snapshot(data.get('contextUsage'))
                            if item.get('kind', 'work') == 'work' and item['sessionId'] else None)
+                # A late first measurement needs an explicit, memory-only grant
+                # for this result. Missing usage alone never authorizes an update.
+                item.pop('_contextPending', None)
+                run = item.get('lastRunId')
+                if (data.pop('contextPending', None) is True and data.get('contextUsage') is None
+                        and not data.get('contextCompacted') and item.get('kind') == 'work'
+                        and item['sessionId'] and (not native or native == item['sessionId'])
+                        and run and data.get('runId', run) == run and data.get('lastRunId', run) == run
+                        and not item.get('_modelUpdating') and not item.get('pendingRunId') and not self.stop_state(item)):
+                    item['_contextPending'] = (item['sessionId'], run)
+                    data['contextPending'] = True
                 item['contextUsage'] = context
                 data['contextUsage'] = context
                 # Only a matching native boundary plus the successful terminal
                 # event can confirm compression. Never infer it from user text.
                 item.pop('contextCompaction', None)
-                run = item.get('lastRunId')
                 if (data.pop('contextCompacted', None) is True
                         and data.get('runId', run) == run and data.get('lastRunId', run) == run):
                     marker = current_compaction(item, {'runId': run, 'sessionId': native})
@@ -3760,7 +3785,7 @@ class LocalApp:
                     data['branch'] = dict(item['branch'])
                 item['verification'] = data.get('verification')
             elif kind == "error":
-                item.pop('contextUsage', None)
+                self._clear_context_usage(item)
                 item.pop('contextCompaction', None)
                 item["state"] = "error"
                 item["requests"].clear()
@@ -4046,7 +4071,7 @@ class LocalApp:
                     self.emit(sid, 'choice_closed', {'id': item['choice']['id']})
                 item.pop('_choiceSourceKey', None)
                 item.pop('verification', None)
-                item.pop('contextUsage', None)
+                self._clear_context_usage(item)
                 item.pop('contextCompaction', None)
                 item["trusted"] = True
                 item["attachments"] = list(dict.fromkeys(item.get("attachments", []) + paths))

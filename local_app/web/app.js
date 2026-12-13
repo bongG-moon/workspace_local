@@ -1362,11 +1362,11 @@ async function poll(id,after,signal){
 function handleEvent(event){
   if(event.type==="background_result")return;
   if(event.type==="context_usage"){
-    // Only refine the still-current completed response. A model change or
-    // another request can invalidate the initial reading before this arrives.
+    // A missing initial reading is only expected for an explicitly pending result.
     const d=event.data;
-    if(active?.state==="done"&&sessionKind(active)==="work"&&active.contextUsage&&
+    if(active?.state==="done"&&sessionKind(active)==="work"&&(active.contextUsage||active.contextPending===true)&&
        d?.contextUsage&&d.sessionId&&d.sessionId===active.sessionId&&d.runId&&d.runId===active.lastRunId){
+      active.contextPending=false;
       active.contextUsage=d.contextUsage;
       globalThis.WorkspaceProductivityActions?.update();
     }
@@ -1395,6 +1395,7 @@ function handleEvent(event){
   }
   if(event.type==="result"){
     active.contextUsage=d.contextUsage||null;
+    active.contextPending=d.contextPending===true&&!!d.sessionId&&!!d.lastRunId&&!active.contextUsage&&d.contextCompacted!==true;
     const compact=compactRequests.get(active);
     // A successful CLI turn may still contain "No messages to compact".
     // Only an observed boundary on this turn confirms actual compaction.
@@ -1410,6 +1411,7 @@ function handleEvent(event){
     if(event.type==="error"||event.type==="conversation_reset"||(event.type==="status"&&d.state!=="starting"))
       compactRequests.delete(active);
     active.contextUsage=null;
+    active.contextPending=false;
     if(event.type==="connected" || event.type==="model_changed") globalThis.WorkspaceProductivityActions?.update();
   }
   if(Array.isArray(d.observedChanges)){
@@ -1422,6 +1424,7 @@ function handleEvent(event){
     return;
   }
   if(["status","queued_user","request","request_closed"].includes(event.type)){
+    if(event.type==="queued_user"||(event.type==="status"&&d.state!=="done"))active.contextPending=false;
     const compact=compactRequests.get(active);
     if(event.type==="queued_user"||(compact&&d.runId&&(compact.resultLabel||(compact.runId&&compact.runId!==d.runId))))
       compactRequests.delete(active);
