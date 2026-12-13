@@ -7,6 +7,7 @@ from unittest.mock import patch
 from tests import test_workspace_publisher_core as fixtures
 from workspace_publisher.config import PublisherError, atomic_json
 from workspace_publisher.core import Publisher
+from workspace_publisher.release_notes import PREVIOUS_NOTES_FILE, record_release
 
 
 class WorkflowTests(unittest.TestCase):
@@ -45,6 +46,35 @@ class WorkflowTests(unittest.TestCase):
             for text in ('사내에서 수정한 내용', ''):
                 self.publisher.save_config({**config, 'notes': text})
                 self.assertEqual(text, Publisher(self.root).load_config()['notes'])
+
+    def test_replaced_defaults_refresh_across_multiple_same_version_releases(self):
+        first = self.publisher.load_config()
+        record_release(self.root, self.version, '두 번째', '한 줄\n두 줄')
+        second = self.publisher.load_config()
+        record_release(self.root, self.version, '새 제목', '새 안내')
+        for config in (first, {**second, 'notes': '한 줄\r\n두 줄'}):
+            self.publisher.save_config({**config, 'projectId': '42'})
+            with patch('subprocess.run', side_effect=AssertionError('offline only')):
+                actual = Publisher(self.root).load_config()
+            self.assertEqual({**config, 'projectId': '42', 'title': '새 제목', 'notes': '새 안내'}, actual)
+
+    def test_replaced_defaults_do_not_overwrite_edits_or_empty_fields(self):
+        original = self.publisher.load_config()
+        record_release(self.root, self.version, '새 제목', '새 안내')
+        for change in ({'title': '사내 제목'}, {'notes': '수정한 안내'}, {'notes': original['notes'] + ' '},
+                       {'title': ''}, {'notes': ''}):
+            with self.subTest(change=change):
+                saved = self.publisher.save_config({**original, **change})
+                self.assertEqual(saved, self.publisher.load_config())
+
+    def test_unusable_previous_notes_index_keeps_saved_text(self):
+        saved = self.publisher.save_config(self.publisher.load_config())
+        record_release(self.root, self.version, '새 제목', '새 안내')
+        path = self.root / PREVIOUS_NOTES_FILE
+        path.write_text('{', encoding='utf-8')
+        self.assertEqual(saved, self.publisher.load_config())
+        path.unlink()
+        self.assertEqual(saved, self.publisher.load_config())
 
     def test_new_version_refreshes_notes_and_keeps_target(self):
         config = self.publisher.load_config()

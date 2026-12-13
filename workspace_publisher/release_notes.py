@@ -6,8 +6,10 @@ fallback for older Git checkouts; they are not GitHub Release descriptions.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -15,6 +17,8 @@ from .config import PublisherError, atomic_json, checked_version, safe_path
 
 
 RELEASE_FILE = 'deploy/workspace-release-notes.json'
+PREVIOUS_NOTES_FILE = 'deploy/workspace-previous-notes.json'
+MAX_PREVIOUS_NOTES = 8
 MAX_DATA = 256 * 1024
 MAX_HISTORY = 30
 MAX_TITLE = 300
@@ -75,6 +79,33 @@ def _read_document(path):
     if not raw or len(raw) > MAX_DATA:
         raise ValueError('release data size')
     return json.loads(raw.decode('utf-8-sig'), object_pairs_hook=_unique_object)
+
+
+def _note_digest(entry):
+    # NUL cannot occur in either field. Normalize line endings only.
+    text = entry['title'] + '\x00' + entry['notes']
+    return hashlib.sha256(text.replace('\r\n', '\n').replace('\r', '\n').encode('utf-8')).hexdigest()
+
+
+def _previous_digests(repo_root, version):
+    path = safe_path(repo_root / PREVIOUS_NOTES_FILE)
+    if not path.exists():
+        return []
+    data = _read_document(path)
+    if (not isinstance(data, dict) or set(data) != {'version', 'sha256'}
+            or not isinstance(data['sha256'], list) or len(data['sha256']) > MAX_PREVIOUS_NOTES
+            or not all(isinstance(item, str) and re.fullmatch('[0-9a-f]{64}', item) for item in data['sha256'])):
+        raise ValueError('invalid previous release notes')
+    return data['sha256'] if checked_version(data['version']) == version else []
+
+
+def matches_previous_notes(repo_root, version, saved):
+    """Refresh only exact, obsolete source defaults, never an edited or blank field."""
+    try:
+        return bool(saved['title'] and saved['notes'] and (repo_root / RELEASE_FILE).is_file()
+                    and _note_digest(saved) in _previous_digests(repo_root, version))
+    except (OSError, ValueError, TypeError, RecursionError):
+        return False
 
 
 def _git_notes(repo_root):
@@ -160,6 +191,13 @@ def record_release(repo_root, version, title, notes):
         document['releases'] = _validated(document, version)
         if len(json.dumps(document, ensure_ascii=False, indent=2).encode('utf-8')) + 1 > MAX_DATA:
             raise ValueError('release data size')
+        if previous and previous[0]['version'] == version:
+            old, new = _note_digest(previous[0]), _note_digest(document['releases'][0])
+            if old != new:
+                digests = _previous_digests(repo_root, version)
+                retired = [old, *(item for item in digests if item not in (old, new))]
+                atomic_json(repo_root / PREVIOUS_NOTES_FILE,
+                            {'version': version, 'sha256': retired[:MAX_PREVIOUS_NOTES]})
     except (OSError, UnicodeError, ValueError, TypeError, KeyError, RecursionError) as exc:
         raise PublisherError('릴리스 기록의 버전·제목·변경 내용 또는 파일 형식을 확인해 주세요. 이전 버전으로 기록을 되돌릴 수 없습니다.') from exc
     atomic_json(path, document)

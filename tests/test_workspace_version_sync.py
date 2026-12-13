@@ -91,6 +91,21 @@ class WorkspaceVersionSyncTests(unittest.TestCase):
         (self.root / 'deploy/workspace-release-notes.json').write_text(json.dumps(notes), encoding='utf-8')
         self.assert_ok(self.run_script('scripts/Sync-WorkspaceVersion.ps1', '-Check'))
 
+    def test_check_compares_reviewed_notes_with_bundled_copy(self):
+        history = json.loads((self.root / 'deploy/workspace-release-notes.json').read_text(encoding='utf-8-sig'))
+        version = history['currentVersion']
+        entry = next(row for row in history['releases'] if row['version'] == version)
+        source = self.root / f'docs/RELEASE_NOTES_{version}.md'
+        source.parent.mkdir(exist_ok=True)
+        source.write_bytes((entry['notes'].replace('\n', '\r\n') + '\r\n').encode('utf-8-sig'))
+        self.assert_ok(self.run_script('scripts/Sync-WorkspaceVersion.ps1', '-Check'))
+        source.write_text('수정 후 배포 이력에 반영하지 않은 안내', encoding='utf-8')
+        before = self.snapshot()
+        result = self.run_script('scripts/Sync-WorkspaceVersion.ps1', '-Check')
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(b'Release notes differ', result.stderr)
+        self.assertEqual(before, self.snapshot())
+
     def test_check_rejects_stale_values_without_silently_generating(self):
         self.change_version()
         before = self.snapshot()

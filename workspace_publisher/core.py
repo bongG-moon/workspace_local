@@ -91,7 +91,9 @@ class Publisher:
                         except (OSError, ValueError, KeyError, TypeError):
                             pass
             if old_version == current:
-                return {**value, 'notesVersion': current}
+                from .release_notes import matches_previous_notes
+                if not matches_previous_notes(self.repo_root, current, value):
+                    return {**value, 'notesVersion': current}
             if not old_version and (value['title'] or value['notes']):
                 value['notesVersion'] = current
                 return value  # Preserve explicit notes saved by older versions.

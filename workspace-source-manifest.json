@@ -37,8 +37,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "abad23c4eba14b8788a939d03bf90ef8fc923d7b4faddf8e63da21c6ca397512",
-      "size": 50990
+      "sha256": "9ca7419a9cf7acbec819c6c673d8cecbd0e98848e668b395f2ffba049af38417",
+      "size": 50989
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -142,8 +142,8 @@
     },
     {
       "path": "deploy/Workspace.Version.ps1",
-      "sha256": "e4768c21900d497fcd23e829b71a95a6cb3c6bb312dbfd73ebc8997448cae92a",
-      "size": 4759
+      "sha256": "c53b6aac7a51d9a19ab8412e4f7062bcf44d5fbcffd7299bb6c996d9b4ddfc68",
+      "size": 5446
     },
     {
       "path": "deploy/fonts/NotoSansKR-Regular.ttf.gz",
@@ -171,9 +171,14 @@
       "size": 1829
     },
     {
+      "path": "deploy/workspace-previous-notes.json",
+      "sha256": "81bb0713b19a29c42d77513cf3154a3b2ce1d01e30298d2f6b0be761995988d5",
+      "size": 189
+    },
+    {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "f162e6000f7443c50727e374414d996298840ac170f2b22e3c1bad94fe10ae53",
-      "size": 125829
+      "sha256": "a49d5d6cdc9fdc03281b3ac70c58a8e6c3aedaacb2b51446d89ca076989ab3da",
+      "size": 124644
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -387,8 +392,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.52.md",
-      "sha256": "80c0baed22664e193b7d89c5002500f3712151c3d5f8044629055d50386ffed7",
-      "size": 4263
+      "sha256": "ca33af80925efe75dd6243ef9c15770bc42533e4098fcf90297fd8c29affce16",
+      "size": 3144
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -987,8 +992,8 @@
     },
     {
       "path": "docs/WORKSPACE_GITLAB_PUBLISHER.md",
-      "sha256": "9899312f4050ec6fea75a1ed7f6ccdd5ed5bf6d6769657514ea8cdf5376d71b6",
-      "size": 36008
+      "sha256": "e35fcb8d8d405fee52b0fb28a572838996341e5699fe1c6fc75a4cc05b01834a",
+      "size": 36756
     },
     {
       "path": "docs/WORKSPACE_IMPLEMENTATION_PLAN_R01_R14_2026-09-29.md",
@@ -1117,8 +1122,8 @@
     },
     {
       "path": "docs/WORKSPACE_VERSION_MANAGEMENT.md",
-      "sha256": "f29f68aef6a72ec018bba85536f04dd802eeec0ed1ea75a955c11ddcdb1e9709",
-      "size": 1914
+      "sha256": "3d6211e64d39c834e5001470c61851549800f30cddf8bf58f7486477cdbcf972",
+      "size": 3991
     },
     {
       "path": "docs/WORKSPACE_WS38_ACCESS_DENIED.md",
@@ -2217,8 +2222,8 @@
     },
     {
       "path": "scripts/Sync-WorkspaceVersion.ps1",
-      "sha256": "070335ede97cca61886e1503e8cfb8934484ab56fff577b7d68e1ec5970ee672",
-      "size": 464
+      "sha256": "3d092d8aa65324a029d7610b354b6482b050c8a2236926ed0a2fe3f2acb90285",
+      "size": 814
     },
     {
       "path": "scripts/assets/manual-font/NotoSansKR-guide.woff",
@@ -3242,8 +3247,8 @@
     },
     {
       "path": "scripts/write-workspace-release-notes.py",
-      "sha256": "48e48ca6df5a412ecfd0829d4377629726183e7033a042220409f907bf642ffe",
-      "size": 1501
+      "sha256": "463590119c71ed9204b800d408f52b685b23f0614ecef41879902669a5c1ad48",
+      "size": 3463
     },
     {
       "path": "scripts/write-workspace-source-manifest.py",
@@ -4437,8 +4442,8 @@
     },
     {
       "path": "tests/test_workspace_publisher_release_notes.py",
-      "sha256": "5172ed82f5d0ea3698717d1e26b7ef7d499af116d63a94bd8cbfab51c6b77aae",
-      "size": 12594
+      "sha256": "3a0e7a190df0e935a57f9c47dba75db0944e87e1461c42ad232de605e9d67a89",
+      "size": 14223
     },
     {
       "path": "tests/test_workspace_publisher_sdk.py",
@@ -4467,8 +4472,8 @@
     },
     {
       "path": "tests/test_workspace_publisher_workflow.py",
-      "sha256": "516bd930dcfccc1f994bb647928b0e022bd3192a8573037085a812842d38cabc",
-      "size": 6398
+      "sha256": "a58e78b3df9a6ed8ea3da9fcdfca4f9f856d13b161e1b3aeb79ec2a004e167b7",
+      "size": 8240
     },
     {
       "path": "tests/test_workspace_python_comparison.py",
@@ -4962,8 +4967,8 @@
     },
     {
       "path": "tests/test_workspace_version_sync.py",
-      "sha256": "bc1769a7e5a5a9125671c605fd1c9cc84eaf0769065ada56b70054e1e301c709",
-      "size": 7734
+      "sha256": "f6b21b0b1ebcf79926b75994ea62cf5d4fb3fe570bdc80893cf5cc719b92a9cd",
+      "size": 8714
     },
     {
       "path": "tests/test_workspace_window_display.py",
@@ -5032,8 +5037,8 @@
     },
     {
       "path": "workspace_publisher/core.py",
-      "sha256": "206662a63c43d3cdd45aa8c495ade191f84c3765ccad2c6d0df5f67d05dd963c",
-      "size": 35438
+      "sha256": "e453a8d564a7f6545c79f6a5a42ad8bcf293d478032e3db34b20bd9a87b89ed6",
+      "size": 35587
     },
     {
       "path": "workspace_publisher/git_sync.py",
@@ -5042,8 +5047,8 @@
     },
     {
       "path": "workspace_publisher/gui.py",
-      "sha256": "f615eb0e7864ba94db552c9adebf244d971986f5a816112a079fef727f27cfc4",
-      "size": 53333
+      "sha256": "a0b82dc3b134ee7fcea5e220a36f6de4744ec34728c6c4d65c4b980bede83806",
+      "size": 53396
     },
     {
       "path": "workspace_publisher/history_import.py",
@@ -5067,8 +5072,8 @@
     },
     {
       "path": "workspace_publisher/release_notes.py",
-      "sha256": "667313439398f783ec65069c56ec37794e1950f16d07e674d307db0c3c7f0227",
-      "size": 7496
+      "sha256": "72ee17f8b8a774bf22330901cc108ae684bae35f6aef93b41e000eef9a28a559",
+      "size": 9346
     },
     {
       "path": "workspace_publisher/sdk.py",

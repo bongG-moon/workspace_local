@@ -57,8 +57,19 @@ function Sync-WorkspaceVersion {
             throw ('Generated version or diagnostic metadata is stale: ' + ($changed -join ', ') + '. Run scripts/Sync-WorkspaceVersion.ps1 before building.')
         }
         $notes = [IO.File]::ReadAllText((Join-Path $root 'deploy/workspace-release-notes.json')) | ConvertFrom-Json
-        if ($notes.currentVersion -cne $version -or @($notes.releases | Where-Object { $_.version -ceq $version }).Count -ne 1) {
+        $currentNotes = @($notes.releases | Where-Object { $_.version -ceq $version })
+        if ($notes.currentVersion -cne $version -or $currentNotes.Count -ne 1) {
             throw ('Release notes do not contain current version ' + $version + '. Run scripts/write-workspace-release-notes.py with this version and the reviewed notes.')
+        }
+        # Source archives carry the reviewed public copy. Reduced build trees
+        # may only include the offline catalog.
+        $reviewed = Join-Path $root "docs/RELEASE_NOTES_$version.md"
+        if ([IO.File]::Exists($reviewed)) {
+            $publicText = [IO.File]::ReadAllText($reviewed).Replace("`r`n", "`n").Trim()
+            $bundledText = ([string]$currentNotes[0].notes).Replace("`r`n", "`n").Trim()
+            if (-not $publicText -or $publicText -cne $bundledText) {
+                throw ('Release notes differ from the reviewed copy. Run scripts/write-workspace-release-notes.py --version ' + $version)
+            }
         }
     } else {
         # Validate every template before any write. Keep original encoding and

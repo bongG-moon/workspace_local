@@ -407,7 +407,8 @@ class PublisherWindow:
         release.columnconfigure(1, weight=1)
         field(release, 0, "안내 제목", self.fields["title"])
         ttk.Label(release, text="업데이트 내용").grid(row=2, column=0, sticky="nw", padx=(0, 15), pady=7)
-        self.notes = ScrolledText(release, height=5, wrap="word", font=("맑은 고딕", 10), relief="solid", borderwidth=1)
+        self.notes = ScrolledText(release, height=9, wrap="word", font=("맑은 고딕", 10),
+                                  padx=10, pady=7, spacing3=3, relief="solid", borderwidth=1)
         self.notes.grid(row=2, column=1, sticky="ew", pady=7)
         self.mutable.append(self.notes)
         note_buttons = ttk.Frame(release)

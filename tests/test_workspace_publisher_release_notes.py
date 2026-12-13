@@ -209,6 +209,28 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr.decode('utf-8', errors='replace'))
         self.assertEqual('- 검토한 한국어 릴리스 설명', load_notes(self.root, '0.23.2')['notes'])
 
+    def test_user_facing_template_requires_review_and_preserves_existing_copy(self):
+        self.write()
+        original = self.path.read_bytes()
+        def run(*args):
+            return subprocess.run([sys.executable, '-B', '-X', 'utf8',
+                                   str(ROOT / 'scripts/write-workspace-release-notes.py'),
+                                   '--repo-root', str(self.root), '--version', '0.23.3', *args],
+                                  capture_output=True, timeout=15)
+        source = self.root / 'docs/RELEASE_NOTES_0.23.3.md'
+        self.assertEqual(0, run('--init').returncode)
+        self.assertIn('1. ', source.read_text(encoding='utf-8'))
+        self.assertNotEqual(0, run().returncode)
+        self.assertEqual(original, self.path.read_bytes())
+        notes = '문서 찾기가 쉬워졌습니다.\n\n1. 검색\n   - 이름으로 문서를 찾을 수 있습니다.'
+        source.write_bytes(notes.replace('\n', '\r\n').encode('utf-8-sig'))
+        self.assertNotEqual(0, run('--init').returncode)
+        self.assertEqual(0, run().returncode)
+        result = load_notes(self.root, '0.23.3')
+        self.assertEqual('AX Workspace 0.23.3 업데이트 안내', result['title'])
+        self.assertEqual(notes, result['notes'])
+        self.assertEqual(entry(), result['history'][1])
+
     def test_repository_carries_current_and_previous_publisher_releases(self):
         source_version = re.search(r'^WORKSPACE_VERSION = "([^"]+)"',
                                    (ROOT / 'local_app/server.py').read_text(encoding='utf-8-sig'), re.M).group(1)
@@ -224,6 +246,10 @@ class ReleaseNotesTests(unittest.TestCase):
         # The current reviewed notes must remain identical to the shipped copy.
         reviewed = ROOT / f'docs/RELEASE_NOTES_{source_version}.md'
         self.assertEqual(reviewed.read_text(encoding='utf-8-sig').strip(), result['notes'])
+        # Existing apps show the text literally. Keep the public copy readable
+        # in those dialogs without Markdown headings, code fences or emphasis.
+        self.assertNotRegex(result['notes'], r'(?m)^\s*#|\*\*|`|\{\{')
+        self.assertRegex(result['notes'], r'^[^\n]+\n\n1\. [^\n]+\n +- ')
         self.assertNotIn('HTTP 주소', result['notes'])
         self.assertNotIn('프로젝트 경로를 자동', result['notes'])
 
