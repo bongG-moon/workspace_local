@@ -635,7 +635,7 @@ class ClaudeSession:
         self._context_summary_enabled = runtime_profile == 'work' and supports_summary(info.get('version'))
         self._context_version_pending = runtime_profile == 'work'
         self._context_auto_turn = False
-        self._compact_session = None
+        self._compact_boundary = None
         self._turn_model_error = None
         self.original_model = None
         self.model_override = None
@@ -1418,7 +1418,7 @@ class ClaudeSession:
                                      and prompt.strip().casefold() == '/context')
             self._context_auto_turn = (self.runtime_profile == 'work'
                                        and not (isinstance(prompt, str) and prompt.lstrip().startswith('/')))
-            self._compact_session = None
+            self._compact_boundary = None
             self._turn_model_error = None
             self._turn_submitted = False
             self._turn_activity_seen = False
@@ -2329,7 +2329,7 @@ class ClaudeSession:
                 self._context_request = None
                 self._context_command = False
                 self._context_auto_turn = False
-                self._compact_session = None
+                self._compact_boundary = None
                 if self.stopping and self._stop_attempt is not None:
                     self._stop_attempt['failed'] = True
                     self._stop_attempt['changed'].set()
@@ -2349,7 +2349,10 @@ class ClaudeSession:
                 if (subtype == 'compact_boundary' and not background_scope
                         and self.busy and self._turn_submitted
                         and self.session_id and data.get('session_id') == self.session_id):
-                    self._compact_session = self.session_id
+                    # Keep just the verified trigger bit for this turn, never native metadata.
+                    metadata = data.get('compact_metadata')
+                    automatic = isinstance(metadata, dict) and metadata.get('trigger') == 'auto'
+                    self._compact_boundary = (self.session_id, self._turn_epoch, automatic)
             if subtype == "init":
                 # The live CLI can report its version even when a wrapper
                 # suppressed the --version banner. Don't retry a rejected control.
@@ -2688,10 +2691,11 @@ class ClaudeSession:
                 epoch, run_id = self._turn_epoch, getattr(self, '_tool_activity_run_id', None)
                 self._context_sample = None
                 self._context_command = False
-                compacted = (self.busy and self._compact_session is not None
-                             and self._compact_session == data.get('session_id')
+                boundary = self._compact_boundary
+                self._compact_boundary = None
+                compacted = (self.busy and boundary is not None and boundary[:2] == (data.get('session_id'), epoch)
                              and not data.get('isReplay') and not data.get('parent_tool_use_id'))
-                self._compact_session = None
+                auto_compacted = (compacted and eligible and boundary[2] and data.get('subtype') in (None, 'success'))
                 self.busy = False
                 self.resume_id = self.session_id
                 from .hook_status import at_result
@@ -2705,6 +2709,7 @@ class ClaudeSession:
                     "usage": data.get("usage", {}), "costUsd": data.get("total_cost_usd"),
                     "verification": verification, "contextUsage": context_usage,
                     **({"contextCompacted": True} if compacted else {}),
+                    **({"contextAutoCompacted": True} if auto_compacted else {}),
                     **({"contextPending": True} if query_summary and not context_usage else {})})
                 if query_summary:
                     self._request_context_summary(sample, context_usage, epoch, run_id)

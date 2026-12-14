@@ -1,7 +1,7 @@
 """Bounded /context report parsing, independent of model and category names."""
 import unittest
 
-from local_app.context_report import parse_context_report
+from local_app.context_report import parse_context_header, parse_context_report
 
 
 class ContextReportTests(unittest.TestCase):
@@ -14,6 +14,12 @@ class ContextReportTests(unittest.TestCase):
         report = ('<local-command-stdout>## Context Usage\r\n\r\n**Model:** EXAMPLE\r\n'
                   '**Tokens:** 16,400 / 220,000 (7%)</local-command-stdout>')
         self.assertEqual(parse_context_report(report), (16400, 220000))
+        self.assertEqual(parse_context_header(report), ('EXAMPLE', 16400, 220000))
+
+    def test_model_is_bounded_and_only_read_from_the_header(self):
+        text = 'Context Usage\nTokens: 16.7k / 220k (8%)\nModel: unrelated'
+        self.assertEqual(parse_context_header(text), ('', 16700, 220000))
+        self.assertIsNone(parse_context_header('Context Usage\nModel: ' + 'a' * 257 + '\nTokens: 1 / 2 (50%)'))
 
     def test_model_agnostic_units(self):
         for total, expected in [

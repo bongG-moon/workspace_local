@@ -1033,7 +1033,7 @@ class LocalApp:
             if (not usage or item.get('state') not in {'idle', 'done'} or item.get('choice')
                     or item.get('requests') or item.get('_runTimer') or item.get('pendingRunId')):
                 return declined
-            used, limit = usage['usedTokens'], usage['windowTokens']
+            used, limit = usage['usedTokens'], usage.get('modelWindowTokens', usage['windowTokens'])
             # Compare the raw ratio. Rounding to 90% can be premature. A late
             # claim for an older run or a different level must not mark this one.
             high = used * 100 >= limit * 90
@@ -1354,6 +1354,7 @@ class LocalApp:
         # Project an already-hydrated item. Unlike public(), this does not touch
         # the conversation LRU. Leased reads supply cached progress metadata so
         # this projection never enters a disk path or waits for app.lock.
+        compaction = current_compaction(item)
         result = {key: item.get(key) for key in ("id", "title", "workspace", "created", "updated", "pinned", "messages", "state", "trusted", "sessionId", "seq", "lastRunId", "modelOverride", "permissionModeOverride", "permissionDefaultNotice", "permissionPreferenceNotice", "choice", "verification", "branch") } | {
             'kind': item.get('kind', 'work'), 'runtimeProfile': item.get('runtimeProfile', 'work'),
             'lastActivityAt': last_activity_at(item),
@@ -1362,7 +1363,8 @@ class LocalApp:
             'resultReceipt': normalize_result_receipt(item.get('resultReceipt')),
             'contextUsage': context_snapshot(item.get('contextUsage')),
             'contextPending': self._context_pending(item),
-            **({'contextCompacted': True} if current_compaction(item) else {}),
+            **({'contextCompacted': True} if compaction else {}),
+            **({'contextAutoCompacted': True} if compaction and compaction.get('auto') else {}),
             'pendingRunId': item.get('pendingRunId'),
             'contextNoticeShown': item.get('contextNoticeShown') is True,
             'contextCriticalNoticeShown': item.get('contextCriticalNoticeShown') is True,
@@ -3855,13 +3857,16 @@ class LocalApp:
                 # Only a matching native boundary plus the successful terminal
                 # event can confirm compression. Never infer it from user text.
                 item.pop('contextCompaction', None)
+                automatic = data.pop('contextAutoCompacted', None) is True
                 if (data.pop('contextCompacted', None) is True
                         and data.get('runId', run) == run and data.get('lastRunId', run) == run):
-                    marker = current_compaction(item, {'runId': run, 'sessionId': native})
+                    marker = current_compaction(item, {'runId': run, 'sessionId': native, 'auto': automatic})
                     if marker:
                         self._reset_context_notices(item)
                         item['contextCompaction'] = marker
                         data['contextCompacted'] = True
+                        if marker.get('auto'):
+                            data['contextAutoCompacted'] = True
                 if item.get('branch') and item['sessionId'] == item['branch']['childSessionId']:
                     item['branch']['status'] = 'active'
                     data['branch'] = dict(item['branch'])

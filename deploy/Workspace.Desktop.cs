@@ -351,13 +351,13 @@ internal sealed class WorkspaceExitDialog : Form
         ShowInTaskbar = true; MinimizeBox = MaximizeBox = false; KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         DoubleBuffered = true;
-        var brand = LabelAt("AX Workspace", 28, 24, 365, 25, 13, false, muted);
+        var brand = LabelAt("AX Workspace", 28, 24, 365, 25, 12, false, muted);
         brand.MouseDown += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0x00A1, new IntPtr(2), IntPtr.Zero); } };
         LabelAt(confirm ? "앱을 완전히 종료할까요?" : "아직 종료하지 못했어요", 28, 66, 404, 36, 21, true, primary);
         string body = confirm ? "작성 중인 초안을 저장한 뒤\n진행 중인 작업과 연결을 종료합니다." : message;
-        var details = LabelAt(body, 28, 114, 404, confirm ? 58 : 100, 15, false, secondary);
+        var details = LabelAt(body, 28, 114, 404, confirm ? 58 : 100, 14, false, secondary);
         details.AutoEllipsis = !confirm;
-        if (confirm) LabelAt("저장된 대화와 파일은 유지됩니다.\n앱이 꺼져 있는 동안 예약은 실행되지 않습니다.", 28, 179, 404, 43, 13, false, muted);
+        if (confirm) LabelAt("저장된 대화와 파일은 유지됩니다.\n앱이 꺼져 있는 동안 예약은 실행되지 않습니다.", 28, 179, 404, 43, 12, false, muted);
         var close = new ExitButton(false, surface, outline, muted, accent) { Text = "×", AccessibleName = "닫기", TabIndex = 2, TabStop = false };
         close.SetBounds(S(399), S(16), S(40), S(36)); close.Borderless = true; close.Font = CreateFont(21, false);
         close.Click += delegate { Close(); }; Controls.Add(close);
@@ -1627,8 +1627,8 @@ internal sealed class WorkspaceNotificationCard : Form
             if (ownedFonts.Count == 0 || scale != previousScale)
             {
                 var previousFonts = ownedFonts.ToArray(); ownedFonts.Clear();
-                SetFont(statusLabel, 13, false); SetFont(titleLabel, 14, true);
-                SetFont(openButton, 13, true); SetFont(summaryLabel, 13, false);
+                SetFont(statusLabel, 12, false); SetFont(titleLabel, 14, true);
+                SetFont(openButton, 13, true); SetFont(summaryLabel, 12, false);
                 foreach (var font in previousFonts) font.Dispose();
             }
             statusLabel.SetBounds(Px(56), Px(hasSummary ? 12 : 19), Px(232), Px(20));

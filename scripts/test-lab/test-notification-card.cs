@@ -214,7 +214,7 @@ internal static class TestNotificationCard
     }
     private static void ExitTypography(Form dialog, float scale)
     {
-        var sizes = new[] { 13, 21, 15, 13 }; // Brand, title, body and note.
+        var sizes = new[] { 12, 21, 14, 12 }; // Brand, title, body and note.
         int index = 0;
         foreach (Control label in dialog.Controls)
         {
@@ -264,7 +264,7 @@ internal static class TestNotificationCard
         var status = (Label)cardType.GetField("statusLabel", Private).GetValue(card);
         var title = (Label)cardType.GetField("titleLabel", Private).GetValue(card);
         var action = (Button)cardType.GetField("openButton", Private).GetValue(card);
-        Check(Math.Abs(status.Font.Size - 13 * scale) < .01f && Math.Abs(title.Font.Size - 14 * scale) < .01f
+        Check(Math.Abs(status.Font.Size - 12 * scale) < .01f && Math.Abs(title.Font.Size - 14 * scale) < .01f
             && Math.Abs(action.Font.Size - 13 * scale) < .01f, "Typography hierarchy or DPI sizing changed");
         using (var graphics = Graphics.FromHwnd(IntPtr.Zero))
         {
@@ -281,7 +281,7 @@ internal static class TestNotificationCard
         {
             Check(summary.Top > title.Bottom, "Request summary must be bounded below the task title");
             Check(summary.Top == Math.Round(66 * scale) && summary.Height == Math.Round(40 * scale)
-                && Math.Abs(summary.Font.Size - 13 * scale) < .01f && 2 * summary.Font.GetHeight(96) <= summary.Height,
+                && Math.Abs(summary.Font.Size - 12 * scale) < .01f && 2 * summary.Font.GetHeight(96) <= summary.Height,
                 "Request summary must retain compact two-line sizing");
             bool dark = (bool)cardType.GetField("darkAppearance", Private).GetValue(card);
             Check(SystemInformation.HighContrast || summary.ForeColor == (dark ? Color.FromArgb(203, 208, 224) : Color.FromArgb(75, 81, 98)),

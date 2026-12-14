@@ -75,6 +75,14 @@ class ContextUsageTests(unittest.TestCase):
                 reading = self.result()
                 self.assertEqual(expected, reading and reading['usedTokens'])
 
+    def test_stored_session_percentage_is_recomputed_from_verified_model_capacity(self):
+        legacy = dict(usedTokens=198000, windowTokens=220000, percent=90, estimated=True)
+        full = dict(legacy, modelWindowTokens=1000000)
+        self.assertEqual(normalize_snapshot(full), dict(full, percent=20))
+        for invalid in (None, '1000000', 220000, 100000, 2**31):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(normalize_snapshot(dict(legacy, modelWindowTokens=invalid)), legacy)
+
     def test_zero_total_is_unknown_in_history_and_reports_but_positive_cache_is_valid(self):
         self.assertIsNone(normalize_snapshot(dict(usedTokens=0, windowTokens=1000000, percent=0)))
         self.assertIsNone(reported_usage(dict(totalTokens=0, maxTokens=220000)))
@@ -132,7 +140,7 @@ class ContextUsageTests(unittest.TestCase):
             'model': 'sonnet', 'total_tokens': 360000, 'raw_max_tokens': 400000, 'percentage': 13})
         with patch.object(self.bridge, '_write') as write:
             self.assertEqual(self.result({'sonnet': {'contextWindow': 1000000}}),
-                             dict(usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000, percent=90))
+                             dict(usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000, percent=36))
             write.assert_not_called()
 
     def start_turn(self, prompt):
@@ -155,10 +163,26 @@ class ContextUsageTests(unittest.TestCase):
                 with patch.object(self.bridge, '_write') as write:
                     usage = self.result({'Example-Latest': {'contextWindow': 1000000}},
                                         result=text if source in ('result', 'both') else '')
-                    self.assertEqual(usage, dict(usedTokens=16700, windowTokens=220000, percent=8, estimated=True))
+                    self.assertEqual(usage, dict(usedTokens=16700, windowTokens=220000,
+                                                 modelWindowTokens=1000000, percent=2, estimated=True))
                     write.assert_not_called()
                 self.assertIsNone(self.bridge._context_sample)
                 self.assertFalse(self.bridge._context_command)
+
+    def test_text_report_requires_one_matching_model_to_override_usage_basis(self):
+        for name, models in [
+            ('Example-Latest[1m]', {}),
+            ('Example-Latest[1m]', {'other': 1000000}),
+            ('Example-Latest[1m]', {'Example-Latest[200k]': 400000}),
+            ('Example-Latest[1m]', {'Example-Latest': 1000000, 'EXAMPLE-LATEST': 800000}),
+            ('', {'Example-Latest': 1000000}),
+        ]:
+            with self.subTest(name=name, models=models):
+                self.start_turn('/context')
+                model = f'Model: {name}\n' if name else ''
+                text = f'Context Usage\n{model}Tokens: 16.7k / 220k (8%)'
+                usage = self.result({key: {'contextWindow': value} for key, value in models.items()}, result=text)
+                self.assertEqual(usage, dict(usedTokens=16700, windowTokens=220000, percent=8, estimated=True))
 
     def test_split_command_body_and_wrapped_user_blocks(self):
         for role in ('assistant', 'user'):
@@ -366,7 +390,7 @@ class ContextUsageTests(unittest.TestCase):
         self.reply(write.call_args.args[0]['request_id'], model=b.model, totalTokens=16353, maxTokens=220000)
         self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='current-run',
                          previousUsedTokens=16323, contextUsage=dict(usedTokens=16353, windowTokens=220000,
-                         modelWindowTokens=1000000, percent=7))))
+                         modelWindowTokens=1000000, percent=2))))
 
     def request_summary(self):
         bridge = self.bridge
@@ -435,7 +459,7 @@ class ContextUsageTests(unittest.TestCase):
         self.reply(rid)
         self.assertEqual([k for k,d in self.events].count('context_usage'), 1)
         self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='current-run',
-                         contextUsage=dict(usedTokens=85000, windowTokens=400000, modelWindowTokens=1000000, percent=21))))
+                         contextUsage=dict(usedTokens=85000, windowTokens=400000, modelWindowTokens=1000000, percent=9))))
         self.assertIsNone(self.bridge._context_request)
 
     def test_unknown_old_controllers_and_stale_or_wrong_readings(self):

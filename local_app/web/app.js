@@ -1414,6 +1414,7 @@ function handleEvent(event){
   }
   if(event.type==="result"){
     active.contextCompacted=d.contextCompacted===true;
+    active.contextAutoCompacted=active.contextCompacted&&d.contextAutoCompacted===true;
     active.contextUsage=hasContextUsage(d.contextUsage)?d.contextUsage:null;
     active.contextPending=d.contextPending===true&&!!d.sessionId&&!!d.lastRunId&&!active.contextUsage&&d.contextCompacted!==true;
     const compact=compactRequests.get(active);
@@ -1432,7 +1433,7 @@ function handleEvent(event){
       compactRequests.delete(active);
     active.contextUsage=null;
     active.contextPending=false;
-    if(event.type!=="connected"||active.sessionId!==d.sessionId)active.contextCompacted=false;
+    if(event.type!=="connected"||active.sessionId!==d.sessionId)active.contextAutoCompacted=active.contextCompacted=false;
     if(event.type==="model_changed")globalThis.WorkspaceProductivityActions?.update();
   }
   if(Array.isArray(d.observedChanges)){

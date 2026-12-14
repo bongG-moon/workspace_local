@@ -62,8 +62,8 @@
 }
 .context-heading, .context-counts { display:flex; align-items:center; justify-content:space-between; }
 .context-heading { font-weight:600; gap:8px; }
-#context-basis, #context-model { color:var(--session-tooltip-muted); font-size:11.5px; font-weight:400; }
-#context-model { margin-top:3px; }
+#context-basis, #context-model, #context-recent-auto { color:var(--session-tooltip-muted); font-size:11.5px; font-weight:400; }
+#context-model, #context-recent-auto { margin-top:3px; }
 #context-value { margin-left:auto; font-size:14px; color:var(--context-tone); }
 .context-track { display:block; height:5px; border-radius:9px; background:var(--context-track); overflow:hidden; margin:11px 0 7px; }
 .context-track > span { display:block; height:100%; background:var(--context-tone); border-radius:inherit; }

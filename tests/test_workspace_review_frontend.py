@@ -449,12 +449,24 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal($('context-panel').hidden,false);
           assert.equal($('context-count').textContent,'약 16,700 / 220,000 토큰');
           assert.equal($('context-model').hidden,true);
+          active.contextUsage.modelWindowTokens=1000000;update();
+          assert.equal($('context-percent').textContent,'2%');
+          assert.equal($('context-count').textContent,'약 16,700 / 1,000,000 토큰');
+          assert.equal($('context-model').textContent,'자동 압축 기준 220,000 토큰');
           active.contextUsage.estimated=false;update();
-          assert.equal($('context-count').textContent,'16,700 / 220,000 토큰');
+          assert.equal($('context-count').textContent,'16,700 / 1,000,000 토큰');
+          const recent=$('context-recent-auto');
+          assert.equal(recent.hidden,true);
+          active.contextCompacted=true;update();
+          assert.equal(recent.hidden,true);
+          active.contextAutoCompacted=true;update();
+          assert.equal(recent.hidden,false);
+          active.contextCompacted=false;update();
+          assert.equal(recent.hidden,true);
           assert.deepEqual(calls,[]);
         })()""")
 
-    def test_meter_explains_the_session_window_only_when_below_model_capacity(self):
+    def test_meter_uses_model_total_only_when_larger_than_the_session_window(self):
         self.run_case(r"""(async()=>{
           const update=WorkspaceProductivityActions.update, meter=$('context-meter');
           const calls=[];api=async path=>calls.push(path);
@@ -462,43 +474,88 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           active.contextUsage={usedTokens:85000,windowTokens:400000,modelWindowTokens:1000000};
           update();meter.dispatchEvent({type:'pointerenter',pointerType:'mouse'});
           assert.equal($('context-panel').hidden,false);
-          assert.equal($('context-percent').textContent,'21%');
-          assert.equal($('context-count').textContent,'85,000 / 400,000 토큰');
-          assert.equal($('context-remaining').textContent,'79% 남음');
-          assert.match(meter.attributes['aria-label'],/자동 압축 기준/);
+          assert.equal($('context-percent').textContent,'9%');
+          assert.equal($('context-count').textContent,'85,000 / 1,000,000 토큰');
+          assert.equal($('context-remaining').textContent,'91% 남음');
+          assert.match(meter.attributes['aria-label'],/모델 전체 기준/);
           assert.equal($('context-basis').hidden,false);
-          assert.equal($('context-model').textContent,'모델 최대 용량 1,000,000 토큰');
+          assert.equal($('context-model').textContent,'자동 압축 기준 400,000 토큰');
           for(const n of [undefined,400000,200000,'1000000',NaN]){
             active.contextUsage.modelWindowTokens=n;update();
+            assert.equal($('context-percent').textContent,'21%');
+            assert.equal($('context-count').textContent,'85,000 / 400,000 토큰');
+            assert.equal($('context-remaining').textContent,'79% 남음');
             assert.equal($('context-basis').hidden,true);
             assert.equal($('context-model').hidden,true);
             assert.equal($('context-model').textContent,'');
-            assert.doesNotMatch(meter.attributes['aria-label'],/자동 압축 기준/);
+            assert.equal($('context-notice-basis').hidden,true);
+            assert.equal($('context-notice-model').hidden,true);
+            assert.equal($('context-notice-model').textContent,'');
+            assert.doesNotMatch(meter.attributes['aria-label'],/모델 전체 기준|자동 압축 기준/);
           }
           assert.deepEqual(calls,[]);
         })()""")
 
-    def test_effective_window_can_trigger_critical_notice_and_show_exact_limits_inline(self):
+    def test_small_auto_compact_window_does_not_trigger_model_warnings(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update,calls=[];
+          api=async(path,body)=>calls.push(body);
+          active.lastRunId='one';
+          active.contextUsage={usedTokens:198000,windowTokens:1000000};update();
+          // Stale session percentages must not override measured token counts.
+          active.contextUsage={usedTokens:198000,windowTokens:220000,modelWindowTokens:1000000,percent:90};
+          for(let i=0;i<100;i++)update();
+          await flush();$('context-meter').onclick();
+          assert.equal($('context-percent').textContent,'20%');
+          assert.equal($('context-value').textContent,'20%');
+          assert.equal($('context-remaining').textContent,'80% 남음');
+          assert.equal($('context-ring').attributes['stroke-dasharray'],'19.8 100');
+          assert.equal($('context-fill').style.width,'19.8%');
+          assert.equal($('context-control').dataset.level,'normal');
+          assert.equal($('context-panel').hidden,false);
+          assert.equal($('context-count').textContent,'198,000 / 1,000,000 토큰');
+          assert.equal($('context-model').textContent,'자동 압축 기준 220,000 토큰');
+          assert.equal($('context-notice').hidden,true);
+          assert.deepEqual(calls,[]);
+        })()""")
+
+    def test_model_thresholds_and_inline_details_use_model_totals(self):
         self.run_case(r"""(async()=>{
           const update=WorkspaceProductivityActions.update,calls=[];
           api=async(path,body)=>{
             calls.push(body.critical);
-            return {show:true,contextNoticeShown:true,contextCriticalNoticeShown:true};
+            return {show:true,contextNoticeShown:true,contextCriticalNoticeShown:body.critical};
           };
-          active.lastRunId='one';
-          active.contextUsage={usedTokens:360000,windowTokens:1000000};update();
-          assert.equal($('context-percent').textContent,'36%');assert.deepEqual(calls,[]);
-          active.contextUsage={usedTokens:360000,windowTokens:400000,modelWindowTokens:1000000};
-          update();await flush();$('context-meter').onclick();
+          const sample=async usedTokens=>{
+            active.lastRunId='run'+usedTokens;
+            active.contextUsage={usedTokens,windowTokens:950000,modelWindowTokens:1000000};
+            update();await flush();
+          };
+          await sample(600000);
+          assert.deepEqual(calls,[]);
+          await sample(600001);
+          assert.deepEqual(calls,[false]);
+          assert.equal($('context-notice').dataset.critical,'false');
+          assert.match($('context-notice-title').textContent,/60%/);
+          await sample(799999);
+          assert.equal($('context-control').dataset.level,'normal');
+          await sample(800000);
+          assert.equal($('context-control').dataset.level,'high');
+          await sample(899999);
+          assert.deepEqual(calls,[false]);
+          await sample(900000);$('context-meter').onclick();
           assert.equal($('context-percent').textContent,'90%');
+          assert.equal($('context-remaining').textContent,'10% 남음');
           assert.equal($('context-notice').dataset.critical,'true');
           assert.equal($('context-notice').dataset.detail,'true');
+          assert.match($('context-notice-title').textContent,/10%/);
           assert.equal($('context-notice-basis').hidden,false);
-          assert.equal($('context-notice-model').textContent,'모델 최대 용량 1,000,000 토큰');
-          assert.equal($('context-notice-count').textContent,'360,000 / 400,000 토큰');
+          assert.equal($('context-notice-count').textContent,'900,000 / 1,000,000 토큰');
+          assert.equal($('context-notice-model').textContent,'자동 압축 기준 950,000 토큰');
+          assert.equal($('context-notice-fill').style.width,'90%');
           assert.equal($('context-panel').hidden,true);
           for(let i=0;i<100;i++)update();
-          assert.deepEqual(calls,[true]);
+          assert.deepEqual(calls,[false,true]);
         })()""")
 
     def test_same_turn_usage_refinement_preserves_visible_or_pending_warning(self):
@@ -509,10 +566,14 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           active.contextUsage={usedTokens:61,windowTokens:80,modelWindowTokens:100};update();
           replies[0]({show:true,contextNoticeShown:true});await flush();
           assert.equal($('context-notice').hidden,false);
-          assert.match($('context-notice-title').textContent,/76%/);
+          assert.match($('context-notice-title').textContent,/61%/);
+          assert.equal($('context-percent').textContent,'61%');
+          assert.equal($('context-notice-model').textContent,'자동 압축 기준 80 토큰');
           active.contextUsage={usedTokens:61,windowTokens:75,modelWindowTokens:100};update();
           assert.equal($('context-notice').hidden,false);
-          assert.match($('context-notice-title').textContent,/81%/);
+          assert.match($('context-notice-title').textContent,/61%/);
+          assert.equal($('context-percent').textContent,'61%');
+          assert.equal($('context-notice-model').textContent,'자동 압축 기준 75 토큰');
           assert.equal(replies.length,1);
         })()""")
 

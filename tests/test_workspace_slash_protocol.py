@@ -105,6 +105,46 @@ class SlashProtocolTests(unittest.TestCase):
         self.frame('result', subtype='success', result='')
         self.assertNotIn('contextCompacted', self.by_kind('result')[1])
 
+    def test_only_confirmed_native_auto_boundary_marks_result(self):
+        for metadata in ({'trigger': 'auto', 'pre_tokens': 90000}, {'trigger': 'manual'},
+                         {'trigger': 'automatic'}, {}, 'auto', None):
+            with self.subTest(metadata=metadata):
+                self.bridge.busy = self.bridge._turn_submitted = True
+                self.frame('system', subtype='compact_boundary', compact_metadata=metadata)
+                self.frame('result', subtype='success', result='')
+                result = self.by_kind('result')[-1]
+                self.assertIs(result['contextCompacted'], True)
+                self.assertNotIn('compact_metadata', result)
+                if isinstance(metadata, dict) and metadata.get('trigger') == 'auto':
+                    self.assertIs(result['contextAutoCompacted'], True)
+                else:
+                    self.assertNotIn('contextAutoCompacted', result)
+                self.bridge.busy = self.bridge._turn_submitted = True
+                self.frame('result', subtype='success', result='')
+                self.assertNotIn('contextAutoCompacted', self.by_kind('result')[-1])
+
+    def test_auto_boundary_waits_for_successful_root_result(self):
+        self.frame('system', subtype='compact_boundary', compact_metadata={'trigger': 'auto'})
+        self.frame('result', subtype='success', parent_tool_use_id='child')
+        self.assertEqual([], self.by_kind('result'))
+        self.frame('result', subtype='error_during_execution', is_error=True, result='task failed')
+        self.assertEqual([], self.by_kind('result'))
+        self.assertNotIn('contextAutoCompacted', self.by_kind('error')[-1])
+
+    def test_auto_boundary_cannot_cross_session_replay_worker_or_turn(self):
+        for fields in ({'session_id': str(uuid.uuid4())}, {'isReplay': True},
+                       {'parent_tool_use_id': 'sub'}, {'session_id': None}):
+            self.frame('system', subtype='compact_boundary', compact_metadata={'trigger': 'auto'}, **fields)
+        self.frame('result', subtype='success', contextAutoCompacted=True)
+        self.assertNotIn('contextAutoCompacted', self.by_kind('result')[-1])
+        for fields in ({'isReplay': True}, {'subtype': 'error_during_execution'}, {}, {'session_id': str(uuid.uuid4())}):
+            self.bridge.busy = self.bridge._turn_submitted = True
+            self.frame('system', subtype='compact_boundary', compact_metadata={'trigger': 'auto'})
+            if not fields:
+                self.bridge._turn_epoch += 1
+            self.frame('result', **fields)
+            self.assertNotIn('contextAutoCompacted', self.by_kind('result')[-1])
+
     def test_commands_changed_replaces_full_list_and_does_not_reconnect(self):
         self.frame('system', subtype='init', slash_commands=['compact', 'old-skill'])
         self.events.clear()

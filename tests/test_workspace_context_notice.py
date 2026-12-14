@@ -38,6 +38,32 @@ class ContextNoticeTests(unittest.TestCase):
         self.item['state'] = 'done'
         self.assertTrue(self.app.claim_context_notice(self.sid)['show'])
 
+    def test_auto_compact_limit_does_not_consume_model_notices(self):
+        self.item.update(state='done', sessionId='native', lastRunId='one')
+        self.item['contextUsage'] = dict(usedTokens=198000, windowTokens=220000, modelWindowTokens=1000000)
+        with patch.object(self.app, 'save') as save:
+            self.assertFalse(self.post()['show'])
+            self.assertFalse(self.post(critical=True, runId='one')['show'])
+            save.assert_not_called()
+        self.assertEqual(self.app.public(self.item)['contextUsage']['percent'], 20)
+
+        self.item['contextUsage'] = dict(usedTokens=600000, windowTokens=650000, modelWindowTokens=1000000)
+        self.assertFalse(self.post()['show'])
+        self.item['contextUsage']['usedTokens'] += 1
+        self.assertFalse(self.post(critical=True, runId='one')['show'])
+        self.assertTrue(self.post(critical=False, runId='one')['show'])
+        self.assertFalse(self.post()['show'])
+
+        self.item['contextUsage'] = dict(usedTokens=899999, windowTokens=950000, modelWindowTokens=1000000)
+        self.assertFalse(self.post()['show'])
+        self.item['contextUsage']['usedTokens'] += 1
+        self.assertTrue(self.post(critical=True, runId='one')['show'])
+        self.assertFalse(self.post()['show'])
+
+    def test_invalid_model_capacity_falls_back_to_session_window(self):
+        self.item['contextUsage'] = dict(usedTokens=198000, windowTokens=220000, modelWindowTokens='1000000')
+        self.assertTrue(self.post()['contextCriticalNoticeShown'])
+
     def test_concurrent_views_get_one_notice_and_no_replay_after_restart(self):
         self.usage(60001)
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -154,6 +180,39 @@ class ContextNoticeTests(unittest.TestCase):
         loaded.update(lastRunId='compact', sessionId='another-session')
         self.assertNotIn('contextCompacted', restarted.public(loaded))
 
+    def test_auto_compaction_is_only_a_detail_of_the_current_boundary(self):
+        self.item.update(state='running', sessionId='native', lastRunId='compact')
+        self.app.emit(self.sid, 'result', dict(sessionId='native', contextCompacted=True, contextAutoCompacted=True))
+        self.assertEqual(self.item['contextCompaction'], dict(sessionId='native', runId='compact', auto=True))
+        self.assertNotIn('contextAutoCompacted', self.item)
+        self.assertNotIn('contextAutoCompacted', self.app.bootstrap()['sessions'][0])
+        snapshot = self.app.poll_events(self.sid, self.item['seq'] + 1, timeout=0)['recovery']['session']
+        for output in (self.item['events'][-1]['data'], snapshot, self.app.public(self.item)):
+            self.assertIs(output['contextCompacted'], True)
+            self.assertIs(output['contextAutoCompacted'], True)
+        restarted = LocalApp(self.app.state, demo=True)
+        self.addCleanup(restarted.close)
+        loaded = restarted.get(self.sid)
+        self.assertIs(restarted.public(loaded)['contextAutoCompacted'], True)
+        loaded['lastRunId'] = 'next'
+        self.assertNotIn('contextAutoCompacted', restarted.public(loaded))
+        loaded.update(lastRunId='compact', sessionId='another')
+        self.assertNotIn('contextAutoCompacted', restarted.public(loaded))
+        self.app.emit(self.sid, 'status', {'state': 'starting'})
+        self.assertNotIn('contextCompaction', self.item)
+        self.assertNotIn('contextAutoCompacted', self.app.public(self.item))
+
+    def test_spoofed_auto_compaction_does_not_survive_projection_or_result(self):
+        self.item.update(state='done', sessionId='native', lastRunId='compact', contextAutoCompacted=True,
+                         contextCompaction=dict(runId='compact', sessionId='native', auto=1, trigger='auto'))
+        self.assertNotIn('contextAutoCompacted', self.app.public(self.item))
+        for fields in ({'contextAutoCompacted': True}, {'contextCompacted': True, 'contextAutoCompacted': 1},
+                       {'contextCompacted': True, 'contextAutoCompacted': True, 'runId': 'old'},
+                       {'contextCompacted': True, 'contextAutoCompacted': True, 'sessionId': 'other'}):
+            self.app.emit(self.sid, 'result', {'sessionId': 'native', **fields})
+            self.assertNotIn('contextAutoCompacted', self.item['events'][-1]['data'])
+            self.assertNotIn('contextAutoCompacted', self.app.public(self.item))
+
     def test_unconfirmed_and_unrelated_results_cannot_keep_completion(self):
         self.item.update(state='running', sessionId='native', lastRunId='compact')
         self.item['messages'] = [{'role': 'user', 'text': '/compact', 'runId': 'compact'}]
@@ -198,12 +257,16 @@ class ContextNoticeTests(unittest.TestCase):
             self.app.emit(self.sid, 'context_usage', {**update, **fields})
         self.assertEqual(self.item['contextUsage']['percent'], 36)
         self.app.emit(self.sid, 'context_usage', update)
-        self.assertEqual(self.item['contextUsage']['percent'], 90)
-        self.assertTrue(self.post(critical=True, runId='new')['show'])
+        self.assertEqual(self.item['contextUsage']['percent'], 36)
+        self.assertEqual(self.item['contextUsage']['windowTokens'], 400000)
+        self.assertFalse(self.post(critical=True, runId='new')['show'])
+        self.assertFalse(self.post()['show'])
+        # With no warning to persist, normal history batching saves the refinement.
+        self.assertTrue(self.app._progress_history.flush())
         restarted = LocalApp(self.app.state, demo=True)
         self.addCleanup(restarted.close)
         self.assertEqual(restarted.public(restarted.get(self.sid))['contextUsage'],
-                         dict(usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000, percent=90))
+                         dict(usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000, percent=36))
         self.app.emit(self.sid, 'model_changed', {'model': 'another'})
         self.app.emit(self.sid, 'context_usage', update)
         self.assertIsNone(self.app.public(self.item)['contextUsage'])
@@ -220,7 +283,7 @@ class ContextNoticeTests(unittest.TestCase):
         self.app.emit(self.sid, 'context_usage', update)
         self.assertEqual(self.item['seq'], seq)
         self.app.emit(self.sid, 'context_usage', dict(update, previousUsedTokens=16323))
-        self.assertEqual(self.item['contextUsage']['percent'], 7)
+        self.assertEqual(self.item['contextUsage']['percent'], 2)
         self.assertEqual(self.item['events'][-1]['data']['previousUsedTokens'], 16323)
         self.app.emit(self.sid, 'context_usage', dict(update, previousUsedTokens=16323))
         self.assertEqual(self.item['seq'], seq + 1)

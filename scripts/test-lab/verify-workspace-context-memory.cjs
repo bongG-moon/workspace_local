@@ -47,11 +47,11 @@ async function run(){
         await page.evaluate(async ids=>{
           for(const id of ids){
             if(!await selectSession(id)||active.id!==id)throw Error('navigation interrupted');
-            Object.assign(active,{trusted:true,sessionId:'test-'+id,contextUsage:{usedTokens:85000,windowTokens:1000000,percent:9}});
+            Object.assign(active,{trusted:true,sessionId:'test-'+id,contextUsage:{usedTokens:198000,windowTokens:1000000,percent:20}});
             handleEvent({type:'status',data:{state:'done',runId:active.lastRunId}});
             if(document.getElementById('context-model'))handleEvent({type:'context_usage',data:{
               sessionId:active.sessionId,runId:active.lastRunId,
-              contextUsage:{usedTokens:85000,windowTokens:400000,modelWindowTokens:1000000,percent:21}
+              contextUsage:{usedTokens:198000,windowTokens:220000,modelWindowTokens:1000000,percent:20}
             }});
           }
         },[ids.large,ids.tasks]);
@@ -71,8 +71,21 @@ async function run(){
     await navigate(4);
     assert.equal(await meter.count(),baseline?0:1);
     if(!baseline){
-      assert.equal(await page.locator('#context-percent').textContent(),'21%');
-      assert.match(await page.locator('#context-model').textContent(),/1,000,000/);
+      assert.equal(await page.locator('#context-percent').textContent(),'20%');
+      assert.equal(await page.locator('#context-ring').getAttribute('stroke-dasharray'),'19.8 100');
+      assert.equal(await page.locator('#context-control').getAttribute('data-level'),'normal');
+      assert.equal(await page.locator('#context-notice').isVisible(),false);
+      await meter.hover();
+      await panel.waitFor({state:'visible'});
+      assert.equal(await page.locator('#context-basis').isVisible(),true);
+      assert.equal(await page.locator('#context-basis').innerText(),'모델 전체 기준');
+      assert.equal(await page.locator('#context-notice-basis').textContent(),'모델 전체 기준');
+      assert.equal(await page.locator('#context-count').innerText(),'198,000 / 1,000,000 토큰');
+      assert.equal(await page.locator('#context-remaining').innerText(),'80% 남음');
+      assert.equal(await page.locator('#context-model').isVisible(),true);
+      assert.equal(await page.locator('#context-model').innerText(),'자동 압축 기준 220,000 토큰');
+      await page.mouse.move(10,90);
+      await panel.waitFor({state:'hidden'});
     }
     await exercise(4);
     await measure('warm');

@@ -182,7 +182,12 @@ class NativeCommandEventFrontendTests(unittest.TestCase):
           assert.equal(active.contextUsage,null);assert.equal(active.contextPending,false);
           finish();handleEvent({type:'status',data:{state:'running',runId:'next'}});
           assert.equal(active.contextPending,false);
+          finish({contextAutoCompacted:true});
+          assert.equal(active.contextAutoCompacted,false);
+          finish({contextCompacted:true,contextAutoCompacted:true});
+          assert.equal(active.contextAutoCompacted,true);
           finish({contextCompacted:true});update();
+          assert.equal(active.contextAutoCompacted,false);
           assert.equal(active.contextUsage,null);assert.equal(active.contextPending,false);''')
 
     def test_session_totals_refine_only_the_original_estimate(self):
@@ -190,9 +195,9 @@ class NativeCommandEventFrontendTests(unittest.TestCase):
           contextUsage:{usedTokens:16323,windowTokens:1000000,percent:2}};
           const refine=previousUsedTokens=>handleEvent({type:'context_usage',data:{
             runId:'run',sessionId:'native',previousUsedTokens,
-            contextUsage:{usedTokens:16353,windowTokens:220000,modelWindowTokens:1000000,percent:7}}});
+            contextUsage:{usedTokens:16353,windowTokens:220000,modelWindowTokens:1000000,percent:2}}});
           refine(11000);assert.equal(active.contextUsage.percent,2);
-          refine(16323);assert.equal(active.contextUsage.percent,7);
+          refine(16323);assert.equal(active.contextUsage.percent,2);
           assert.equal(active.contextUsage.usedTokens,16353);''')
 
     def test_clear_resets_context_only_and_does_not_invent_new_session(self):

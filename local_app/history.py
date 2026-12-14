@@ -146,7 +146,7 @@ def current_compaction(item, marker=None):
             or item.get('state') not in {None, 'idle', 'done'} or item.get('pendingRunId')
             or marker.get('runId') != run or marker.get('sessionId') != session):
         return None
-    return {'runId': run, 'sessionId': session}
+    return {'runId': run, 'sessionId': session, **({'auto': True} if marker.get('auto') is True else {})}
 
 
 def row(item):

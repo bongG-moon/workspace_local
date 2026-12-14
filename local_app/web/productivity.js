@@ -31,19 +31,24 @@ globalThis.WorkspaceProductivityActions = (() => {
     return !!a && !!b && a.id === b.id && a.sessionId === b.sessionId && a.runId === b.runId;
   }
   function sameReading(a,b) {
-    return sameTurn(a,b) && a.used === b.used && a.capacity === b.capacity && a.modelCapacity === b.modelCapacity &&
-      a.estimated === b.estimated;
+    return sameTurn(a,b) && a.used === b.used && a.capacity === b.capacity && a.compactWindow === b.compactWindow &&
+      a.estimated === b.estimated && a.autoCompacted === b.autoCompacted;
   }
   // Only use the most recent root model's measured input. Missing readings
   // (e.g. immediately after /compact) must never look like an empty window.
   function reading() {
     if (!active?.contextUsage || !active.sessionId || !workView()) return null;
-    const {usedTokens:used,windowTokens:capacity,modelWindowTokens} = active.contextUsage;
-    if (!Number.isSafeInteger(used) || !Number.isSafeInteger(capacity) ||
-        capacity <= 0 || used <= 0 || used > capacity) return null;
-    const modelCapacity = Number.isSafeInteger(modelWindowTokens) && modelWindowTokens > capacity ? modelWindowTokens : null;
-    return {id:active.id, sessionId:active.sessionId, runId:active.lastRunId || null, modelCapacity,
-      used, capacity, estimated:active.contextUsage.estimated === true, percent:Math.round(100 * used / capacity), critical:100 * used >= 90 * capacity};
+    const {usedTokens:used,windowTokens,modelWindowTokens} = active.contextUsage;
+    if (!Number.isSafeInteger(used) || !Number.isSafeInteger(windowTokens) ||
+        windowTokens <= 0 || used <= 0 || used > windowTokens) return null;
+    // Match claim_context_notice. A smaller auto-compact window is detail only.
+    const capacity = Number.isSafeInteger(modelWindowTokens) && modelWindowTokens > windowTokens
+      ? modelWindowTokens : windowTokens;
+    const ratio = 100 * used / capacity;
+    return {id:active.id, sessionId:active.sessionId, runId:active.lastRunId || null,
+      used, capacity, compactWindow:capacity > windowTokens ? windowTokens : null,
+      autoCompacted:active.contextCompacted === true && active.contextAutoCompacted === true,
+      estimated:active.contextUsage.estimated === true, percent:Math.round(ratio), ratio, critical:ratio >= 90};
   }
   function closeContextPanel() {
     if (!expanded) return;
@@ -77,8 +82,9 @@ globalThis.WorkspaceProductivityActions = (() => {
   function setNoticeReading(sample) {
     noticeOwner = sample;
     notice.dataset.critical = String(sample.critical);
+    const percent = sample.percent;
     $("context-notice-title").textContent = sample.critical
-      ? "컨텍스트가 " + (100 - sample.percent) + "% 남았어요" : "컨텍스트를 " + sample.percent + "% 사용했어요";
+      ? "컨텍스트가 " + (100 - percent) + "% 남았어요" : "컨텍스트를 " + percent + "% 사용했어요";
   }
   function ownsCheck() {
     return !!checkOwner && active?.id === checkOwner.id && active.sessionId === checkOwner.sessionId &&
@@ -103,6 +109,9 @@ globalThis.WorkspaceProductivityActions = (() => {
     }
     return checkOwner?.timer != null;
   }
+  function formatPercent(percent) {
+    return percent === 0 ? "1% 미만" : percent + "%";
+  }
   function updateMeter(sample) {
     const compressing = compacting() && workView();
     if (meterOwner && (!sameReading(meterOwner,sample) || compressing)) {
@@ -111,7 +120,7 @@ globalThis.WorkspaceProductivityActions = (() => {
       if (compressing || !sameTurn(meterOwner,sample)) closeContextPanel();
       if (noticeOwner) {
         if (!compressing && sameTurn(noticeOwner,sample) && noticeOwner.critical === sample.critical &&
-            sample.used * 100 > sample.capacity * 60) setNoticeReading(sample);
+            sample.ratio > 60) setNoticeReading(sample);
         else hideNotice();
       }
       meterOwner = null;
@@ -140,19 +149,20 @@ globalThis.WorkspaceProductivityActions = (() => {
     if (meterOwner) return;
     meterOwner = sample;
     meter.disabled = false;
-    const {used,capacity,percent,modelCapacity} = sample;
-    const counts = (sample.estimated ? "약 " : "") + used.toLocaleString("ko-KR") + " / " + capacity.toLocaleString("ko-KR") + " 토큰";
-    const ratio = used * 100 / capacity;
+    const {used,capacity,percent,ratio,compactWindow} = sample;
+    const prefix = (sample.estimated ? "약 " : "") + used.toLocaleString("ko-KR") + " / ";
     control.dataset.level = ratio >= 80 ? "high" : "normal";
-    const display = percent === 0 ? "1% 미만" : percent + "%";
+    const display = formatPercent(percent);
     $("context-percent").textContent = $("context-value").textContent = display;
-    meter.setAttribute("aria-label","컨텍스트 사용량 " + display + (modelCapacity ? ", 자동 압축 기준, 상세 보기" : ", 상세 보기"));
+    meter.setAttribute("aria-label","컨텍스트 사용량 " + display + (compactWindow ? ", 모델 전체 기준, 상세 보기" : ", 상세 보기"));
     $("context-ring").setAttribute("stroke-dasharray",ratio + " 100");
-    $("context-count").textContent = $("context-notice-count").textContent = counts;
-    $("context-basis").hidden = $("context-notice-basis").hidden = !modelCapacity;
-    $("context-model").hidden = $("context-notice-model").hidden = !modelCapacity;
-    $("context-model").textContent = $("context-notice-model").textContent =
-      modelCapacity ? "모델 최대 용량 " + modelCapacity.toLocaleString("ko-KR") + " 토큰" : "";
+    $("context-count").textContent = $("context-notice-count").textContent =
+      prefix + capacity.toLocaleString("ko-KR") + " 토큰";
+    $("context-basis").hidden = $("context-notice-basis").hidden = !compactWindow;
+    $("context-model").hidden = $("context-notice-model").hidden = !compactWindow;
+    $("context-model").textContent = $("context-notice-model").textContent = compactWindow
+      ? "자동 압축 기준 " + compactWindow.toLocaleString("ko-KR") + " 토큰" : "";
+    $("context-recent-auto").hidden = !sample.autoCompacted;
     $("context-remaining").textContent = percent === 0 ? "99% 초과 남음" : (100 - percent) + "% 남음";
     $("context-fill").style.width = $("context-notice-fill").style.width = ratio + "%";
   }
@@ -209,7 +219,7 @@ globalThis.WorkspaceProductivityActions = (() => {
   function updateNotice() {
     const sample = reading();
     updateMeter(sample);
-    if (!sample || !meterOwner || sample.used * 100 <= sample.capacity * 60 || !canContinue() ||
+    if (!sample || !meterOwner || sample.ratio <= 60 || !canContinue() ||
         isContinuing(sample.id)) {
       if (noticeOwner) hideNotice();
       return;

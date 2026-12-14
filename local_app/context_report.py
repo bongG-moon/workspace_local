@@ -29,7 +29,13 @@ def report_header(content):
 
 
 def parse_context_report(text: str) -> tuple[int, int] | None:
-    """Only for an explicit /context turn. Abbreviated counts are approximate."""
+    """Read just the counts. Abbreviated counts are approximate."""
+    report = parse_context_header(text)
+    return report[1:] if report else None
+
+
+def parse_context_header(text: str) -> tuple[str, int, int] | None:
+    """Read the optional model name and totals from an explicit /context turn."""
     if not isinstance(text, str):
         return None
     # Only inspect the header, never search through the per-tool/category tables.
@@ -41,7 +47,8 @@ def parse_context_report(text: str) -> tuple[int, int] | None:
     if not re.fullmatch(r'(?:#{1,6} +)?Context +Usage', next(lines, ''), re.I):
         return None
     line = next(lines, '')
-    if re.fullmatch(r'(?:[-*] +)?Model *: *\S.{0,255}', line, re.I):
+    model = re.fullmatch(r'(?:[-*] +)?Model *: *(\S.{0,255})', line, re.I)
+    if model:
         line = next(lines, '')
     match = _TOTAL.fullmatch(line)
     if not match:
@@ -58,4 +65,4 @@ def parse_context_report(text: str) -> tuple[int, int] | None:
         shown = Decimal(match[3])
         if shown > 100 or abs(shown - percent) > 1:
             return None
-    return int(used), int(window)
+    return (model[1] if model else ''), int(used), int(window)

@@ -212,10 +212,11 @@
               <span id="context-percent"></span>
             </button>
             <section id="context-panel" aria-label="컨텍스트 사용량" hidden>
-              <div class="context-heading"><span>컨텍스트 사용량</span><span id="context-basis" hidden>자동 압축 기준</span><strong id="context-value"></strong></div>
+              <div class="context-heading"><span>컨텍스트 사용량</span><span id="context-basis" hidden>모델 전체 기준</span><strong id="context-value"></strong></div>
               <div class="context-track" aria-hidden="true"><span id="context-fill"></span></div>
               <div class="context-counts"><span id="context-count"></span><span id="context-remaining"></span></div>
               <div id="context-model" hidden></div>
+              <div id="context-recent-auto" hidden>최근 응답에서 대화가 자동으로 압축됐어요.</div>
               <div class="context-choices">
                 <button id="context-compact" type="button">
                   <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h14M10 1.5V7m-3-3 3 3 3-3M10 18.5V13m-3 3 3-3 3 3"/></svg>
@@ -233,7 +234,7 @@
       </header>
       <section id="context-notice" class="context-notice" aria-labelledby="context-notice-title" hidden>
         <div aria-live="polite">
-          <strong id="context-notice-title"></strong><span id="context-notice-basis" hidden>자동 압축 기준</span>
+          <strong id="context-notice-title"></strong><span id="context-notice-basis" hidden>모델 전체 기준</span>
           <p><span class="context-suggestion">대화를 압축하거나 요약을 새 업무로 가져갈 수 있어요.</span><span class="context-exact"><span class="context-track" aria-hidden="true"><span id="context-notice-fill"></span></span><span id="context-notice-count"></span><span id="context-notice-model" hidden></span></span></p>
         </div>
         <div class="context-notice-actions">

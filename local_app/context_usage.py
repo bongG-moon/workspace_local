@@ -1,8 +1,8 @@
-"""Use the session window for alerts, retaining the model capacity for display."""
+"""Measure usage against the full model capacity when the controller provides it."""
 import re
 from typing import NamedTuple
 
-from .context_report import parse_context_report, report_header
+from .context_report import parse_context_header, report_header
 
 
 def _count(value):
@@ -14,11 +14,13 @@ def usage_snapshot(used, window, model_window=None, *, estimated=False):
     # zeroes when the current usage is unavailable, including in old history.
     if not _count(used) or not used or not _count(window) or not window or used > window:
         return None
-    result = {'usedTokens': used, 'windowTokens': window, 'percent': (100 * used + window // 2) // window}
+    result = {'usedTokens': used, 'windowTokens': window}
     if estimated is True:
         result['estimated'] = True
     if _count(model_window) and model_window > window:
         result['modelWindowTokens'] = model_window
+    capacity = result.get('modelWindowTokens', window)
+    result['percent'] = (100 * used + capacity // 2) // capacity
     return result
 
 
@@ -149,9 +151,11 @@ def capture_sample(data, message, previous=None, *, context_command=False):
     if context_command:
         if previous and previous.session == session and previous.window is not None:
             return previous
-        counts = parse_context_report(report_header(message.get('content')))
-        if counts and counts[0]:
-            return ContextSample(session, '', None, *counts, estimated=True)
+        report = parse_context_header(report_header(message.get('content')))
+        if report:
+            model, used, window = report
+            if used:
+                return ContextSample(session, model, None, used, window, estimated=True)
     model = message.get('model')
     if not isinstance(model, str) or not 0 < len(model) <= 256 or not model.strip() or model == '<synthetic>':
         return None
