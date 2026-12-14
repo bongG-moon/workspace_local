@@ -389,6 +389,54 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal($('context-control').hidden,true);assert.equal(check.hidden,true);
         })()""")
 
+    def test_pending_meter_waits_once_then_allows_manual_check_and_late_reading(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter'), check=$('context-check');
+          let sends=0, started=0, finish;
+          setTimeout=(callback,ms)=>{assert.equal(ms,10000);finish=callback;return ++started;};
+          canRequestContextUsage=()=>true;requestContextUsage=()=>sends++;
+          active.lastRunId='one';active.contextPending=true;
+          for(let i=0;i<500;i++)update();
+          assert.equal(started,1);assert.equal(check.hidden,true);
+          assert.equal(meter.hidden,false);assert.equal(meter.disabled,true);
+          assert.equal($('context-percent').textContent,'확인 중');
+          assert.equal(meter.attributes['aria-label'],'컨텍스트 사용량 확인 중');
+          check.onclick();meter.onclick();assert.equal(sends,0);assert.equal($('context-panel').hidden,true);
+          finish();
+          for(let i=0;i<500;i++)update();
+          assert.equal(started,1);assert.equal(active.contextPending,true);
+          assert.equal(meter.hidden,true);assert.equal(check.hidden,false);assert.equal(sends,0);
+          active.contextUsage={usedTokens:16700,windowTokens:220000};active.contextPending=false;update();
+          assert.equal(check.hidden,true);assert.equal(meter.hidden,false);assert.equal(meter.disabled,false);
+          assert.equal($('context-percent').textContent,'8%');assert.equal(sends,0);
+        })()""")
+
+    def test_pending_meter_releases_timer_on_reply_switch_and_ineligible_work(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter'), check=$('context-check');
+          const timers=new Map();let started=0, sends=0;
+          setTimeout=callback=>{timers.set(++started,callback);return started;};
+          clearTimeout=id=>timers.delete(id);
+          canRequestContextUsage=()=>active.state==='done';requestContextUsage=()=>sends++;
+          active.contextPending=true;active.lastRunId='one';
+          pendingSelection='B';update();assert.equal(started,0);
+          pendingSelection=null;active.state='running';update();assert.equal(started,0);
+          active.state='done';update();const stale=timers.get(1);
+          active={...active,id:'B'};update();assert.equal(timers.size,1);assert.equal(timers.has(1),false);
+          stale();assert.equal(check.hidden,true);assert.equal(meter.disabled,true);
+          active.contextPending=false;update();assert.equal(timers.size,0);assert.equal(check.hidden,false);
+          assert.equal(sends,0);check.onclick();assert.equal(sends,1);
+          active.lastRunId='two';active.contextPending=true;update();
+          assert.equal(timers.size,1);assert.equal(check.hidden,true);
+          active.contextUsage={usedTokens:100,windowTokens:1000};active.contextPending=false;update();
+          assert.equal(timers.size,0);assert.equal(meter.disabled,false);
+          active.lastRunId='three';active.contextUsage=null;active.contextPending=true;update();
+          contextCompacting=()=>true;update();assert.equal(timers.size,0);
+          assert.equal($('context-percent').textContent,'압축 중');
+          contextCompacting=()=>false;update();assert.equal($('context-percent').textContent,'확인 중');
+          active=null;update();assert.equal(timers.size,0);assert.equal($('context-control').hidden,true);
+        })()""")
+
     def test_meter_shows_rounded_command_totals_without_polling(self):
         self.run_case(r"""(async()=>{
           const update=WorkspaceProductivityActions.update, meter=$('context-meter');

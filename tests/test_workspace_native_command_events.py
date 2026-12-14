@@ -185,6 +185,16 @@ class NativeCommandEventFrontendTests(unittest.TestCase):
           finish({contextCompacted:true});update();
           assert.equal(active.contextUsage,null);assert.equal(active.contextPending,false);''')
 
+    def test_session_totals_refine_only_the_original_estimate(self):
+        self.run_case(r'''active={id:'A',kind:'work',sessionId:'native',state:'done',lastRunId:'run',
+          contextUsage:{usedTokens:16323,windowTokens:1000000,percent:2}};
+          const refine=previousUsedTokens=>handleEvent({type:'context_usage',data:{
+            runId:'run',sessionId:'native',previousUsedTokens,
+            contextUsage:{usedTokens:16353,windowTokens:220000,modelWindowTokens:1000000,percent:7}}});
+          refine(11000);assert.equal(active.contextUsage.percent,2);
+          refine(16323);assert.equal(active.contextUsage.percent,7);
+          assert.equal(active.contextUsage.usedTokens,16353);''')
+
     def test_clear_resets_context_only_and_does_not_invent_new_session(self):
         self.run_case(r'''active={id:'A',sessionId:'native',state:'running',messages:[{role:'user',text:'keep'}],contextUsage:{percent:80},connection:{sessionId:'native'},branch:{},handoff:{}};
           let refreshes=0;globalThis.WorkspaceProductivityActions={contextChanged:()=>refreshes++};

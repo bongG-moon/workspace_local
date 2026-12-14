@@ -77,6 +77,31 @@ class CompactSubmitTests(unittest.TestCase):
           assert.deepEqual(calls,[]);
         ''')
 
+    def test_failed_usage_lookup_releases_only_matching_pending_work(self):
+        self.compact_case(r"""
+          let updates=0;
+          globalThis.WorkspaceProductivityActions={update(){updates++;}};
+          const unavailable=extra=>handleEvent({type:'context_unavailable',data:{
+            sessionId:'claude-A',runId:'old',...extra}});
+          const sample={usedTokens:16700,windowTokens:220000};
+          unavailable();assert.equal(updates,0);assert.equal(active.contextUsage.usedTokens,700);
+          for(const type of ['result','connected']){
+            active.state=type==='result'?'running':'idle';
+            handleEvent({type,data:{sessionId:'claude-A',lastRunId:'old',contextPending:true}});
+            assert.equal(active.contextPending,true);const before=updates;
+            unavailable({sessionId:'other'});unavailable({runId:'older'});
+            active.pendingRunId='next';unavailable();active.pendingRunId=null;
+            active.kind='chat';unavailable();active.kind='work';
+            assert.equal(active.contextPending,true);assert.equal(updates,before);
+            unavailable();unavailable();
+            assert.equal(active.contextPending,false);assert.equal(active.contextUsage,null);
+            assert.equal(updates,before+1);assert.equal(canRequestContextUsage(),true);
+            handleEvent({type:'context_usage',data:{sessionId:'claude-A',runId:'old',contextUsage:sample}});
+            assert.equal(active.contextUsage,null);
+          }
+          assert.deepEqual(calls,[]);
+        """)
+
     def test_existing_import_probe_fills_only_missing_current_usage(self):
         self.compact_case(r'''
           active.state='idle';active.contextUsage=null;

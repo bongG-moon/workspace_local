@@ -208,6 +208,23 @@ class ContextNoticeTests(unittest.TestCase):
         self.app.emit(self.sid, 'context_usage', update)
         self.assertIsNone(self.app.public(self.item)['contextUsage'])
 
+    def test_refinement_with_distinct_session_total_only_replaces_exact_provisional_reading(self):
+        self.item.update(state='running', sessionId='native', lastRunId='new')
+        self.app.emit(self.sid, 'result', dict(sessionId='native',
+                      contextUsage=dict(usedTokens=16323, windowTokens=1000000)))
+        update = dict(runId='new', sessionId='native', contextUsage=dict(
+                      usedTokens=16353, windowTokens=220000, modelWindowTokens=1000000))
+        seq = self.item['seq']
+        for expected in (None, '16323', 16200, True):
+            self.app.emit(self.sid, 'context_usage', dict(update, previousUsedTokens=expected))
+        self.app.emit(self.sid, 'context_usage', update)
+        self.assertEqual(self.item['seq'], seq)
+        self.app.emit(self.sid, 'context_usage', dict(update, previousUsedTokens=16323))
+        self.assertEqual(self.item['contextUsage']['percent'], 7)
+        self.assertEqual(self.item['events'][-1]['data']['previousUsedTokens'], 16323)
+        self.app.emit(self.sid, 'context_usage', dict(update, previousUsedTokens=16323))
+        self.assertEqual(self.item['seq'], seq + 1)
+
     def test_reconnected_idle_reading_needs_matching_session_run_and_grant(self):
         self.item.update(state='idle', sessionId='native', lastRunId='original')
         data = dict(runId='original', sessionId='native', contextUsage=dict(usedTokens=16700, windowTokens=220000))
@@ -231,6 +248,33 @@ class ContextNoticeTests(unittest.TestCase):
         restarted = LocalApp(self.app.state, demo=True)
         self.addCleanup(restarted.close)
         self.assertTrue(restarted.get(self.sid).get('_contextInvalidated'))
+
+    def test_failed_lookup_only_releases_the_matching_grant_and_never_erases_a_reading(self):
+        self.item.update(state='running', sessionId='native', lastRunId='new')
+        self.app.emit(self.sid, 'result', dict(sessionId='native', contextPending=True))
+        update = dict(runId='new', sessionId='native')
+        self.app.emit(self.sid, 'context_unavailable', dict(update, runId='old'))
+        self.app.emit(self.sid, 'context_unavailable', dict(update, sessionId='other'))
+        self.assertTrue(self.app.public(self.item)['contextPending'])
+        self.app.emit(self.sid, 'context_unavailable', dict(update, error='private'))
+        self.assertEqual(self.item['events'][-1]['data'], update)
+        self.assertFalse(self.app.public(self.item)['contextPending'])
+        self.assertEqual(self.item['state'], 'done')
+        self.usage(61000)
+        seq = self.item['seq']
+        self.app.emit(self.sid, 'context_unavailable', update)
+        self.assertEqual(self.item['seq'], seq)
+        self.assertEqual(self.item['contextUsage']['usedTokens'], 61000)
+
+    def test_silent_controller_does_not_prevent_history_recovery_indefinitely(self):
+        self.item.update(state='running', sessionId='native', lastRunId='new')
+        self.app.emit(self.sid, 'result', dict(sessionId='native', contextPending=True))
+        self.assertTrue(self.app.public(self.item)['contextPending'])
+        with patch('local_app.server.time.monotonic', return_value=float('inf')):
+            self.assertFalse(self.app.public(self.item)['contextPending'])
+            self.app.emit(self.sid, 'context_usage', dict(runId='new', sessionId='native',
+                          contextUsage=dict(usedTokens=15000, windowTokens=220000)))
+            self.assertIsNone(self.item.get('contextUsage'))
 
     def test_pending_first_measurement_survives_view_recovery_but_not_restart(self):
         self.item.update(state='running', sessionId='native', lastRunId='new')

@@ -258,6 +258,116 @@ class ContextUsageTests(unittest.TestCase):
                        totalTokens=42 if action == 'count' else 16700, maxTokens=220000)
             self.assertNotIn('context_usage', [k for k, _ in self.events])
 
+    def test_live_gateway_summary_is_self_contained_across_turns(self):
+        bridge = self.bridge
+        self.assertFalse(bridge._context_summary_enabled)
+        self.frame('control_response', response=dict(request_id=bridge.initialize_id,
+                                                    subtype='success', response={}))
+        for n, count in enumerate((0, 16323, None, None)):
+            self.start_turn('ordinary question')
+            self.frame('system', subtype='init', model='test-gateway[1m]', claude_code_version='2.1.346')
+            self.assertTrue(bridge._context_summary_enabled)
+            if count is not None:
+                self.frame('assistant', message=self.message({'input_tokens': count}, model='internal-v3'))
+            if n == 3:
+                self.frame('assistant', message=dict(content=[dict(type='text', text='answer')]))
+            with patch.object(bridge, '_write') as write:
+                self.assertIsNone(self.result({'test-gateway': {'contextWindow': 1000000}}, result='' if n == 3 else 'answer'))
+                self.assertTrue(self.events[-1][1]['contextPending'])
+                write.assert_called_once()
+                request = write.call_args.args[0]
+                self.assertEqual(request['request'], {'subtype': 'get_context_usage', 'detail': 'summary'})
+            self.reply(request['request_id'], totalTokens=16700+n, maxTokens=220000, model='Test-Gateway')
+            self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='current-run',
+                             contextUsage=dict(usedTokens=16700+n, windowTokens=220000, percent=8))))
+            self.assertIsNone(bridge._context_request)
+
+    def test_controller_alias_is_explicit_and_model_switch_invalidates_reading(self):
+        b = self.bridge
+        b._context_summary_enabled = b._initialized = True
+        b.available_models = [dict(value='custom', resolvedModel='gateway[1m]')]
+        for mode in ('exact', 'other', 'ambiguous', 'switched', 'wrong-suffix'):
+            b.model = 'custom'
+            self.start_turn('answer')
+            self.frame('assistant', message=self.message({'input_tokens': 0}, model='internal-v3'))
+            with patch.object(b, '_write') as write:
+                self.result({})
+            if mode == 'switched':
+                b.model = 'changed'
+            if mode == 'ambiguous':
+                b.available_models.append(dict(value='custom', resolvedModel='another'))
+            self.reply(write.call_args.args[0]['request_id'],
+                       model={'other':'other', 'wrong-suffix':'gateway[200k]'}.get(mode, 'gateway'))
+            if mode == 'ambiguous':
+                b.available_models.pop()
+            expected = 'context_usage' if mode == 'exact' else 'result' if mode == 'switched' else 'context_unavailable'
+            self.assertEqual(self.events[-1][0], expected, mode)
+
+    def test_transient_or_invalid_summary_releases_pending_and_next_turn_can_retry(self):
+        b = self.bridge
+        b._context_summary_enabled = b._initialized = True
+        b.model = 'gateway-model'
+        for mode in ('broken-pipe', 'temporary-error', 'malformed', 'recovered'):
+            self.start_turn('ordinary')
+            self.frame('assistant', message=self.message(None))
+            with patch.object(b, '_write', side_effect=BrokenPipeError if mode == 'broken-pipe' else None) as write:
+                self.assertIsNone(self.result({}))
+            rid = write.call_args.args[0]['request_id']
+            if mode == 'temporary-error':
+                self.frame('control_response', response=dict(request_id=rid, subtype='error', error='busy'))
+            elif mode == 'malformed':
+                self.reply(rid, totalTokens=0)
+            elif mode == 'recovered':
+                self.reply(rid)
+                self.assertEqual(self.events[-1][0], 'context_usage')
+                return
+            self.assertEqual(self.events[-1], ('context_unavailable', dict(runId='current-run', sessionId=self.session)))
+            self.assertIsNone(b._context_request)
+            self.assertTrue(b._context_summary_enabled)
+
+    def test_recent_versions_and_wrapper_fallback_only_from_live_init(self):
+        for version in ('2.1.306', '2.1.318 (Claude Code)', '2.1.346', 'v2.2.0+vendor', '3.0.1'):
+            self.assertTrue(supports_summary(version), version)
+        for exclusion in (dict(isReplay=True), dict(parent_tool_use_id='other')):
+            self.frame('system', subtype='init', model='model', claude_code_version='2.1.346', **exclusion)
+            self.assertFalse(self.bridge._context_summary_enabled)
+        self.frame('system', subtype='init', model='model', claude_code_version='2.1.306')
+        self.assertTrue(self.bridge._context_summary_enabled)
+
+    def test_direct_message_window_survives_matching_stream_delta_without_controller(self):
+        self.start_turn('question')
+        self.frame('stream_event', event={'type':'message_start',
+            'message': self.message(dict(input_tokens=0, context_window=220000))})
+        self.frame('stream_event', event=dict(type='message_delta', usage=dict(input_tokens=16700)))
+        self.frame('assistant', message=self.message(dict(input_tokens=0)))
+        self.assertEqual(self.result({}), dict(usedTokens=16700, windowTokens=220000, percent=8))
+
+    def test_text_only_fallback_excludes_commands_and_compaction(self):
+        b = self.bridge
+        b._context_summary_enabled = b._initialized = True
+        b.model = 'gateway-model'
+        for prompt in ('/compact', '/clear', '/context', 'ordinary'):
+            self.start_turn(prompt)
+            if prompt == 'ordinary':
+                self.frame('system', subtype='compact_boundary')
+            with patch.object(b, '_write') as write:
+                self.result({}, result='done')
+                write.assert_not_called()
+
+    def test_effective_window_with_full_session_count_replaces_exact_input_reading(self):
+        self.start_turn('ordinary question')
+        b = self.bridge
+        b.model = 'company-latest[1m]'
+        b._context_summary_enabled = b._initialized = True
+        self.frame('assistant', message=self.message(dict(input_tokens=16323), model='company-latest'))
+        with patch.object(b, '_write') as write:
+            initial = self.result({b.model: dict(contextWindow=1000000)})
+            self.assertEqual(initial['percent'], 2)
+        self.reply(write.call_args.args[0]['request_id'], model=b.model, totalTokens=16353, maxTokens=220000)
+        self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='current-run',
+                         previousUsedTokens=16323, contextUsage=dict(usedTokens=16353, windowTokens=220000,
+                         modelWindowTokens=1000000, percent=7))))
+
     def request_summary(self):
         bridge = self.bridge
         bridge.busy = bridge._context_summary_enabled = bridge._initialized = True

@@ -1206,6 +1206,7 @@ function taskHeader(){
 function setPendingSelection(request){
   pendingSelection=request;
   if(request)globalThis.WorkspaceProductivityActions?.closeContextPanel?.();
+  else if(active?.contextPending)globalThis.WorkspaceProductivityActions?.update?.(false);
   globalThis.WorkspaceBackgroundReceipts?.changed();
   const status=$("selection-status"),item=request&&sessions.find(row=>row.id===request.id);
   status.textContent=request?(item?`‘${item.title}’ 여는 중…`:"대화를 여는 중…"):"";
@@ -1371,17 +1372,23 @@ async function poll(id,after,signal){
 }
 function handleEvent(event){
   if(event.type==="background_result")return;
-  if(event.type==="context_usage"){
-    // A missing initial reading is only expected for an explicitly pending result.
+  if(event.type==="context_usage"||event.type==="context_unavailable"){
     const d=event.data;
-    if(["idle","done"].includes(active?.state)&&sessionKind(active)==="work"&&!active.pendingRunId&&
-       hasContextUsage(d?.contextUsage)&&d.sessionId&&d.sessionId===active.sessionId&&d.runId&&d.runId===active.lastRunId&&
-       (active.contextPending===true||(hasContextUsage(active.contextUsage)&&
-          active.contextUsage.usedTokens===d.contextUsage.usedTokens&&active.contextUsage.windowTokens===d.contextUsage.modelWindowTokens))){
-      active.contextPending=false;
+    if(!["idle","done"].includes(active?.state)||sessionKind(active)!=="work"||active.pendingRunId||
+       !d?.sessionId||d.sessionId!==active.sessionId||!d.runId||d.runId!==active.lastRunId)return;
+    // Only an explicitly pending turn can receive its first reading or a failed lookup.
+    const pending=active.contextPending===true&&!hasContextUsage(active.contextUsage)&&!active.contextCompacted;
+    if(event.type==="context_unavailable"){
+      if(!pending)return;
+    }else{
+      if(!hasContextUsage(d.contextUsage))return;
+      const expected=d.previousUsedTokens??d.contextUsage.usedTokens;
+      if(!pending&&(!hasContextUsage(active.contextUsage)||active.contextUsage.usedTokens!==expected||
+         active.contextUsage.windowTokens!==d.contextUsage.modelWindowTokens))return;
       active.contextUsage=d.contextUsage;
-      globalThis.WorkspaceProductivityActions?.update();
     }
+    active.contextPending=false;
+    globalThis.WorkspaceProductivityActions?.update();
     return;
   }
   if(event.type==="background_assistant"){

@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 import webbrowser
 
-from .bridge import BridgeError, ClaudeSession, ControlRestoreRequired, HIDDEN, probe_cli, probe_discovered_cli, resolve_cli, runtime_context
+from .bridge import BridgeError, ClaudeSession, CONTROL_TIMEOUT, ControlRestoreRequired, HIDDEN, probe_cli, probe_discovered_cli, resolve_cli, runtime_context
 from .claude_inventory import ClaudeInventory
 from .context_usage import models_match, normalize_snapshot as context_snapshot, usage_snapshot
 from .claude_shell import CHOICES as SHELL_CHOICES, ShellPreference, checked_paths, installed_shell, selected_command
@@ -517,7 +517,7 @@ class LocalApp:
             if (available or not sample or sample.session != native_id or item.get('kind') != 'work'
                     or probe_state not in ('idle', 'done') or not probe_run or item.get('lastRunId') != probe_run
                     or item.get('pendingRunId') or current_compaction(item) or item.get('_contextInvalidated')
-                    or item.get('_contextPending') or item.get('_historyUnloaded')
+                    or self._context_pending(item) or item.get('_historyUnloaded')
                     or not original or original[-1].get('runId') != probe_run
                     or original[-1].get('role') != 'assistant' or original[-1].get('backgroundReply')
                     or original[-1].get('workspaceDetached') or not item.get('trusted')
@@ -1361,7 +1361,7 @@ class LocalApp:
                if item.get('_displayError') and item.get('_displayFailure') and item.get('state') == 'error' else {}),
             'resultReceipt': normalize_result_receipt(item.get('resultReceipt')),
             'contextUsage': context_snapshot(item.get('contextUsage')),
-            'contextPending': item.get('_contextPending') == (item.get('sessionId'), item.get('lastRunId')),
+            'contextPending': self._context_pending(item),
             **({'contextCompacted': True} if current_compaction(item) else {}),
             'pendingRunId': item.get('pendingRunId'),
             'contextNoticeShown': item.get('contextNoticeShown') is True,
@@ -3487,6 +3487,14 @@ class LocalApp:
         return context_snapshot(item.get('contextUsage'))
 
     @staticmethod
+    def _context_pending(item):
+        # Read-only expiry also covers a child which never answers. No
+        # per-turn timers, and a silent control cannot block history forever.
+        pending = item.get('_contextPending')
+        return bool(pending and pending[:2] == (item.get('sessionId'), item.get('lastRunId'))
+                    and (len(pending) == 2 or time.monotonic() <= pending[2]))
+
+    @staticmethod
     def _clear_context_usage(item):
         item.pop('contextUsage', None)
         item.pop('_contextPending', None)
@@ -3581,7 +3589,7 @@ class LocalApp:
                 # correlation. Missing identity must not inherit lastRunId.
                 data = dict(data, runId=safe_run_id(data.get('runId')), backgroundReply=True,
                             createdAt=time.time())
-            if kind == 'context_usage':
+            if kind in {'context_usage', 'context_unavailable'}:
                 # Late replies cannot change a new turn, model, session or retired child.
                 if (not isinstance(data, dict) or item.get('kind') != 'work' or item.get('state') not in ('idle', 'done')
                         or not data.get('runId') or item.get('lastRunId') != data['runId']
@@ -3589,19 +3597,26 @@ class LocalApp:
                         or item.get('_modelUpdating') or item.get('pendingRunId') or self.stop_state(item)):
                     return
                 previous = context_snapshot(item.get('contextUsage'))
-                current = context_snapshot(data.get('contextUsage'))
-                if not current:
+                if not previous and not self._context_pending(item):
                     return
-                if previous:
-                    if (previous['usedTokens'] != current['usedTokens']
-                            or previous['windowTokens'] != current.get('modelWindowTokens')):
+                if kind == 'context_unavailable':
+                    if previous:
                         return
-                elif item.get('_contextPending') != (data['sessionId'], data['runId']):
-                    return
+                    data = dict(runId=item['lastRunId'], sessionId=item['sessionId'])
+                else:
+                    current = context_snapshot(data.get('contextUsage'))
+                    if not current:
+                        return
+                    expected = data.get('previousUsedTokens', current['usedTokens'])
+                    if previous and (type(expected) is not int or previous['usedTokens'] != expected
+                                     or previous['windowTokens'] != current.get('modelWindowTokens')):
+                        return
+                    item.pop('_contextInvalidated', None)
+                    item['contextUsage'] = current
+                    data = dict(runId=item['lastRunId'], sessionId=item['sessionId'], contextUsage=current)
+                    if previous and expected != current['usedTokens']:
+                        data['previousUsedTokens'] = expected
                 item.pop('_contextPending', None)
-                item.pop('_contextInvalidated', None)
-                item['contextUsage'] = current
-                data = dict(runId=item['lastRunId'], sessionId=item['sessionId'], contextUsage=current)
             if kind in {'commands_changed', 'conversation_reset'}:
                 if (not isinstance(data, dict) or not item.get('sessionId')
                         or data.get('sessionId') != item['sessionId']):
@@ -3767,7 +3782,7 @@ class LocalApp:
                       and item.get('sessionId') and item['sessionId'] == data.get('sessionId')
                       and item.get('state') in ('idle', 'done') and not item.get('pendingRunId')
                       and not current_compaction(item)):
-                    item['_contextPending'] = (item['sessionId'], item['lastRunId'])
+                    item['_contextPending'] = (item['sessionId'], item['lastRunId'], time.monotonic() + CONTROL_TIMEOUT)
                     data.update(contextPending=True, lastRunId=item['lastRunId'])
                 if item.get('sessionId') != data.get('sessionId'):
                     item.pop('contextCompaction', None)
@@ -3832,7 +3847,7 @@ class LocalApp:
                         and item['sessionId'] and (not native or native == item['sessionId'])
                         and run and data.get('runId', run) == run and data.get('lastRunId', run) == run
                         and not item.get('_modelUpdating') and not item.get('pendingRunId') and not self.stop_state(item)):
-                    item['_contextPending'] = (item['sessionId'], run)
+                    item['_contextPending'] = (item['sessionId'], run, time.monotonic() + CONTROL_TIMEOUT)
                     data['contextPending'] = True
                 item.pop('_contextInvalidated', None)
                 item['contextUsage'] = context

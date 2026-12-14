@@ -32,8 +32,9 @@ def normalize_snapshot(value):
 def supports_summary(version):
     # Older CLIs may silently interpret an unknown detail option as a full
     # (billable token-count API) request. Only use the tested summary protocol.
-    match = re.match(r'^(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:\s|$)', str(version))
-    return bool(match and tuple(map(int, match.groups())) >= (2, 1, 330))
+    # Verified with 2.1.306 and 2.1.346, including provider aliases.
+    match = re.match(r'^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:[\s+-]|$)', str(version).strip())
+    return bool(match and tuple(map(int, match.groups())) >= (2, 1, 306))
 
 
 def reported_usage(detail, model_window=None):
@@ -86,6 +87,34 @@ class ContextSample(NamedTuple):
     window: int | None
     estimated: bool = False
     input_counts: tuple[int, int, int] | None = None
+    inline_window: int | None = None
+
+    def for_summary(self, detail, capacity, active_model, models):
+        """Use a self-contained reading for this turn, or refine its model limit."""
+        usage = reported_usage(detail, capacity)
+        if not usage:
+            return None
+        source = detail.get('model')
+        same_model = models_match(source, self.model)
+        same_count = self.used is None or usage['usedTokens'] == self.used
+        if capacity is not None and usage['windowTokens'] >= capacity:
+            return None
+        if same_model and same_count:
+            return usage
+        # Gateways may return a backend deployment name and input-only
+        # counts on assistant frames. Use BOTH counts from the correlated
+        # controller reply, never a capacity guessed from a model name.
+        if models_match(source, active_model):
+            return usage
+        if source is None and models_match(active_model, self.model) and same_count:
+            return usage
+        # Only follow a unique alias explicitly supplied by this controller.
+        matches = (row for row in models if isinstance(row, dict)
+                   and models_match(row.get('value'), active_model))
+        row = next(matches, None)
+        if row and next(matches, None) is None and models_match(source, row.get('resolvedModel')):
+            return usage
+        return None
 
     def for_result(self, data):
         if self.session != data.get('session_id') or data.get('isReplay'):
@@ -93,6 +122,8 @@ class ContextSample(NamedTuple):
         # inputTokens/outputTokens here are cumulative. Use only the
         # capacity of the model that produced the last root response.
         capacity = _model_window(data.get('modelUsage', data.get('model_usage')), self.model)
+        if capacity is None:
+            capacity = self.inline_window
         return usage_snapshot(self.used, self.window if self.window is not None else capacity,
                               capacity, estimated=self.estimated)
 
@@ -127,15 +158,22 @@ def capture_sample(data, message, previous=None, *, context_command=False):
     usage = message.get('usage')
     if not message_id or not previous or (session, model, message_id) != previous[:3]:
         previous = None
-    if usage is None:
-        return previous or ContextSample(session, model, message_id, None, None)
-    if not isinstance(usage, dict):
+    if usage is not None and not isinstance(usage, dict):
         return None
+    usage = usage or {}
+    inline = previous.inline_window if previous else None
+    for source in (usage, message, data):
+        window = source.get('contextWindow', source.get('context_window'))
+        if _count(window) and window:
+            inline = window
+            break
+    if previous and previous.inline_window != inline:
+        previous = previous._replace(inline_window=inline)
     # Streaming usage fields are cumulative for a single model message.
     # Replace supplied components instead of adding a delta to previous usage.
     prior = previous.input_counts if previous else None
     if 'input_tokens' not in usage and prior is None:
-        return previous or ContextSample(session, model, message_id, None, None)
+        return previous or ContextSample(session, model, message_id, None, None, inline_window=inline)
     values = tuple(usage.get(key, old) for key, old in zip(_INPUT_FIELDS, prior or (0, 0, 0)))
     if not all(_count(value) for value in values):
         return None
@@ -143,7 +181,7 @@ def capture_sample(data, message, previous=None, *, context_command=False):
         return previous
     # Keep the identity even when the count is missing so a matching
     # controller summary can supply the first actual reading.
-    return ContextSample(session, model, message_id, sum(values) or None, None, input_counts=values)
+    return ContextSample(session, model, message_id, sum(values) or None, None, input_counts=values, inline_window=inline)
 
 
 def capture_delta(data, message_id, previous):

@@ -84,6 +84,25 @@ globalThis.WorkspaceProductivityActions = (() => {
     return !!checkOwner && active?.id === checkOwner.id && active.sessionId === checkOwner.sessionId &&
       (active.lastRunId || null) === checkOwner.runId;
   }
+  function waitingForUsage(eligible) {
+    const pending = eligible && active.contextPending === true && !!active.lastRunId && !active.contextCompacted;
+    if (checkOwner && (!eligible || !ownsCheck() || checkOwner.pending !== pending)) {
+      if (checkOwner.timer != null) clearTimeout(checkOwner.timer);
+      checkOwner = null;
+    }
+    if (eligible && !checkOwner) {
+      const owner = {id:active.id, sessionId:active.sessionId, runId:active.lastRunId || null, pending};
+      checkOwner = owner;
+      control.dataset.level = "normal";
+      // Only reveal the manual fallback. A late summary still belongs to this turn.
+      if (pending) owner.timer = setTimeout(() => {
+        if (owner !== checkOwner || !ownsCheck()) return;
+        owner.timer = null;
+        updateMeter(reading());
+      }, 10000);
+    }
+    return checkOwner?.timer != null;
+  }
   function updateMeter(sample) {
     const compressing = compacting() && workView();
     if (meterOwner && (!sameReading(meterOwner,sample) || compressing)) {
@@ -97,24 +116,23 @@ globalThis.WorkspaceProductivityActions = (() => {
       }
       meterOwner = null;
     }
-    const hidden = !sample && !compressing;
-    const offerCheck = hidden && workView() && !switching() && typeof canRequestContextUsage === "function" && canRequestContextUsage();
-    if (!offerCheck) checkOwner = null;
-    else if (!ownsCheck()) {
-      checkOwner = {id:active.id, sessionId:active.sessionId, runId:active.lastRunId || null};
-      control.dataset.level = "normal";
-    }
+    const eligible = !sample && !compressing && workView() && !switching() &&
+      typeof canRequestContextUsage === "function" && canRequestContextUsage();
+    const waiting = waitingForUsage(eligible);
+    const hidden = !sample && !compressing && !waiting;
+    const offerCheck = eligible && !waiting;
     if (check.hidden === offerCheck) check.hidden = !offerCheck;
     if (meter.hidden !== hidden) meter.hidden = hidden;
     if (control.hidden !== (hidden && !offerCheck)) control.hidden = hidden && !offerCheck;
     if (hidden) return;
-    if (compressing) {
-      if (!meter.disabled) {
+    if (compressing || waiting) {
+      const label = compressing ? "압축 중" : "확인 중";
+      if (!meter.disabled || $("context-percent").textContent !== label) {
         meter.disabled = true;
         control.dataset.level = "normal";
         $("context-ring").setAttribute("stroke-dasharray","68 100");
-        $("context-percent").textContent = "압축 중";
-        meter.setAttribute("aria-label","대화 압축 중");
+        $("context-percent").textContent = label;
+        meter.setAttribute("aria-label",compressing ? "대화 압축 중" : "컨텍스트 사용량 확인 중");
       }
       return;
     }
