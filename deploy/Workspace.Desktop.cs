@@ -267,6 +267,16 @@ internal static class WorkspaceAppearance
     internal static int ColorRef(Color color) { return color.R | color.G << 8 | color.B << 16; }
 }
 
+internal sealed class WorkspaceTextLabel : Label
+{
+    internal WorkspaceTextLabel() { UseCompatibleTextRendering = true; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        WorkspaceNotificationFonts.PrepareText(e.Graphics);
+        base.OnPaint(e);
+    }
+}
+
 // A standalone native confirmation surface. No owner window, WebView controller,
 // app URL, input replay or app shutdown API is available in this process.
 internal sealed class WorkspaceExitDialog : Form
@@ -370,7 +380,7 @@ internal sealed class WorkspaceExitDialog : Form
     { var font = WorkspaceNotificationFonts.CreateFont(size * scale, bold); fonts.Add(font); return font; }
     private Label LabelAt(string text, int x, int y, int width, int height, float size, bool bold, Color color)
     {
-        var label = new Label { Text = text, UseCompatibleTextRendering = true, Font = CreateFont(size, bold),
+        var label = new WorkspaceTextLabel { Text = text, Font = CreateFont(size, bold),
             ForeColor = color, BackColor = surface, AutoSize = false, AccessibleName = text, TabStop = false };
         label.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(label); return label;
     }
@@ -414,6 +424,7 @@ internal sealed class WorkspaceExitDialog : Form
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(surface); e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            WorkspaceNotificationFonts.PrepareText(e.Graphics);
             var fill = primary ? accent : surface;
             if (hover) fill = ControlPaint.Light(fill, .09f);
             using (var path = Rounded(new RectangleF(.5f, .5f, Width - 1, Height - 1), Height / 4f))
@@ -1067,16 +1078,39 @@ internal sealed class DesktopWindow : Form
         }, null);
     }
 
+    private sealed class RecoveryButton : Button
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            WorkspaceNotificationFonts.PrepareText(e.Graphics);
+            base.OnPaint(e);
+        }
+    }
+
+    private static Panel CreateRecoveryPanel(EventHandler retryClick)
+    {
+        // At high DPI the explanation wraps to more lines when the window narrows.
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill,
+            Padding = new Padding(48), AutoScroll = true, ColumnCount = 1, RowCount = 3 };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var label = new WorkspaceTextLabel { Dock = DockStyle.Top, AutoSize = true, MinimumSize = new Size(0, 100),
+            Text = "화면 연결이 잠시 끊겼어요.\n요청을 다시 보내지 않고 화면만 열 수 있어요." };
+        var retry = new RecoveryButton { Dock = DockStyle.Top, AutoSize = true, MinimumSize = new Size(0, 48),
+            UseCompatibleTextRendering = true, Text = "화면 다시 열기" };
+        retry.Click += retryClick;
+        layout.Controls.Add(label, 0, 0);
+        layout.Controls.Add(retry, 0, 1);
+        return layout;
+    }
+
     private void ShowRecovery()
     {
         if (exiting || recovery != null) return;
         CancelEventPoll();
-        recovery = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, Padding = new Padding(48) };
-        var label = new Label { Dock = DockStyle.Top, Height = 100,
-            Text = "화면 연결이 잠시 끊겼어요.\n진행 중인 업무를 다시 요청하지 않고 화면만 다시 열 수 있어요." };
-        var retry = new Button { Dock = DockStyle.Top, Height = 48, Text = "화면 다시 열기" };
-        retry.Click += async delegate { await InitializeView(); };
-        recovery.Controls.Add(retry); recovery.Controls.Add(label);
+        recovery = CreateRecoveryPanel(async delegate { await InitializeView(); });
         ApplyAppearance();
         Controls.Add(recovery); recovery.BringToFront();
         DesktopProgram.Emit(new { type = "recovery" });
@@ -1245,7 +1279,7 @@ internal sealed class DesktopWindow : Form
     }
 }
 
-// Two embedded static font faces, loaded only when the first card is arranged.
+// Two embedded static font faces, loaded on first use by an alert or exit dialog.
 // GDI+ retains these private families directly: no installed font, registry entry,
 // GDI font-name mapping or extra renderer is involved.
 internal sealed class WorkspaceNotificationFonts : IDisposable
@@ -1272,6 +1306,12 @@ internal sealed class WorkspaceNotificationFonts : IDisposable
             try { fallback = new FontFamily("Segoe UI"); }
             catch { fallback = new FontFamily(FontFamily.GenericSansSerif.Name); }
         }
+    }
+    internal static void PrepareText(Graphics graphics)
+    {
+        // LCD subpixel masks can leave colored edges in buffered WinForms
+        // controls. Use grayscale for native surfaces and their measurements.
+        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
     }
     internal static Font CreateFont(float pixels, bool emphasized)
     {
@@ -1582,10 +1622,10 @@ internal sealed class WorkspaceNotificationCard : Form
             ClientSize = new Size(Math.Min(area.Width, Px(340)), Math.Min(area.Height, Px(cardHeight)));
             Location = new Point(Math.Max(area.Left, area.Right - Width - gap), Math.Max(area.Top, area.Bottom - Height - gap));
             var previousFonts = ownedFonts.ToArray(); ownedFonts.Clear();
-            SetFont(statusLabel, 11, false); SetFont(titleLabel, 14, true); SetFont(openButton, 12, true);
+            SetFont(statusLabel, 12, false); SetFont(titleLabel, 14, true); SetFont(openButton, 13, true);
             SetFont(summaryLabel, 12, false);
             foreach (var font in previousFonts) font.Dispose();
-            statusLabel.SetBounds(Px(56), Px(hasSummary ? 13 : 20), Px(232), Px(18));
+            statusLabel.SetBounds(Px(56), Px(hasSummary ? 12 : 19), Px(232), Px(20));
             titleLabel.SetBounds(Px(56), Px(hasSummary ? 36 : 44), Px(194), Px(26));
             titleLabel.Text = FitTitle(titleLabel.AccessibleName, titleLabel.Font, titleLabel.ClientSize.Width);
             summaryLabel.SetBounds(Px(56), Px(68), Px(264), Px(36));
@@ -1682,16 +1722,6 @@ internal sealed class WorkspaceNotificationCard : Form
         }
     }
 
-    private static void PrepareText(Graphics graphics)
-    {
-        // The opaque card is painted through off-screen WinForms buffers. LCD
-        // subpixel (ClearType) masks acquire colored, broken-looking stems when
-        // that surface is composed or captured. Grayscale antialiasing keeps the
-        // private Korean outlines smooth at each monitor's actual pixel size.
-        // This is local to the card and never changes Windows font preferences.
-        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-    }
-
     // A shared prefix often identifies a project while the suffix identifies the
     // task or branch. Fit both to the actual private font only when laying out
     // the card. Always start from the full, accessible title on a DPI change.
@@ -1699,7 +1729,7 @@ internal sealed class WorkspaceNotificationCard : Form
     {
         using (var graphics = Graphics.FromHwnd(IntPtr.Zero))
         {
-            PrepareText(graphics);
+            WorkspaceNotificationFonts.PrepareText(graphics);
             if (graphics.MeasureString(title, font).Width <= width) return title;
             var starts = System.Globalization.StringInfo.ParseCombiningCharacters(title);
             int low = 2, high = starts.Length - 1;
@@ -1721,7 +1751,7 @@ internal sealed class WorkspaceNotificationCard : Form
     {
         protected override void OnPaint(PaintEventArgs e)
         {
-            PrepareText(e.Graphics);
+            WorkspaceNotificationFonts.PrepareText(e.Graphics);
             if (TextAlign != ContentAlignment.TopLeft) { base.OnPaint(e); return; }
             // Draw the two-line summary with an ellipsis but no WinForms
             // AutoEllipsis tooltip floating over the notification actions.
@@ -1788,7 +1818,7 @@ internal sealed class WorkspaceNotificationCard : Form
                 }
                 return;
             }
-            PrepareText(e.Graphics);
+            WorkspaceNotificationFonts.PrepareText(e.Graphics);
             using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
                 Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             using (var brush = new SolidBrush(text))

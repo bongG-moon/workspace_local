@@ -127,8 +127,8 @@
     },
     {
       "path": "deploy/Workspace.Desktop.cs",
-      "sha256": "28383de6fcf5e1932fc75d085436fbddb85086a9cf6567376117dad7afd7827f",
-      "size": 95924
+      "sha256": "4d76374731bc6003ecaa9d5c8bc887ece97c687f1fc53a2765b06f31618a4f73",
+      "size": 97003
     },
     {
       "path": "deploy/Workspace.InstallerSupport.cs",
@@ -137,8 +137,8 @@
     },
     {
       "path": "deploy/Workspace.OnlineInstaller.cs",
-      "sha256": "9501c8bdcc6ffa6e2bbf8519cf45cc13acfdb74ac2aea9eaa5be8ef9c571f10f",
-      "size": 39512
+      "sha256": "e1bde4efca6fe4c5216c2ebf5265120b84d460b92aee2306f1c692b956ab3e44",
+      "size": 40435
     },
     {
       "path": "deploy/Workspace.Version.ps1",
@@ -172,13 +172,13 @@
     },
     {
       "path": "deploy/workspace-previous-notes.json",
-      "sha256": "fe9cef4d43e577cedbda47394cabec8133278adbbd35a9571038e95c2b3fbd47",
-      "size": 405
+      "sha256": "1fa8ab909e6483b40a1ba72f41427a96bac6441df4e9acfd68b41b25e07ed87a",
+      "size": 477
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "8f6b17a054f29702748ca9af1148f626ef60dafacdb88016212acfde009daed0",
-      "size": 124885
+      "sha256": "2c46dbf5aed5611daa3679d5f2f93980afd1833f66ed87a5ff40f564bd8a0b8f",
+      "size": 125065
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -392,8 +392,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.52.md",
-      "sha256": "aa0802bb70fe08d0c2e46a90e29d9ff70a72cc95586629a8bf74bd4f42e53ec4",
-      "size": 3384
+      "sha256": "d28be960e86c4f0f855937cab363cc639500e66d69d38e90afab3e7a597d2ba4",
+      "size": 3562
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1697,8 +1697,8 @@
     },
     {
       "path": "local_app/update_progress.py",
-      "sha256": "e37f71cfe9c3bc1009ba86594afa95ed1666941226d1b4a1611f9991416d1466",
-      "size": 21781
+      "sha256": "7562f9ddb386a25555b7208756373b8a437ee2fb012bb436da252c194a6e51f9",
+      "size": 21895
     },
     {
       "path": "local_app/update_source.py",
@@ -2892,8 +2892,8 @@
     },
     {
       "path": "scripts/test-lab/test-notification-card.cs",
-      "sha256": "8b234516348dab0de29ed3134abf10a2b5d86712d830d9f6dcb9984dcd3df498",
-      "size": 47768
+      "sha256": "92e804a963cae82e702d5e44b57fa0adae7de17092c19212742da6283b6b2262",
+      "size": 50540
     },
     {
       "path": "scripts/test-lab/test-notification-card.ps1",
@@ -4947,8 +4947,8 @@
     },
     {
       "path": "tests/test_workspace_update_progress.py",
-      "sha256": "d28722800c24012eaa343874f0423bc15073b963d3158906926cb492d12a00c2",
-      "size": 12920
+      "sha256": "80299e63681003b0177fc61a53acf72bdd9105530c21315a8c9dfb887e28a89e",
+      "size": 13821
     },
     {
       "path": "tests/test_workspace_upgrade_frontend.py",

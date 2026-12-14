@@ -402,11 +402,29 @@ namespace AxWorkspace.OnlineInstaller
 
     internal sealed class InstallerForm : Form
     {
+        // Use grayscale edges for buffered labels and buttons. The release
+        // notes keep their native, selectable, scrollable text control.
+        private sealed class InstallerLabel : Label
+        {
+            internal InstallerLabel() { UseCompatibleTextRendering = true; }
+            protected override void OnPaint(PaintEventArgs e) {
+                e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                base.OnPaint(e);
+            }
+        }
+        private sealed class InstallerButton : Button
+        {
+            internal InstallerButton() { UseCompatibleTextRendering = true; }
+            protected override void OnPaint(PaintEventArgs e) {
+                e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                base.OnPaint(e);
+            }
+        }
         private readonly Engine engine;
-        private readonly Label status = new Label(), subtitle = new Label();
+        private readonly Label status = new InstallerLabel(), subtitle = new InstallerLabel();
         private readonly TextBox notes = new TextBox();
         private readonly ProgressBar progress = new ProgressBar();
-        private readonly Button action = new Button(), cancel = new Button();
+        private readonly Button action = new InstallerButton(), cancel = new InstallerButton();
         private CancellationTokenSource operation;
         private Release release;
         private bool busy, complete;
@@ -427,7 +445,7 @@ namespace AxWorkspace.OnlineInstaller
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Label title = new Label { Text = "AX Workspace", AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6),
+            Label title = new InstallerLabel { Text = "AX Workspace", AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6),
                 Font = new Font(Font.FontFamily, 21, FontStyle.Bold), ForeColor = Color.FromArgb(43, 47, 66) };
             subtitle.Text = "내 업무와 AI가 만나는 공간\r\n사내 GitLab에서 최신 설치 파일을 확인합니다."; subtitle.AutoSize = true; subtitle.Dock = DockStyle.Fill;
             subtitle.Margin = new Padding(0, 0, 0, 18); subtitle.ForeColor = Color.FromArgb(92, 100, 119);

@@ -9,7 +9,7 @@ from pathlib import Path
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from local_app import update_progress as progress
 
@@ -119,6 +119,20 @@ class UpdateProgressTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             card.phase('completed-100-percent')
         self.assertIsNone(card._thread)
+
+    def test_grayscale_font_quality_survives_dpi_and_fallback_changes(self):
+        native = progress._NativeCard.__new__(progress._NativeCard)
+        native.user, native.gdi, native.hwnd = Mock(), Mock(), 1
+        native.fonts, native.children = [], [2, 3, 4, 5]
+        for dpi, faces in ((96, progress.NATIVE_FONT_FACES), (192, {})):
+            native.font_faces = {weight: face for weight, (_, face) in faces.items()}
+            native.gdi.CreateFontW.reset_mock()
+            native._layout(dpi, 0, 0)
+            calls = native.gdi.CreateFontW.call_args_list
+            self.assertEqual(len(progress.FONT_SPECS), len(calls))
+            for call, (_, weight) in zip(calls, progress.FONT_SPECS):
+                self.assertEqual(4, call.args[11])  # Win32 iQuality = ANTIALIASED_QUALITY
+                self.assertEqual(native.font_faces.get(weight, 'Malgun Gothic'), call.args[-1])
 
     def test_embedded_font_hashes_license_and_copy_coverage(self):
         directory = Path(progress.__file__).with_name('native_fonts')

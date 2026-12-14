@@ -24,6 +24,8 @@ CARD_WIDTH, CARD_HEIGHT = 392, 172
 TEXT_LAYOUT = ((66, 21, 302, 20), (66, 42, 302, 17),
                (24, 77, 344, 28), (24, 111, 344, 21))
 FONT_SPECS = ((12, 600), (11, 400), (17, 600), (12, 400))
+# Grayscale smoothing avoids colored subpixel edges on the update card.
+ANTIALIASED_QUALITY = 4
 NATIVE_FONT_FACES = {
     400: ('AXWorkspaceUpdate-Regular.ttf', 'AX Workspace Update'),
     600: ('AXWorkspaceUpdate-SemiBold.ttf', 'AX Workspace Update SemiBold'),
@@ -318,7 +320,7 @@ class _NativeCard:
             for size, weight in FONT_SPECS:
                 family = self.font_faces.get(weight, 'Malgun Gothic')
                 font = self.gdi.CreateFontW(-_scaled(size, dpi), 0, 0, 0, weight,
-                    0, 0, 0, 1, 0, 0, 5, 0, family)
+                    0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, family)
                 if not font:
                     raise OSError('Progress font unavailable')
                 fonts.append(font)

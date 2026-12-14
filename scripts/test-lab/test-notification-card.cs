@@ -230,8 +230,16 @@ internal static class TestNotificationCard
         var status = (Label)cardType.GetField("statusLabel", Private).GetValue(card);
         var title = (Label)cardType.GetField("titleLabel", Private).GetValue(card);
         var action = (Button)cardType.GetField("openButton", Private).GetValue(card);
-        Check(Math.Abs(status.Font.Size - 11 * scale) < .01f && Math.Abs(title.Font.Size - 14 * scale) < .01f
-            && Math.Abs(action.Font.Size - 12 * scale) < .01f, "Typography hierarchy or DPI sizing changed");
+        Check(Math.Abs(status.Font.Size - 12 * scale) < .01f && Math.Abs(title.Font.Size - 14 * scale) < .01f
+            && Math.Abs(action.Font.Size - 13 * scale) < .01f, "Typography hierarchy or DPI sizing changed");
+        using (var graphics = Graphics.FromHwnd(IntPtr.Zero))
+        {
+            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            Check(status.Bottom < title.Top && status.Font.GetHeight(graphics) <= status.Height,
+                "Status text is clipped or overlaps the title");
+            Check(graphics.MeasureString(action.Text, action.Font).Width <= action.Width - 29 * (action.Height / 28f),
+                "Action text does not fit beside the arrow");
+        }
         Check(!title.AutoEllipsis && !summary.AutoEllipsis, "Card text must not create native tooltip windows");
         Check(SystemInformation.HighContrast || (bool)cardType.GetField("darkAppearance", Private).GetValue(card)
             || status.ForeColor == Color.FromArgb(94, 102, 122), "Light status label has insufficient contrast");
@@ -253,7 +261,34 @@ internal static class TestNotificationCard
         }
         Check(card.Region.IsVisible(card.Width / 2f, 1) && card.Region.IsVisible(1, card.Height / 2f), "Region clips straight borders");
     }
-    private static void GrayscaleText(Form card)
+    private static void RecoveryLayout(Assembly assembly)
+    {
+        var create = assembly.GetType("DesktopWindow", true).GetMethod("CreateRecoveryPanel",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        using (var panel = (Panel)create.Invoke(null, new object[] { new EventHandler(delegate { }) }))
+        {
+            panel.BackColor = Color.White; panel.ForeColor = Color.Black;
+            var label = (Label)panel.Controls[0];
+            var retry = (Button)panel.Controls[1];
+            foreach (int pixels in new[] { 13, 27, 34 })
+                using (var font = new Font("Segoe UI", pixels, GraphicsUnit.Pixel))
+                {
+                    panel.Font = font;
+                    foreach (int width in new[] { 694, 1280, 694 })
+                    {
+                        panel.Size = new Size(width, 449);
+                        panel.PerformLayout();
+                        Check(label.Right <= panel.ClientSize.Width - panel.Padding.Right
+                            && label.Height >= label.GetPreferredSize(new Size(label.Width, 0)).Height
+                            && label.Bottom <= retry.Top && panel.ClientRectangle.Contains(retry.Bounds),
+                            "Recovery instructions or retry button clipped after resize");
+                    }
+                    GrayscaleText(panel);
+                    panel.Font = null;
+                }
+        }
+    }
+    private static void GrayscaleText(Control card)
     {
         // Verify the production label painter, not a substitute text renderer.
         // Coverage must blend foreground/background uniformly across channels;
@@ -574,7 +609,19 @@ internal static class TestNotificationCard
             continueForeground = Array.IndexOf(args, "--continue-foreground") >= 0;
             if (args.Length > 2 && (args[2] == "--live" || args[2] == "--baseline")) return LiveMain(args[2] == "--baseline");
             PrivateFonts(assembly);
+            RecoveryLayout(assembly);
             string output = Path.GetFullPath(args[1]); Directory.CreateDirectory(output);
+            var exitType = assembly.GetType("WorkspaceExitDialog", true);
+            using (var parent = Process.GetCurrentProcess())
+                foreach (string theme in new[] { "light", "dark" })
+                    foreach (int dpi in new[] { 96, 120, 144, 192 })
+                        using (var dialog = (Form)Activator.CreateInstance(exitType, Private, null,
+                            new object[] { true, theme, "", parent, dpi / 96f }, null))
+                        {
+                            GrayscaleText(dialog);
+                            Render(dialog, Path.Combine(output, "tray-exit-" + theme + "-" + dpi + ".png"));
+                        }
+            Console.WriteLine("PASS: exit dialog labels without color fringes in light and dark at 4 DPIs.");
             foreach (string kind in new[] { "completed", "attention", "error" })
                 using (var card = Card(kind))
                 {
