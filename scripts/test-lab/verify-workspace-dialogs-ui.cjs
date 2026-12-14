@@ -35,15 +35,37 @@ let updateState={currentVersion:'0.23.26',status:'available',autoCheck:false,las
   await page.goto('http://workspace.test/#token=fixture');
   await page.waitForFunction(()=>globalThis.WorkspaceStartupHealth?.snapshot().missing.length===0);
 
-  await page.evaluate(async()=>{await document.fonts.ready;document.getElementById('rename-input').value='월간 실적 보고서';document.getElementById('action-title').textContent='업무를 목록에서 지울까요?';document.getElementById('action-message').textContent='목록에서만 지워집니다. 원래 작업 폴더와 Claude 대화는 그대로 유지해요.\n보관한 업무에서 다시 꺼낼 수 있습니다.';document.getElementById('action-confirm').textContent='목록에서 지우기';document.getElementById('customizations-context').textContent='월간 보고서 · 현재 업무에 적용되는 스킬과 플러그인';document.getElementById('customizations-list').innerHTML='<div class="customization-row"><div><strong>자료 정리</strong><p>문서의 핵심 내용을 정리하고 요약합니다.</p></div><select aria-label="자료 정리 사용 상태"><option>공통·기존 설정 따르기</option></select></div>';document.getElementById('request-editor-text').value='매주 월요일에 지난주 실적을 요약해 주세요.';document.getElementById('request-editor-context').textContent='월간 실적 보고서';document.getElementById('schedule-overview-empty').hidden=false;document.getElementById('import-sessions').innerHTML='<button class="import-session"><strong>월간 실적 보고서 정리</strong><small>C:\\업무\\월간 보고서</small><small>3f9d1b28-1234-5678-9012-000000000001</small></button>';document.getElementById('import-preview').innerHTML='<h3>대화 미리보기</h3><div class="import-message"><strong>나</strong><p>지난달 실적을 정리해 주세요.</p></div><div class="import-message"><strong>Claude</strong><p>핵심 실적과 다음 달 계획을 정리했습니다.</p></div>';document.getElementById('upgrade-detail').textContent='작성 중인 내용을 보관하고 있어요. 준비가 끝나면 새 버전이 열립니다.';document.getElementById('upgrade-recovery-task').innerHTML='<option>월간 실적 보고서</option>';document.getElementById('upgrade-recovery-text').value='검토 내용을 반영해 주세요.\n수정할 부분은 표로 정리해 주세요.';document.getElementById('upgrade-recovery-files').textContent='C:\\업무\\실적표.xlsx';document.getElementById('app-update-title').textContent='새 버전이 준비됐어요';document.getElementById('app-update-release-meta').textContent='0.23.26 → 0.23.27';document.getElementById('app-update-notes').textContent='더 편해진 일반 대화\n• 질문 예시와 최근 대화를 한눈에 볼 수 있어요.\n• 첨부 자료의 읽기 결과를 확인할 수 있어요.';document.getElementById('app-update-install').disabled=false;});
+  await page.evaluate(async()=>{await document.fonts.ready;document.getElementById('rename-input').value='월간 실적 보고서';document.getElementById('customizations-context').textContent='월간 보고서 · 현재 업무에 적용되는 스킬과 플러그인';document.getElementById('customizations-list').innerHTML='<div class="customization-row"><div><strong>자료 정리</strong><p>문서의 핵심 내용을 정리하고 요약합니다.</p></div><select aria-label="자료 정리 사용 상태"><option>공통·기존 설정 따르기</option></select></div>';document.getElementById('request-editor-text').value='매주 월요일에 지난주 실적을 요약해 주세요.';document.getElementById('request-editor-context').textContent='월간 실적 보고서';document.getElementById('schedule-overview-empty').hidden=false;document.getElementById('import-sessions').innerHTML='<button class="import-session"><strong>월간 실적 보고서 정리</strong><small>C:\\업무\\월간 보고서</small><small>3f9d1b28-1234-5678-9012-000000000001</small></button>';document.getElementById('import-preview').innerHTML='<h3>대화 미리보기</h3><div class="import-message"><strong>나</strong><p>지난달 실적을 정리해 주세요.</p></div><div class="import-message"><strong>Claude</strong><p>핵심 실적과 다음 달 계획을 정리했습니다.</p></div>';document.getElementById('upgrade-detail').textContent='작성 중인 내용을 보관하고 있어요. 준비가 끝나면 새 버전이 열립니다.';document.getElementById('upgrade-recovery-task').innerHTML='<option>월간 실적 보고서</option>';document.getElementById('upgrade-recovery-text').value='검토 내용을 반영해 주세요.\n수정할 부분은 표로 정리해 주세요.';document.getElementById('upgrade-recovery-files').textContent='C:\\업무\\실적표.xlsx';document.getElementById('app-update-title').textContent='새 버전이 준비됐어요';document.getElementById('app-update-release-meta').textContent='0.23.26 → 0.23.27';document.getElementById('app-update-notes').textContent='더 편해진 일반 대화\n• 질문 예시와 최근 대화를 한눈에 볼 수 있어요.\n• 첨부 자료의 읽기 결과를 확인할 수 있어요.';document.getElementById('app-update-install').disabled=false;});
   const ids=['settings-dialog','folder-dialog','rename-dialog','path-dialog','action-dialog','import-dialog','customizations-dialog','shortcuts-dialog','help-dialog','request-editor-dialog','schedule-overview-dialog','upgrade-dialog','upgrade-recovery-dialog','app-update-dialog'];
   const checks=[];
   for(const width of [1440,480]){
    await page.setViewportSize({width,height:1000});
    for(const theme of ['light','dark']){
     await page.evaluate(theme=>{document.documentElement.dataset.theme=theme},theme);
+    // Open the real exit action so the secondary note and exit-specific
+    // styles are exercised as well as the generic action dialog below.
+    await page.evaluate(()=>{void confirmWorkspaceExit()});
+    const exit=page.locator('#action-dialog.exit-confirm');
+    await exit.waitFor({state:'visible'});
+    const typography=await exit.evaluate(d=>{
+      const style=el=>{const s=getComputedStyle(el);return [s.fontSize,s.fontWeight,s.lineHeight,el.scrollWidth<=el.clientWidth]};
+      return [getComputedStyle(d).transform,style(d.querySelector('#action-message')),style(d.querySelector('.exit-note'))];
+    });
+    assert.deepEqual(typography,['none',['14px','500','24px',true],['12px','500','20px',true]]);
+    await page.locator('#action-cancel').click();
+    await page.waitForFunction(()=>!document.getElementById('action-dialog').open && !pendingConfirmation);
+    assert.ok(!calls.some(call=>call.path==='/api/quit'));
     for(const id of ids){
-     await page.evaluate(id=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();const d=document.getElementById(id);d.showModal();d.scrollTop=0;for(const b of d.querySelectorAll('.dialog-scroll-body,.customizations-body'))b.scrollTop=0;},id);
+     if(id==='action-dialog'){
+      await page.evaluate(()=>{void confirmAction({
+       title:'업무를 목록에서 지울까요?',confirmLabel:'목록에서 지우기',
+       message:'목록에서만 지워집니다. 원래 작업 폴더와 Claude 대화는 그대로 유지해요.\n보관한 업무에서 다시 꺼낼 수 있습니다.'
+      })});
+      assert.equal(await page.locator('#action-dialog[open]:not(.exit-confirm) #action-confirm').textContent(),'목록에서 지우기');
+      assert.equal(await page.locator('#action-dialog .exit-note').count(),0);
+     }else await page.evaluate(id=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();const d=document.getElementById(id);d.showModal();d.scrollTop=0;for(const b of d.querySelectorAll('.dialog-scroll-body,.customizations-body'))b.scrollTop=0;},id);
+     // Measure the settled dialog, even when no output screenshot is requested.
+     await page.locator('#'+id).evaluate(d=>Promise.all(d.getAnimations().map(a=>a.finished)));
      const info=await page.locator('#'+id).evaluate(d=>{const r=d.getBoundingClientRect(),h=d.querySelector('h2'),hs=getComputedStyle(h);return {id:d.id,x:r.x,y:r.y,width:r.width,height:r.height,clientWidth:d.clientWidth,scrollWidth:d.scrollWidth,font:hs.fontFamily,titleSize:hs.fontSize,titleWeight:hs.fontWeight,hasFont:document.fonts.check('14px "Noto Sans KR"'),close:[...d.querySelectorAll('.icon-button[aria-label*="닫기"]')].map(b=>{const icon=b.querySelector('svg');const br=b.getBoundingClientRect(),ir=icon?.getBoundingClientRect();return {svg:!!icon,centerDelta:ir?Math.abs(ir.y+ir.height/2-br.y-br.height/2):null}})}});
      assert.ok(info.x>=0&&info.y>=0,`${id} viewport placement`);assert.ok(info.width<=width,`${id} too wide`);assert.ok(info.scrollWidth-info.clientWidth<=2,`${id} horizontal content overflow ${info.scrollWidth-info.clientWidth}`);assert.match(info.font,/Noto Sans KR/);assert.equal(info.hasFont,true);assert.ok(info.close.every(v=>v.svg&&v.centerDelta<1),`${id} vector close alignment`);
      checks.push({width,theme,...info});
@@ -53,6 +75,7 @@ let updateState={currentVersion:'0.23.26',status:'available',autoCheck:false,las
       const before=await page.locator('#'+id+' > .dialog-head').boundingBox();await page.locator('#'+id+' .dialog-scroll-body').evaluate(el=>el.scrollTop=el.scrollHeight);const after=await page.locator('#'+id+' > .dialog-head').boundingBox();assert.equal(after.y,before.y,`${id} header moves while body scrolls`);assert.ok(after.y+after.height<1000);await page.locator('#'+id+' .dialog-scroll-body').evaluate(el=>el.scrollTop=0);
      }
      await page.evaluate(id=>document.getElementById(id).close(),id);
+     if(id==='action-dialog')await page.waitForFunction(()=>!pendingConfirmation);
     }
    }
   }

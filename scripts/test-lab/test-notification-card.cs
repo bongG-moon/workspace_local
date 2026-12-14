@@ -227,6 +227,38 @@ internal static class TestNotificationCard
         }
         Check(index == sizes.Length, "Missing exit dialog labels");
     }
+    // Dispatch the same change to a single hidden form repeatedly. Creating
+    // a fresh form at each scale would not catch accumulated rounding errors.
+    private static void ExitScaleChanges(Form dialog)
+    {
+        var handle = dialog.Handle;
+        var callback = dialog.GetType().GetMethod("WndProc", Private);
+        IntPtr rect = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeRect)));
+        try
+        {
+            foreach (int dpi in new int[] { 120, 144, 96, 192, 120, 96 })
+            {
+                float scale = dpi / 96f;
+                int width = (int)Math.Round(460 * scale), height = (int)Math.Round(292 * scale);
+                var target = new NativeRect { Left = 40, Top = 60, Right = 40 + width, Bottom = 60 + height };
+                Marshal.StructureToPtr(target, rect, false);
+                var message = Message.Create(handle, 0x02E0, new IntPtr(dpi | dpi << 16), rect);
+                callback.Invoke(dialog, new object[] { message });
+                Check(dialog.Bounds == new Rectangle(40, 60, width, height), "Exit window DPI bounds drift");
+                ExitTypography(dialog, scale);
+                Check(dialog.AcceptButton == dialog.CancelButton && dialog.CancelButton != null, "Exit default changed");
+                foreach (Control child in dialog.Controls)
+                {
+                    Check(dialog.ClientRectangle.Contains(child.Bounds), "Exit control outside window");
+                    Check(child.Font.FontFamily.Name.StartsWith("Noto Sans KR", StringComparison.Ordinal),
+                        "Lost embedded Korean font on DPI change");
+                }
+                GrayscaleText(dialog);
+            }
+        }
+        finally { Marshal.FreeHGlobal(rect); }
+    }
+
     private static void NativeFrame(Form card)
     {
         IntPtr window = card.Handle; // Hidden HWND only; no desktop activation or input.
@@ -656,8 +688,15 @@ internal static class TestNotificationCard
                             new object[] { true, theme, "", parent, dpi / 96f }, null))
                         {
                             ExitTypography(dialog, dpi / 96f);
+                            if (!SystemInformation.HighContrast)
+                            {
+                                var note = dialog.Controls[3];
+                                var expected = theme == "dark" ? Color.FromArgb(195, 202, 218) : Color.FromArgb(72, 80, 100);
+                                Check(note.ForeColor.ToArgb() == expected.ToArgb(), "Low-contrast exit note");
+                            }
                             GrayscaleText(dialog);
                             Render(dialog, Path.Combine(output, "tray-exit-" + theme + "-" + dpi + ".png"));
+                            if (dpi == 96) ExitScaleChanges(dialog);
                         }
             Console.WriteLine("PASS: exit dialog labels without color fringes in light and dark at 4 DPIs.");
             foreach (string kind in new[] { "completed", "attention", "error" })

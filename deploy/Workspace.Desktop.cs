@@ -269,10 +269,13 @@ internal static class WorkspaceAppearance
 
 internal sealed class WorkspaceTextLabel : Label
 {
+    internal bool StrongerEdges;
     internal WorkspaceTextLabel() { UseCompatibleTextRendering = true; }
     protected override void OnPaint(PaintEventArgs e)
     {
         WorkspaceNotificationFonts.PrepareText(e.Graphics);
+        // Increase coverage of fine light strokes, retaining grayscale antialiasing.
+        if (StrongerEdges) e.Graphics.TextContrast = 0;
         base.OnPaint(e);
     }
 }
@@ -282,8 +285,16 @@ internal sealed class WorkspaceTextLabel : Label
 internal sealed class WorkspaceExitDialog : Form
 {
     private readonly List<Font> fonts = new List<Font>();
+    private readonly List<Action> placements = new List<Action>();
     private readonly Color surface, outline;
-    private readonly float scale;
+    private readonly bool confirm, darkTextSurface;
+    private float scale;
+    private bool arranging;
+    private const int WM_DPICHANGED = 0x02E0;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
     private readonly Process parent;
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
     private readonly System.Windows.Forms.Timer lifetime = new System.Windows.Forms.Timer { Interval = 1000 };
@@ -313,18 +324,27 @@ internal sealed class WorkspaceExitDialog : Form
             using (var parent = Process.GetProcessById((int)pidValue))
             {
                 if (parent.HasExited) return 0;
-                WorkspaceTaskbar.SetProcessIdentity();
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                float scale = 1;
-                try { scale = Math.Max(1, Math.Min(4, GetDpiForSystem() / 96f)); } catch { }
-                using (var dialog = new WorkspaceExitDialog(args[2] == "confirm", args[3], (string)messageValue, parent, scale))
+                // Only the independent tray dialog opts into per-monitor V2. The
+                // System-aware WebView2 host must keep its Windows 10 compatibility.
+                IntPtr previous = IntPtr.Zero;
+                try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); }
+                catch (EntryPointNotFoundException) { }
+                try
                 {
-                    // ShowDialog has its own message loop in this separate process.
-                    // It is deliberately ownerless; a stalled WebView cannot disable it.
-                    dialog.ShowDialog();
-                    return dialog.accepted ? ApprovedExitCode : 0;
+                    WorkspaceTaskbar.SetProcessIdentity();
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    float scale = 1;
+                    try { scale = Math.Max(1, Math.Min(4, GetDpiForSystem() / 96f)); } catch { }
+                    using (var dialog = new WorkspaceExitDialog(args[2] == "confirm", args[3], (string)messageValue, parent, scale))
+                    {
+                        if (previous != IntPtr.Zero) dialog.MatchMonitor();
+                        // Ownerless so a stalled WebView cannot disable it.
+                        dialog.ShowDialog();
+                        return dialog.accepted ? ApprovedExitCode : 0;
+                    }
                 }
+                finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
             }
         }
         catch { return 47; }
@@ -332,22 +352,21 @@ internal sealed class WorkspaceExitDialog : Form
 
     internal WorkspaceExitDialog(bool confirm, string theme, string message, Process parent, float scale)
     {
-        this.parent = parent; this.scale = scale;
+        this.parent = parent; this.confirm = confirm;
         var dark = WorkspaceAppearance.IsDark(theme);
         var contrast = SystemInformation.HighContrast;
         surface = contrast ? SystemColors.Window : dark ? Color.FromArgb(39, 44, 59) : Color.White;
         outline = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(58, 67, 88) : Color.FromArgb(222, 224, 232);
         var primary = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(232, 235, 243) : Color.FromArgb(35, 39, 51);
-        var secondary = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(195, 202, 218) : Color.FromArgb(96, 103, 119);
+        darkTextSurface = dark && !contrast;
+        var secondary = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(209, 216, 230) : Color.FromArgb(57, 63, 80);
+        var note = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(195, 202, 218) : Color.FromArgb(72, 80, 100);
         var muted = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(164, 175, 195) : Color.FromArgb(96, 104, 124);
         var accent = contrast ? SystemColors.Highlight : Color.FromArgb(112, 102, 195);
         Text = confirm ? "AX Workspace 완전 종료" : "AX Workspace 종료 안내";
         AccessibleName = Text; BackColor = surface; ForeColor = primary;
         FormBorderStyle = FormBorderStyle.None; AutoScaleMode = AutoScaleMode.None;
-        ClientSize = new Size(S(460), S(confirm ? 292 : 308));
         StartPosition = FormStartPosition.Manual;
-        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Location = new Point(area.Left + Math.Max(0, (area.Width - Width) / 2), area.Top + Math.Max(0, (area.Height - Height) / 2));
         ShowInTaskbar = true; MinimizeBox = MaximizeBox = false; KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         DoubleBuffered = true;
@@ -357,38 +376,100 @@ internal sealed class WorkspaceExitDialog : Form
         string body = confirm ? "작성 중인 초안을 저장한 뒤\n진행 중인 작업과 연결을 종료합니다." : message;
         var details = LabelAt(body, 28, 114, 404, confirm ? 58 : 100, 14, false, secondary);
         details.AutoEllipsis = !confirm;
-        if (confirm) LabelAt("저장된 대화와 파일은 유지됩니다.\n앱이 꺼져 있는 동안 예약은 실행되지 않습니다.", 28, 179, 404, 43, 12, false, muted);
+        if (confirm) LabelAt("저장된 대화와 파일은 유지됩니다.\n앱이 꺼져 있는 동안 예약은 실행되지 않습니다.", 28, 179, 404, 43, 12, false, note);
         var close = new ExitButton(false, surface, outline, muted, accent) { Text = "×", AccessibleName = "닫기", TabIndex = 2, TabStop = false };
-        close.SetBounds(S(399), S(16), S(40), S(36)); close.Borderless = true; close.Font = CreateFont(21, false);
+        close.Borderless = true; Place(close, 399, 16, 40, 36, 21, false);
         close.Click += delegate { Close(); }; Controls.Add(close);
         var cancel = new ExitButton(false, surface, outline, primary, accent) { Text = confirm ? "취소" : "확인", AccessibleName = confirm ? "종료 취소" : "안내 닫기", TabIndex = 0 };
-        cancel.SetBounds(S(confirm ? 216 : 322), Height - S(62), S(110), S(38)); cancel.Font = CreateFont(13, true);
+        Place(cancel, confirm ? 216 : 322, -62, 110, 38, 13, true);
         cancel.DialogResult = DialogResult.Cancel; Controls.Add(cancel);
         CancelButton = cancel; AcceptButton = cancel; ActiveControl = cancel;
         if (confirm)
         {
             var approve = new ExitButton(true, surface, outline, Color.White, accent) { Text = "완전 종료", AccessibleName = "AX Workspace 완전 종료", TabIndex = 1 };
-            approve.SetBounds(S(336), Height - S(62), S(96), S(38)); approve.Font = CreateFont(13, true);
+            Place(approve, 336, -62, 96, 38, 13, true);
             approve.Click += delegate { accepted = true; Close(); }; Controls.Add(approve);
         }
+        Arrange(scale, null);
         lifetime.Tick += delegate { try { if (parent.HasExited || elapsed.Elapsed.TotalSeconds >= MaximumLifetimeSeconds) Close(); } catch { Close(); } };
         Shown += delegate { cancel.Focus(); lifetime.Start(); Activate(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing) accepted = false; };
     }
     private int S(float value) { return (int)Math.Round(value * scale); }
-    private Font CreateFont(float size, bool bold)
-    { var font = WorkspaceNotificationFonts.CreateFont(size * scale, bold); fonts.Add(font); return font; }
+    // Keep original logical dimensions. Repeated moves must never scale an
+    // already rounded position or rasterize an old bitmap at the new size.
+    private void Place(Control control, int x, int y, int width, int height, float size, bool bold)
+    {
+        placements.Add(delegate {
+            control.SetBounds(S(x), y < 0 ? Height + S(y) : S(y), S(width), S(height));
+            var font = WorkspaceNotificationFonts.CreateFont(size * scale, bold);
+            fonts.Add(font);
+            control.Font = font;
+        });
+    }
+    private void MatchMonitor()
+    {
+        // The hidden handle is already centered on the screen under the cursor.
+        uint dpi = GetDpiForWindow(Handle);
+        if (dpi != 0 && dpi != Math.Round(96 * scale)) Arrange(dpi / 96f, null);
+    }
+    private void Arrange(float factor, Point? origin)
+    {
+        if (arranging) return;
+        arranging = true;
+        SuspendLayout();
+        try
+        {
+            float next = Math.Max(1, Math.Min(4, factor));
+            if (next != scale)
+            {
+                scale = next;
+                ClientSize = new Size(S(460), S(confirm ? 292 : 308));
+                var previous = fonts.ToArray();
+                fonts.Clear();
+                foreach (var place in placements) place();
+                foreach (var font in previous) font.Dispose();
+                if (IsHandleCreated) UpdateRegion();
+            }
+            if (origin.HasValue) Location = origin.Value;
+            else
+            {
+                var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+                Location = new Point(area.Left + Math.Max(0, (area.Width - Width) / 2), area.Top + Math.Max(0, (area.Height - Height) / 2));
+            }
+        }
+        finally { ResumeLayout(false); arranging = false; }
+        Invalidate(true);
+    }
+    protected override void WndProc(ref Message message)
+    {
+        if (message.Msg == WM_DPICHANGED && message.LParam != IntPtr.Zero && placements != null && scale > 0)
+        {
+            int dpi = (int)(message.WParam.ToInt64() & 0xffff);
+            // The suggested RECT starts with the top-left in physical pixels.
+            int x = System.Runtime.InteropServices.Marshal.ReadInt32(message.LParam);
+            int y = System.Runtime.InteropServices.Marshal.ReadInt32(message.LParam, 4);
+            if (dpi > 0) Arrange(dpi / 96f, new Point(x, y));
+            message.Result = IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref message);
+    }
     private Label LabelAt(string text, int x, int y, int width, int height, float size, bool bold, Color color)
     {
-        var label = new WorkspaceTextLabel { Text = text, Font = CreateFont(size, bold),
+        var label = new WorkspaceTextLabel { Text = text, StrongerEdges = darkTextSurface && !bold,
             ForeColor = color, BackColor = surface, AutoSize = false, AccessibleName = text, TabStop = false };
-        label.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(label); return label;
+        Place(label, x, y, width, height, size, bold); Controls.Add(label); return label;
     }
     protected override CreateParams CreateParams
     { get { var value = base.CreateParams; value.ClassStyle |= 0x00020000; return value; } }
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        if (scale > 0) UpdateRegion();
+    }
+    private void UpdateRegion()
+    {
         using (var path = Rounded(new RectangleF(0, 0, Width, Height), S(14))) Region = new Region(path);
     }
     protected override void OnPaint(PaintEventArgs e)

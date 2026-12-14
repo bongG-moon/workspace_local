@@ -159,20 +159,22 @@ dialog{width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 48px);overfl
 #action-dialog.exit-confirm {
   width:min(460px,calc(100vw - 32px)); padding:22px 27px 24px;
   border-radius:18px; background:#fff; color:#232733;
-  --exit-secondary:#606777; --exit-muted:#646b7c; --exit-outline:#dfe1eb;
+  --exit-secondary:#393f50; --exit-muted:#485064; --exit-outline:#dfe1eb;
+  /* Fade the exit prompt without resampling its small text on a scaled layer. */
+  --dialog-entry-transform:none; transform:none;
 }
 :root[data-theme=dark] #action-dialog.exit-confirm {
   background:#272c3b; color:#e8ebf3;
-  --exit-secondary:#c3cada; --exit-muted:#acb7ca; --exit-outline:#485369;
+  --exit-secondary:#d1d8e6; --exit-muted:#c3cada; --exit-outline:#485369;
 }
 #action-dialog.exit-confirm .dialog-symbol {display:inline-flex;align-items:center;justify-content:center}
 #action-dialog.exit-confirm .dialog-symbol .icon {width:20px;height:20px}
 #action-dialog.exit-confirm h2 {margin:14px 0 10px;color:inherit;word-break:keep-all;text-wrap:balance}
 #action-dialog.exit-confirm #action-message {
-  color:var(--exit-secondary);font-size:14px;line-height:1.6;white-space:pre-line;
+  color:var(--exit-secondary);font-size:14px;font-weight:500;line-height:24px;white-space:pre-line;
   margin:0;word-break:keep-all;overflow-wrap:anywhere;
 }
-#action-dialog.exit-confirm .exit-note {display:block;margin-top:16px;font-size:12px;color:var(--exit-muted)}
+#action-dialog.exit-confirm .exit-note {display:block;margin-top:16px;font-size:12px;line-height:20px;color:var(--exit-muted)}
 #action-dialog.exit-confirm .dialog-actions {gap:10px;margin-top:22px;padding:0;border:0}
 #action-dialog.exit-confirm .dialog-actions button {min-width:96px;min-height:38px;border-radius:10px;font-weight:600}
 #action-dialog.exit-confirm #action-cancel {background:transparent;border:1px solid var(--exit-outline);color:inherit}
