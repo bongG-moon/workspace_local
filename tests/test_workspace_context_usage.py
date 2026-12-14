@@ -7,7 +7,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from local_app.bridge import ClaudeSession
-from local_app.context_usage import supports_summary
+from local_app.context_usage import normalize_snapshot, reported_usage, supports_summary
 from local_app.history import HistoryStore
 
 
@@ -74,6 +74,52 @@ class ContextUsageTests(unittest.TestCase):
                 self.frame('assistant', message=self.message(None, ident=ident))
                 reading = self.result()
                 self.assertEqual(expected, reading and reading['usedTokens'])
+
+    def test_zero_total_is_unknown_in_history_and_reports_but_positive_cache_is_valid(self):
+        self.assertIsNone(normalize_snapshot(dict(usedTokens=0, windowTokens=1000000, percent=0)))
+        self.assertIsNone(reported_usage(dict(totalTokens=0, maxTokens=220000)))
+        self.frame('assistant', message=self.message({'input_tokens': 0, 'output_tokens': 300}))
+        self.assertIsNone(self.result({'gateway-model': {'contextWindow': 1000000}}))
+        self.start_turn('/context')
+        self.assertIsNone(self.result({}, result='Context Usage\nTokens: 0 / 1M (0%)'))
+        self.start_turn('cached')
+        self.frame('assistant', message=self.message({'input_tokens': 0, 'cache_read_input_tokens': 700,
+                                                       'cache_creation_input_tokens': 25}))
+        self.assertEqual(self.result()['usedTokens'], 725)
+        self.start_turn('small')
+        self.frame('assistant', message=self.message({'input_tokens': 1}))
+        self.assertEqual(self.result(), dict(usedTokens=1, windowTokens=1000, percent=0))
+
+    def test_final_zero_only_inherits_matching_stream_message(self):
+        for ident, model, expected in [('first', 'gateway-model', 620), ('next', 'gateway-model', None),
+                                       ('first', 'other-model', None), (None, 'gateway-model', None)]:
+            with self.subTest(ident=ident, model=model):
+                self.start_turn('question')
+                self.frame('stream_event', event={'type': 'message_start',
+                    'message': self.message({'input_tokens': 20, 'cache_read_input_tokens': 600}, ident='first')})
+                self.frame('assistant', message=self.message({'input_tokens': 0, 'output_tokens': 35},
+                                                              ident=ident, model=model))
+                reading = self.result({model: {'contextWindow': 1000}})
+                self.assertEqual(reading and reading['usedTokens'], expected)
+
+    def test_stream_delta_updates_components_once_and_ignores_unrelated_frames(self):
+        self.frame('stream_event', event={'type': 'message_start',
+            'message': self.message({'input_tokens': 0, 'cache_read_input_tokens': 1700})})
+        delta = dict(type='message_delta', usage=dict(input_tokens=15000, output_tokens=300))
+        self.frame('stream_event', event=delta)
+        self.frame('stream_event', event=delta)
+        self.frame('stream_event', event=dict(type='message_delta', usage=dict(output_tokens=304)))
+        wrong = dict(type='message_delta', usage=dict(input_tokens=90000))
+        self.frame('stream_event', event=wrong, isReplay=True)
+        self.frame('stream_event', event=wrong, parent_tool_use_id='worker')
+        self.frame('stream_event', event=wrong, session_id=str(uuid.uuid4()))
+        self.frame('stream_event', event=wrong, message_id='earlier')
+        self.frame('stream_event', event=wrong, model='other-model')
+        self.frame('stream_event', event=dict(wrong, message_id='earlier'))
+        self.frame('stream_event', event=dict(wrong, model='other-model'))
+        self.frame('assistant', message=self.message({'input_tokens': 0, 'cache_read_input_tokens': 0}))
+        self.assertEqual(self.result({'gateway-model': {'contextWindow': 220000}}),
+                         dict(usedTokens=16700, windowTokens=220000, percent=8))
 
     def test_explicit_context_response_uses_its_reported_window(self):
         self.frame('assistant', message=self.message(None), context_usage={
@@ -174,6 +220,25 @@ class ContextUsageTests(unittest.TestCase):
             self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='current-run',
                              contextUsage=dict(usedTokens=16700, windowTokens=220000, percent=8))))
 
+    def test_zero_provider_usage_can_be_replaced_by_first_positive_summary(self):
+        self.bridge._context_summary_enabled = self.bridge._initialized = True
+        for total in (0, 16700):
+            with self.subTest(total=total):
+                self.start_turn('question')
+                self.frame('assistant', message=self.message({'input_tokens': 0, 'cache_read_input_tokens': 0,
+                                                              'cache_creation_input_tokens': 0, 'output_tokens': 50}))
+                with patch.object(self.bridge, '_write') as write:
+                    self.assertIsNone(self.result({'gateway-model': {'contextWindow': 1000000}}))
+                    self.assertTrue(self.events[-1][1]['contextPending'])
+                    write.assert_called_once()
+                self.reply(write.call_args.args[0]['request_id'], totalTokens=total, maxTokens=220000)
+                if total:
+                    self.assertEqual(self.events[-1][0], 'context_usage')
+                    self.assertEqual(self.events[-1][1]['contextUsage'],
+                                     dict(usedTokens=16700, windowTokens=220000, percent=8))
+                else:
+                    self.assertFalse(self.events[-1][1].get('contextUsage'))
+
     def test_no_initial_summary_on_wrong_model_count_compaction_or_stale_turn(self):
         bridge = self.bridge
         bridge._context_summary_enabled = bridge._initialized = True
@@ -219,6 +284,39 @@ class ContextUsageTests(unittest.TestCase):
             self.assertEqual(self.events[-1][0], 'result')
         self.bridge.handle(dict(type='control_response', response=response))
         self.assertEqual(self.events[-1][0], 'context_usage')
+
+    def test_idle_resume_summary_only_once_after_handshake_without_a_turn(self):
+        b = self.bridge
+        b.busy = b._turn_submitted = False
+        b.model = 'gateway-model'
+        b.resume_id = self.session
+        b._initialized = True
+        self.assertIsNone(b.plan_resume_summary(self.session, 'old-run'))
+        b._context_summary_enabled = True
+        self.assertIsNone(b.plan_resume_summary('other', 'old-run'))
+        with patch.object(b, '_write') as write:
+            send = b.plan_resume_summary(self.session, 'old-run')
+            write.assert_not_called()
+            send()
+            write.assert_called_once()
+            frame = write.call_args.args[0]
+            self.assertEqual(frame['request'], {'subtype':'get_context_usage','detail':'summary'})
+        self.reply(frame['request_id'], totalTokens=16700, maxTokens=220000)
+        self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='old-run',
+                         contextUsage=dict(usedTokens=16700, windowTokens=220000, percent=8))))
+        self.assertIsNone(b.plan_resume_summary(self.session, 'old-run'))
+        self.assertFalse(b.busy or b._control_active or b._control_waiters)
+
+    def test_concurrent_prompt_cancels_planned_resume_summary(self):
+        b = self.bridge
+        b.busy = b._turn_submitted = False
+        b._context_summary_enabled = b._initialized = True
+        b.model, b.resume_id = 'gateway-model', self.session
+        send = b.plan_resume_summary(self.session, 'old-run')
+        b._turn_epoch += 1
+        with patch.object(b, '_write') as write:
+            send()
+            write.assert_not_called()
 
     def test_async_session_window_once_only_after_result(self):
         rid = self.request_summary()

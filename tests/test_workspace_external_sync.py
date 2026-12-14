@@ -56,6 +56,46 @@ class ExternalSyncTests(unittest.TestCase):
     def original_with_ids(self):
         return [dict(row, entryId=entry_id(self.task, i, row)) for i, row in enumerate(self.base)]
 
+    def measured_history(self, capacity=True):
+        self.item['lastRunId'] = 'run-old'
+        self.write([('user','기존 질문'), ('assistant','기존 답변')])
+        records = [json.loads(line) for line in self.transcript.read_text('utf-8').splitlines()]
+        usage = {'input_tokens': 16000, 'cache_read_input_tokens': 700}
+        if capacity:
+            usage['contextWindow'] = 220000
+        records[-1]['message'].update(model='gateway[1m]', usage=usage)
+        self.transcript.write_text('\n'.join(map(json.dumps, records)) + '\n', encoding='utf-8')
+
+    def test_probe_restores_only_verified_last_run_without_another_read_or_request(self):
+        self.measured_history()
+        self.item['contextUsage'] = dict(usedTokens=0, windowTokens=1000000)
+        self.assertIsNone(self.app.public(self.item)['contextUsage'])
+        expected = dict(usedTokens=16700, windowTokens=220000, percent=8)
+        with patch.object(self.app, 'connect', side_effect=AssertionError('no runtime startup')), \
+                patch.object(self.app, 'save', side_effect=AssertionError('no disk write')):
+            response = self.app.import_session_updates(self.task, probe=True)
+            self.assertEqual(response, dict(available=False, sessionId=self.native, lastRunId='run-old',
+                                            contextUsage=expected))
+            self.assertEqual(self.app.public(self.item)['contextUsage'], expected)
+            with patch.object(SessionImporter, 'load', side_effect=AssertionError('unexpected extra read')):
+                self.assertEqual(self.app.import_session_updates(self.task, probe=True), response)
+                self.item['contextUsage'] = dict(usedTokens=500, windowTokens=1000)
+                self.assertEqual(self.app.import_session_updates(self.task, probe=True), {'available': False})
+                self.assertEqual(self.item['contextUsage']['usedTokens'], 500)
+        self.assertEqual(self.base, self.item['messages'])
+
+    def test_probe_never_guesses_or_reinstates_stale_usage(self):
+        self.measured_history(capacity=False)
+        self.assertEqual(self.app.import_session_updates(self.task, probe=True), {'available': False})
+        self.measured_history()
+        for fields in (dict(connection={'model':'other'}), dict(lastRunId='newer'),
+                       dict(_contextInvalidated=True), dict(_contextPending=(self.native, 'run-old'))):
+            with self.subTest(fields=fields), patch.dict(self.item, fields):
+                self.assertEqual(self.app.import_session_updates(self.task, probe=True), {'available': False})
+                self.assertIsNone(self.item.get('contextUsage'))
+        self.write([('user','기존 질문'), ('assistant','기존 답변'), ('user','외부 질문')])
+        self.assertEqual(self.app.import_session_updates(self.task, probe=True), {'available': True})
+
     def test_probe_only_reports_verified_external_additions_and_caches_unchanged_file(self):
         self.write([('user','기존 질문'),('assistant','기존 답변')])
         self.assertEqual({'available':False}, self.app.import_session_updates(self.task, probe=True))

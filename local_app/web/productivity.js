@@ -10,8 +10,8 @@ globalThis.WorkspaceProductivityActions = (() => {
   const canBranch = () => !compacting() && !!active?.sessionId && active?.branch?.status !== "pending" && ["idle", "done"].includes(active.state) && !boot.demo && !sending;
   const pendingContinuations = new Set(), noticeClaims = new Map(), noticeAttempts = new WeakMap();
   const meter = $("context-meter"), panel = $("context-panel"), notice = $("context-notice");
-  const control = $("context-control");
-  let meterOwner = null, noticeOwner = null, introOwner = null;
+  const control = $("context-control"), check = $("context-check");
+  let checkOwner = null, meterOwner = null, noticeOwner = null, introOwner = null;
   let expanded = false, pinned = false, leaveTimer;
   const switching = () => typeof pendingSelection !== "undefined" && !!pendingSelection;
   const isContinuing = sid => pendingContinuations.has(sid);
@@ -40,7 +40,7 @@ globalThis.WorkspaceProductivityActions = (() => {
     if (!active?.contextUsage || !active.sessionId || !workView()) return null;
     const {usedTokens:used,windowTokens:capacity,modelWindowTokens} = active.contextUsage;
     if (!Number.isSafeInteger(used) || !Number.isSafeInteger(capacity) ||
-        capacity <= 0 || used < 0 || used > capacity) return null;
+        capacity <= 0 || used <= 0 || used > capacity) return null;
     const modelCapacity = Number.isSafeInteger(modelWindowTokens) && modelWindowTokens > capacity ? modelWindowTokens : null;
     return {id:active.id, sessionId:active.sessionId, runId:active.lastRunId || null, modelCapacity,
       used, capacity, estimated:active.contextUsage.estimated === true, percent:Math.round(100 * used / capacity), critical:100 * used >= 90 * capacity};
@@ -80,6 +80,10 @@ globalThis.WorkspaceProductivityActions = (() => {
     $("context-notice-title").textContent = sample.critical
       ? "컨텍스트가 " + (100 - sample.percent) + "% 남았어요" : "컨텍스트를 " + sample.percent + "% 사용했어요";
   }
+  function ownsCheck() {
+    return !!checkOwner && active?.id === checkOwner.id && active.sessionId === checkOwner.sessionId &&
+      (active.lastRunId || null) === checkOwner.runId;
+  }
   function updateMeter(sample) {
     const compressing = compacting() && workView();
     if (meterOwner && (!sameReading(meterOwner,sample) || compressing)) {
@@ -94,7 +98,15 @@ globalThis.WorkspaceProductivityActions = (() => {
       meterOwner = null;
     }
     const hidden = !sample && !compressing;
-    if (control.hidden !== hidden) control.hidden = meter.hidden = hidden;
+    const offerCheck = hidden && workView() && !switching() && typeof canRequestContextUsage === "function" && canRequestContextUsage();
+    if (!offerCheck) checkOwner = null;
+    else if (!ownsCheck()) {
+      checkOwner = {id:active.id, sessionId:active.sessionId, runId:active.lastRunId || null};
+      control.dataset.level = "normal";
+    }
+    if (check.hidden === offerCheck) check.hidden = !offerCheck;
+    if (meter.hidden !== hidden) meter.hidden = hidden;
+    if (control.hidden !== (hidden && !offerCheck)) control.hidden = hidden && !offerCheck;
     if (hidden) return;
     if (compressing) {
       if (!meter.disabled) {
@@ -114,15 +126,16 @@ globalThis.WorkspaceProductivityActions = (() => {
     const counts = (sample.estimated ? "약 " : "") + used.toLocaleString("ko-KR") + " / " + capacity.toLocaleString("ko-KR") + " 토큰";
     const ratio = used * 100 / capacity;
     control.dataset.level = ratio >= 80 ? "high" : "normal";
-    $("context-percent").textContent = $("context-value").textContent = percent + "%";
-    meter.setAttribute("aria-label","컨텍스트 사용량 " + percent + (modelCapacity ? "%, 자동 압축 기준, 상세 보기" : "%, 상세 보기"));
+    const display = percent === 0 ? "1% 미만" : percent + "%";
+    $("context-percent").textContent = $("context-value").textContent = display;
+    meter.setAttribute("aria-label","컨텍스트 사용량 " + display + (modelCapacity ? ", 자동 압축 기준, 상세 보기" : ", 상세 보기"));
     $("context-ring").setAttribute("stroke-dasharray",ratio + " 100");
     $("context-count").textContent = $("context-notice-count").textContent = counts;
     $("context-basis").hidden = $("context-notice-basis").hidden = !modelCapacity;
     $("context-model").hidden = $("context-notice-model").hidden = !modelCapacity;
     $("context-model").textContent = $("context-notice-model").textContent =
       modelCapacity ? "모델 최대 용량 " + modelCapacity.toLocaleString("ko-KR") + " 토큰" : "";
-    $("context-remaining").textContent = (100 - percent) + "% 남음";
+    $("context-remaining").textContent = percent === 0 ? "99% 초과 남음" : (100 - percent) + "% 남음";
     $("context-fill").style.width = $("context-notice-fill").style.width = ratio + "%";
   }
   function showContextPanel() {
@@ -149,6 +162,10 @@ globalThis.WorkspaceProductivityActions = (() => {
     box.addEventListener("pointerenter", () => { if (expanded) clearTimeout(leaveTimer); });
     box.addEventListener("pointerleave",leaveContextPanel);
   }
+  check.onclick = () => {
+    if (check.hidden || !workView() || switching() || !ownsCheck()) return;
+    return requestContextUsage();
+  };
   meter.onclick = () => {
     if (pinned) return closeContextPanel();
     showContextPanel();

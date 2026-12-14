@@ -38,6 +38,67 @@ class SessionImportTests(unittest.TestCase):
         answer = self.row('assistant', 'Reviewed the report', parent=user['uuid'])
         return [user, answer]
 
+    def test_sync_extracts_only_last_root_input_and_never_infers_capacity(self):
+        rows = self.ordinary()
+        rows[-1]['message'].update(model='custom[1m]', id='private-id', usage={
+            'input_tokens': 100, 'cache_creation_input_tokens': 23, 'cache_read_input_tokens': 50,
+            'output_tokens': 500, 'extra': 'not part of a measurement'})
+        duration = self.row('system', subtype='turn_duration')
+        sibling = self.row('assistant', 'child', isSidechain=True)
+        foreign = self.row('assistant', 'other', sessionId=str(uuid.uuid4()))
+        self.write([*rows, duration, sibling, foreign])
+        self.assertNotIn('_syncContextSample', self.importer.load(self.sid))
+        self.assertNotIn('_syncContextSample', self.importer.discover()['sessions'][0])
+        with patch.object(self.importer, '_records', wraps=self.importer._records) as read:
+            result = self.importer.load(self.sid, sync=True)
+            read.assert_called_once()
+        sample = result['_syncContextSample']
+        self.assertEqual((sample.session, sample.model, sample.used, sample.window), (self.sid, 'custom[1m]', 173, None))
+        self.assertIsNone(sample.message_id)
+        self.assertNotIn('usage', result['messages'][-1])
+        rows[-1]['message']['usage']['context_window'] = 220000
+        self.write(rows)
+        self.assertEqual(self.importer.load(self.sid, sync=True)['_syncContextSample'].window, 220000)
+
+    def test_sync_accepts_verified_structured_totals_without_retaining_categories(self):
+        rows = self.ordinary()
+        rows[-1]['message']['model'] = 'custom[1m]'
+        rows[-1]['context_usage'] = {'model': 'custom', 'total_tokens': 16700, 'max_tokens': 220000,
+                                     'categories': [{'name': 'private'}]}
+        self.write(rows)
+        sample = self.importer.load(self.sid, sync=True)['_syncContextSample']
+        self.assertEqual((sample.used, sample.window, sample.model), (16700, 220000, 'custom[1m]'))
+        self.assertNotIn('private', repr(sample))
+        for changes in ({'model': 'other'}, {'total_tokens': 0}, {'total_tokens': 230000}, {'max_tokens': True}):
+            self.write([rows[0], {**rows[1], 'context_usage': {**rows[1]['context_usage'], **changes}}])
+            self.assertNotIn('_syncContextSample', self.importer.load(self.sid, sync=True))
+
+    def test_sync_never_reuses_measurement_across_new_or_invalid_reply_and_reset(self):
+        rows = self.ordinary()
+        rows[-1]['message'].update(model='custom', usage={'input_tokens': 100, 'contextWindow': 220000})
+        old = rows[-1]['uuid']
+        for tail in [
+            self.row('assistant', 'no totals', parent=old),
+            self.row('user', 'later prompt', parent=old),
+            self.row('user', 'summary', parent=old, isCompactSummary=True),
+            self.row('system', subtype='compact_boundary'),
+            self.row('system', subtype='model_fallback'),
+            self.row('model_changed'), self.row('conversation_reset'),
+        ]:
+            with self.subTest(tail=tail['type']):
+                self.write([*rows, tail])
+                self.assertNotIn('_syncContextSample', self.importer.load(self.sid, sync=True))
+        for key, value in [('isReplay', True), ('isApiErrorMessage', True), ('isMeta', True),
+                           ('parent_tool_use_id', 'worker'), ('parentUuid', str(uuid.uuid4()))]:
+            with self.subTest(key=key):
+                self.write([rows[0], {**rows[1], key: value}])
+                self.assertNotIn('_syncContextSample', self.importer.load(self.sid, sync=True))
+        for usage in [{'input_tokens': 0, 'contextWindow': 1000000}, {'input_tokens': -1},
+                      {'input_tokens': 12, 'contextWindow': 5}, {'output_tokens': 70}]:
+            rows[-1]['message']['usage'] = usage
+            self.write(rows)
+            self.assertNotIn('_syncContextSample', self.importer.load(self.sid, sync=True))
+
     def test_existing_ordinary_session_without_index_has_original_unicode_cwd(self):
         source = self.write(self.ordinary())
         before = hashlib.sha256(source.read_bytes()).hexdigest()

@@ -17,6 +17,7 @@ import stat
 import time
 import uuid
 
+from .context_usage import ContextSample, capture_sample, models_match, reported_usage, usage_snapshot
 from .history import safe
 from .windows_paths import workspace_path
 
@@ -79,6 +80,50 @@ def _visible(record):
                                                   '<system-reminder>', '<task-notification>')):
         return None
     return {'role': role, 'text': text[:100000]} if text.strip() else None
+
+
+def _sync_context_sample(records, leaf, sid):
+    """Return only the final root reply's counters, never a previous turn's estimate."""
+    invalid = ('isReplay', 'isSidechain', 'isCompactSummary', 'parent_tool_use_id',
+               'parentToolUseId', 'isApiErrorMessage', 'error', 'is_error')
+    if leaf.get('type') != 'assistant' or any(leaf.get(key) for key in invalid) or not _visible(leaf):
+        return None
+    # A /clear, model switch or compaction can follow the last visible reply
+    # without contributing a node to the displayed message chain.
+    for row in reversed(records):
+        if row is leaf:
+            break
+        if (row.get('type') in ('user', 'assistant', 'model_changed', 'conversation_reset')
+                or row.get('type') == 'system' and row.get('subtype') != 'turn_duration'):
+            return None
+    message = leaf['message']
+    model = message.get('model')
+    detail = leaf.get('context_usage', leaf.get('contextUsage'))
+    if detail is not None:
+        totals = reported_usage(detail)
+        if not totals:
+            return None
+        if model in (None, '<synthetic>'):
+            model = detail.get('model')
+        if 'model' in detail and not models_match(model, detail['model']):
+            return None
+        used, window = totals['usedTokens'], totals['windowTokens']
+    else:
+        # Ordinary transcripts often contain only the model and the last
+        # input count. Leave the window unknown unless this reply reports it.
+        sample = capture_sample({'session_id': sid}, message)
+        if not sample or not sample.used or sample.used > 2**31 - 1:
+            return None
+        used, window = sample.used, None
+        for source in (message.get('usage'), message, leaf):
+            if isinstance(source, dict) and ('contextWindow' in source or 'context_window' in source):
+                window = source.get('contextWindow', source.get('context_window'))
+                if not usage_snapshot(used, window):
+                    return None
+                break
+    if not isinstance(model, str) or len(model) > 256 or not model.strip() or _CONTROL.search(model) or model == '<synthetic>':
+        return None
+    return ContextSample(sid, model, None, used, window)
 
 
 class SessionImporter:
@@ -300,6 +345,10 @@ class SessionImporter:
         if sync:
             result['_syncIncomplete'] = incomplete
             result['_sourceIdentity'] = (path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+            if not incomplete:
+                sample = _sync_context_sample(records, chain[-1], sid)
+                if sample is not None:
+                    result['_syncContextSample'] = sample
         return result
 
     def discover(self, limit=50):

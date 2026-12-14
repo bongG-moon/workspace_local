@@ -23,6 +23,82 @@ class CompactSubmitTests(unittest.TestCase):
           const finish=(confirmed=true)=>handleEvent({type:'result',data:{lastRunId:'new',sessionId:'claude-A',contextCompacted:confirmed}});
         ''' + scenario + r'''})()''')
 
+    def test_manual_context_check_runs_once_without_consuming_the_composer(self):
+        self.compact_case(r'''
+          document.querySelector=selector=>selector==='dialog[open]'?null:$(selector);
+          active.contextUsage={usedTokens:0,windowTokens:1000000};active.contextPending=true;
+          assert.equal(canCompactContext(),false);
+          assert.equal(canRequestContextUsage(),true);
+          $('prompt').value='/context';attachments=['C:/A/unsent.txt'];saveDraft();
+          const before=drafts.get('A');
+          const sent=requestContextUsage();
+          assert.equal(requestContextUsage(),false);await sent;
+          assert.deepEqual(calls,[{path:'/api/send',body:{id:'A',text:'/context',attachments:[],trusted:true}}]);
+          assert.equal($('prompt').value,'/context');assert.deepEqual(attachments,['C:/A/unsent.txt']);
+          assert.equal(drafts.get('A'),before);assert.equal(afterSend,0);
+          enterRun();
+          handleEvent({type:'result',data:{lastRunId:'new',sessionId:'claude-A',
+            contextUsage:{usedTokens:16700,windowTokens:220000,estimated:true}}});
+          assert.equal(canRequestContextUsage(),false);assert.equal(canCompactContext(),true);
+        ''')
+
+    def test_context_check_requires_eligible_existing_work(self):
+        self.compact_case(r'''
+          document.querySelector=selector=>selector==='dialog[open]'?null:$(selector);
+          assert.equal(requestContextUsage(),false);
+          active.contextUsage=null;const source=active;
+          for(const blocked of [{sessionId:null},{trusted:false},{kind:'chat'},{state:'running'},
+              {pendingRunId:'restoring'},{lastRunId:null,messages:[]},{branch:{status:'pending'}}]){
+            active={...source,...blocked};assert.equal(requestContextUsage(),false);
+          }
+          active={...source,state:'idle',connection:{connected:false}};
+          pendingSelection='B';assert.equal(requestContextUsage(),false);pendingSelection=null;
+          assert.equal(canRequestContextUsage(),true);
+          document.querySelector=selector=>selector==='dialog[open]'?{}:null;
+          assert.equal(requestContextUsage(),false);assert.deepEqual(calls,[]);
+        ''')
+
+    def test_connected_idle_work_keeps_only_matching_readings_and_pending_updates(self):
+        self.compact_case(r'''
+          active.state='idle';
+          const previous=active.contextUsage;
+          const connect=extra=>handleEvent({type:'connected',data:{sessionId:'claude-A',...extra}});
+          const sample={usedTokens:16700,windowTokens:220000};
+          const emit=extra=>handleEvent({type:'context_usage',data:{
+            sessionId:'claude-A',runId:'old',contextUsage:sample,...extra}});
+          connect({contextUsage:previous});assert.equal(active.contextUsage,previous);
+          connect({contextUsage:{usedTokens:0,windowTokens:1000000},contextPending:true});
+          assert.equal(active.contextUsage,null);assert.equal(active.contextPending,true);
+          emit({runId:'older'});emit({sessionId:'other'});emit({contextUsage:{usedTokens:0,windowTokens:1000000}});
+          assert.equal(active.contextUsage,null);assert.equal(active.contextPending,true);
+          emit({});assert.equal(active.contextUsage,sample);assert.equal(active.contextPending,false);
+          emit({contextUsage:previous});assert.equal(active.contextUsage,sample);
+          connect({sessionId:'other',contextUsage:previous});assert.equal(active.contextUsage,null);
+          assert.deepEqual(calls,[]);
+        ''')
+
+    def test_existing_import_probe_fills_only_missing_current_usage(self):
+        self.compact_case(r'''
+          active.state='idle';active.contextUsage=null;
+          const sample={usedTokens:16700,windowTokens:220000};
+          let resolve, count=0;
+          api=(path,body)=>{
+            assert.equal(path,'/api/session/import-status');assert.deepEqual(body,{id:'A'});count++;
+            return new Promise(done=>resolve=done);
+          };
+          const probe=async(extra={},during=()=>{})=>{
+            startSessionSyncProbe();during();
+            resolve({available:false,contextUsage:sample,...extra});await Promise.resolve();
+          };
+          await probe({available:true});await probe({sessionId:'other'});await probe({lastRunId:'other'});
+          await probe({deferred:true});await probe({contextUsage:{usedTokens:0,windowTokens:1000000}});
+          await probe({},()=>selectionGeneration++);await probe({},()=>active.lastRunId='new');
+          active.contextCompacted=true;await probe();assert.equal(active.contextUsage,null);
+          active.contextCompacted=false;await probe();assert.equal(active.contextUsage,sample);
+          await probe({contextUsage:{usedTokens:1111,windowTokens:200000}});
+          assert.equal(active.contextUsage,sample);assert.equal(count,10);
+        ''')
+
     def test_late_usage_only_refines_matching_completed_work(self):
         self.compact_case(r'''
           let updates=0;

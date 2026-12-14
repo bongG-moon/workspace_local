@@ -295,6 +295,9 @@ def row(item):
     context = normalize_snapshot(item.get('contextUsage'))
     if context is not None and result['kind'] == 'work' and result['sessionId']:
         result['contextUsage'] = context
+    elif item.get('_contextInvalidated') is True and result['kind'] == 'work' and result['sessionId']:
+        # A model change can leave the last assistant row in the transcript unchanged.
+        result['_contextInvalidated'] = True
     compaction = current_compaction(item)
     if compaction:
         result['contextCompaction'] = compaction
@@ -364,7 +367,7 @@ class HistoryStore:
                 # and index atomic writes. Do not override live metadata on LRU
                 # reloads, which never carry this startup-only marker.
                 item.update({key: value[key] for key in KEYS})
-                for key in ('contextUsage', 'contextCompaction'):
+                for key in ('contextUsage', 'contextCompaction', '_contextInvalidated'):
                     if key in value:
                         item[key] = value[key]
                 for key in INDEX_METADATA:

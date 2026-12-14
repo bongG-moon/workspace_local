@@ -21,7 +21,7 @@ import uuid
 from collections import OrderedDict, deque
 
 from .context_report import report_header
-from .context_usage import capture_sample, models_match, reported_usage, supports_summary
+from .context_usage import ContextSample, capture_delta, capture_sample, models_match, reported_usage, supports_summary
 from .permission_contract import help_permission_modes, help_bypass_opt_in, BYPASS_MODE, mode_options, mode_label, mode_cycle, mode_wire_value, observed_mode, session_choices, request_context
 from .windows_job import CREATE_SUSPENDED, WindowsJob
 from .owned_process import CancelledError, run_owned
@@ -631,6 +631,7 @@ class ClaudeSession:
         self._context_sample = None
         self._context_request = None
         self._context_command = False
+        self._resume_summary_planned = False
         self._context_summary_enabled = runtime_profile == 'work' and supports_summary(info.get('version'))
         self._compact_session = None
         self._turn_model_error = None
@@ -1558,11 +1559,26 @@ class ClaudeSession:
                 and epoch == self._turn_epoch and sample.session == self.session_id
                 and self._context_request is None)
 
+    def plan_resume_summary(self, session, run_id):
+        """Prepare at most one cheap measurement for an explicitly resumed, idle child."""
+        with self.lock:
+            if (not session or not run_id or self.resume_id != session or self._fork_source
+                    or self._resume_summary_planned or self._conversation_reset_pending or self.tasks
+                    or not isinstance(self.model, str) or not 0 < len(self.model) <= 256):
+                return None
+            sample = ContextSample(session, self.model, None, None, None)
+            if not self._can_request_context_summary(sample, 0):
+                return None
+            self._resume_summary_planned = True
+        # Publish the pending state first. Do not write to the child under LocalApp.lock.
+        return lambda: self._request_context_summary(sample, None, 0, run_id)
+
     def _request_context_summary(self, sample, usage, epoch, run_id):
         # Optional post-result telemetry. Never wait on the stdout reader,
         # reserve a control slot, start a timer or retain the response body.
         with self.lock:
-            if not self._can_request_context_summary(sample, epoch):
+            if (not self._can_request_context_summary(sample, epoch)
+                    or (epoch == 0 and self._resume_summary_planned and self.model != sample.model)):
                 return
             rid = 'context-' + uuid.uuid4().hex
             capacity = usage['windowTokens'] if usage else None
@@ -1629,6 +1645,10 @@ class ClaudeSession:
             identifier = event.get("message", {}).get("id")
             self._stream_message_id = identifier if isinstance(identifier, str) and 0 < len(identifier) <= 200 else "stream-" + uuid.uuid4().hex
             self._stream_index = None
+        elif kind == 'message_delta':
+            if (self.runtime_profile == 'work' and self.busy and self._turn_submitted is True
+                    and not self.stopping and data.get('session_id') == self.session_id):
+                self._context_sample = capture_delta(data, self._stream_message_id, self._context_sample)
         elif kind in {"content_block_start", "content_block_delta"}:
             index = event.get("index")
             if not isinstance(index, int) or index < 0 or self._stream_message_id is None:

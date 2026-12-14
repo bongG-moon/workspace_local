@@ -179,7 +179,17 @@ function runPendingSessionSyncProbe(){
   const current=()=>probe.generation===sessionSyncProbeGeneration&&active?.id===probe.owner&&active?.sessionId===nativeId&&selectionGeneration===probe.ticket&&!appClosed
     &&(active.lastRunId||null)===runId&&active.state===state&&active.seq===seq&&!busyStates.has(active.state)&&!stopBlocked();
   api("/api/session/import-status",{id:probe.owner}).then(result=>{
-    if(current()){sessionSyncAvailability=result.deferred===true?null:{owner:probe.owner,available:result.available===true};renderSessionSync();}
+    if(!current())return;
+    sessionSyncAvailability=result.deferred===true?null:{owner:probe.owner,available:result.available===true};
+    renderSessionSync();
+    // Reuse only this selection's verified transcript. Never overwrite a newer live reading.
+    if(!result.deferred&&!result.available&&sessionKind(active)==="work"&&["idle","done"].includes(active.state)&&
+       !active.contextCompacted&&!active.pendingRunId&&!hasContextUsage(active.contextUsage)&&
+       (!result.sessionId||result.sessionId===nativeId)&&(!result.lastRunId||result.lastRunId===runId)&&
+       hasContextUsage(result.contextUsage)){
+      active.contextUsage=result.contextUsage;
+      globalThis.WorkspaceProductivityActions?.update();
+    }
   }).catch(()=>{
     if(current()){
       sessionSyncAvailability=null;renderSessionSync();
@@ -1364,8 +1374,10 @@ function handleEvent(event){
   if(event.type==="context_usage"){
     // A missing initial reading is only expected for an explicitly pending result.
     const d=event.data;
-    if(active?.state==="done"&&sessionKind(active)==="work"&&(active.contextUsage||active.contextPending===true)&&
-       d?.contextUsage&&d.sessionId&&d.sessionId===active.sessionId&&d.runId&&d.runId===active.lastRunId){
+    if(["idle","done"].includes(active?.state)&&sessionKind(active)==="work"&&!active.pendingRunId&&
+       hasContextUsage(d?.contextUsage)&&d.sessionId&&d.sessionId===active.sessionId&&d.runId&&d.runId===active.lastRunId&&
+       (active.contextPending===true||(hasContextUsage(active.contextUsage)&&
+          active.contextUsage.usedTokens===d.contextUsage.usedTokens&&active.contextUsage.windowTokens===d.contextUsage.modelWindowTokens))){
       active.contextPending=false;
       active.contextUsage=d.contextUsage;
       globalThis.WorkspaceProductivityActions?.update();
@@ -1394,7 +1406,8 @@ function handleEvent(event){
     globalThis.WorkspaceProductivityActions?.resetContextNotices?.();
   }
   if(event.type==="result"){
-    active.contextUsage=d.contextUsage||null;
+    active.contextCompacted=d.contextCompacted===true;
+    active.contextUsage=hasContextUsage(d.contextUsage)?d.contextUsage:null;
     active.contextPending=d.contextPending===true&&!!d.sessionId&&!!d.lastRunId&&!active.contextUsage&&d.contextCompacted!==true;
     const compact=compactRequests.get(active);
     // A successful CLI turn may still contain "No messages to compact".
@@ -1412,7 +1425,8 @@ function handleEvent(event){
       compactRequests.delete(active);
     active.contextUsage=null;
     active.contextPending=false;
-    if(event.type==="connected" || event.type==="model_changed") globalThis.WorkspaceProductivityActions?.update();
+    if(event.type!=="connected"||active.sessionId!==d.sessionId)active.contextCompacted=false;
+    if(event.type==="model_changed")globalThis.WorkspaceProductivityActions?.update();
   }
   if(Array.isArray(d.observedChanges)){
     active.observedChanges=d.observedChanges;if(Array.isArray(d.artifacts))active.artifacts=d.artifacts;
@@ -1454,7 +1468,13 @@ function handleEvent(event){
   if(event.type==="connected"){
     // A CLI initialized event is live even on older runtimes that omitted this
     // field. An explicit false still wins during connection cleanup.
+    if(d.sessionId&&d.sessionId===active.sessionId&&sessionKind(active)==="work"&&["idle","done"].includes(active.state)&&
+       !active.pendingRunId&&(!d.lastRunId||d.lastRunId===active.lastRunId)&&(!d.runId||d.runId===active.lastRunId)){
+      active.contextUsage=hasContextUsage(d.contextUsage)?d.contextUsage:null;
+      active.contextPending=d.contextPending===true&&!!active.lastRunId&&!active.contextUsage&&!active.contextCompacted;
+    }
     active.connection={connected:true,...d};active.modelOverride=d.modelOverride||null;active.sessionId=d.sessionId;renderConnection(active.connection);globalThis.WorkspaceComposer?.connectionChanged();
+    globalThis.WorkspaceProductivityActions?.update();
     const compact=compactRequests.get(active);
     if(compact?.resultLabel&&compact.sessionId!==active.sessionId){compactRequests.delete(active);setStatus(active.state);}
   }
@@ -2052,14 +2072,29 @@ function restoreCompactRequest(item,send,acknowledged,confirmed=item.contextComp
     ? {runId:item.lastRunId,sessionId:item.sessionId,resultLabel:compactDoneLabel}
     : {runId:item.lastRunId});
 }
-function canCompactContext(){
-  return !!active?.sessionId&&!!active.contextUsage&&sessionKind(active)==="work"&&!isGeneralChat()&&
+function hasContextUsage(sample){
+  return Number.isSafeInteger(sample?.usedTokens)&&sample.usedTokens>0&&
+    Number.isSafeInteger(sample.windowTokens)&&sample.windowTokens>=sample.usedTokens;
+}
+function canRunContextCommand(){
+  return !!active?.sessionId&&sessionKind(active)==="work"&&!isGeneralChat()&&
     !secondaryViewOpen()&&!boot.demo&&!boot.error&&active.trusted===true&&active.branch?.status!=="pending"&&
     (active.state==="done"||(active.state==="idle"&&!active.pendingRunId))&&!active.choice&&!$("requests").children.length&&
     !pendingSelection&&!pendingConfirmation&&!quitting&&!connectionLocked()&&!controlRestoreState()&&
     !contextCompacting()&&!taskOperations.has(active.id)&&!hidingSessionIds.has(active.id)&&
     !attachmentPicking&&!globalThis.WorkspaceAttachments?.isUploading()&&!globalThis.WorkspaceWorkflow?.isSubmitting()&&
     !globalThis.WorkspaceUpgrade?.isLocked()&&!globalThis.WorkspaceProductivityActions?.isContinuing?.(active.id);
+}
+function canRequestContextUsage(){
+  return !!(active?.lastRunId||active?.messages?.length)&&!active.pendingRunId&&!hasContextUsage(active.contextUsage)&&
+    canRunContextCommand();
+}
+function requestContextUsage(){
+  if(!canRequestContextUsage()||document.querySelector("dialog[open]"))return false;
+  return sendRequest("/context",[],null);
+}
+function canCompactContext(){
+  return hasContextUsage(active?.contextUsage)&&canRunContextCommand();
 }
 function compactContext(){
   if(!canCompactContext())return false;
@@ -2085,7 +2120,7 @@ async function sendRequest(text,files,draftText){
     if(pending.dataset.recoveredConfirmed!=="true")messageOwner.messages.splice(operation.messageIndex,0,operation.message);
     pending.classList.remove("pending");pending.querySelector(".message-label").textContent="나";if(active?.id===sid&&globalThis.WorkspaceRichContent&&files.length){pending.querySelector(".message-files")?.remove();WorkspaceRichContent.files(pending,files,{sessionId:sid,workspace:active.workspace});}
     // Toolbar commands have no submitted draft, even if the user has
-    // typed exactly "/compact". Do not consume their files or shortcut stash.
+    // typed the same command. Do not consume their files or shortcut stash.
     if(draftText!==null){
       if(isSentDraft(drafts.get(sid)))drafts.delete(sid);
       if(active?.id===sid&&isSentDraft({text:composerText(true),attachments})){

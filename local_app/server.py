@@ -24,6 +24,7 @@ import webbrowser
 
 from .bridge import BridgeError, ClaudeSession, ControlRestoreRequired, HIDDEN, probe_cli, probe_discovered_cli, resolve_cli, runtime_context
 from .claude_inventory import ClaudeInventory
+from .context_usage import models_match, normalize_snapshot as context_snapshot, usage_snapshot
 from .claude_shell import CHOICES as SHELL_CHOICES, ShellPreference, checked_paths, installed_shell, selected_command
 from .history import HistoryStore, current_compaction, MAX_ARTIFACTS, MAX_SESSIONS, MAX_STORED_SESSIONS, last_activity_at, normalize_result_receipt, normalize_run_timing, retain_run_timings, safe
 from .event_recovery import needs_recovery, reset_display, snapshot_recovery, track_display_event, trim_events
@@ -506,6 +507,31 @@ class LocalApp:
                 item['_connecting'] = True
             revision = (item.get('updated'), item.get('seq'), len(original), native_id, str(workspace))
             probe_state, probe_workspace = item.get('state'), item.get('workspace')
+            probe_run = item.get('lastRunId')
+
+        def probe_response(available, sample):
+            # The existing read-only reconciliation already checked the exact session,
+            # workspace and tail. Never launch a child or guess a window from a model name.
+            result = {'available': available}
+            branch_root = (item.get('branch') or {}).get('configRoot')
+            if (available or not sample or sample.session != native_id or item.get('kind') != 'work'
+                    or probe_state not in ('idle', 'done') or not probe_run or item.get('lastRunId') != probe_run
+                    or item.get('pendingRunId') or current_compaction(item) or item.get('_contextInvalidated')
+                    or item.get('_contextPending') or item.get('_historyUnloaded')
+                    or not original or original[-1].get('runId') != probe_run
+                    or original[-1].get('role') != 'assistant' or original[-1].get('backgroundReply')
+                    or original[-1].get('workspaceDetached') or not item.get('trusted')
+                    or branch_root and os.path.normcase(str(root)) != os.path.normcase(branch_root)):
+                return result
+            model = (item.get('connection') or {}).get('model') or item.get('modelOverride')
+            if model and not models_match(model, sample.model):
+                return result
+            snapshot = usage_snapshot(sample.used, sample.window)
+            if snapshot and not context_snapshot(item.get('contextUsage')):
+                item['contextUsage'] = snapshot
+            if snapshot and snapshot == item.get('contextUsage'):
+                result.update(contextUsage=snapshot, sessionId=native_id, lastRunId=probe_run)
+            return result
 
         def unchanged_probe():
             # Caller holds app.lock. Both cached and freshly read results need
@@ -541,7 +567,7 @@ class LocalApp:
                     if cached and cached[0] == fingerprint:
                         if not unchanged_probe():
                             return deferred_probe
-                        return {'available': cached[1]}
+                        return probe_response(cached[1], cached[2])
             legacy_resolved = {}
             legacy_total_bytes = 0
             legacy_deadline = None
@@ -624,6 +650,7 @@ class LocalApp:
                 additions = new_messages(original, record['messages'], legacy_resolver=resolve_legacy_attachment,
                                          source_anchor=source_anchor)
                 if source_anchor is not None:
+                    record.pop('_syncContextSample', None)
                     # Availability describes the external terminal's last cwd,
                     # not the independently validated original app workspace.
                     record['warnings'] = [warning for warning in record.get('warnings', [])
@@ -643,8 +670,9 @@ class LocalApp:
                         return deferred_probe
                     if len(self._external_sync_probe_cache) >= 100:
                         self._external_sync_probe_cache.clear()
-                    self._external_sync_probe_cache[sid] = (fingerprint, bool(additions))
-                    return {'available': bool(additions)}
+                    sample = record.get('_syncContextSample') if not additions and not record.get('truncated') else None
+                    self._external_sync_probe_cache[sid] = (fingerprint, bool(additions), sample)
+                    return probe_response(bool(additions), sample)
             if additions and bridge is not None and not bridge.closed:
                 with self.lock:
                     if self.get(sid) is not item or item.get('_restarting') != marker or item.get('bridge') is not bridge:
@@ -994,7 +1022,6 @@ class LocalApp:
 
     def claim_context_notice(self, sid, *, critical=None, run_id=None):
         """Show each level once until the native context is cleared or compressed."""
-        from .context_usage import normalize_snapshot
         with self.lock:
             self._require_running()
             item = self.require_work(sid)
@@ -1002,7 +1029,7 @@ class LocalApp:
             if item.get('contextCriticalNoticeShown') is True:
                 return {'show': False, 'contextNoticeShown': True, 'contextCriticalNoticeShown': True}
             declined = {'show': False, 'contextNoticeShown': shown}
-            usage = normalize_snapshot(item.get('contextUsage'))
+            usage = context_snapshot(item.get('contextUsage'))
             if (not usage or item.get('state') not in {'idle', 'done'} or item.get('choice')
                     or item.get('requests') or item.get('_runTimer') or item.get('pendingRunId')):
                 return declined
@@ -1333,7 +1360,7 @@ class LocalApp:
             **({'displayError': item['_displayError'], 'displayFailure': item['_displayFailure']}
                if item.get('_displayError') and item.get('_displayFailure') and item.get('state') == 'error' else {}),
             'resultReceipt': normalize_result_receipt(item.get('resultReceipt')),
-            'contextUsage': item.get('contextUsage'),
+            'contextUsage': context_snapshot(item.get('contextUsage')),
             'contextPending': item.get('_contextPending') == (item.get('sessionId'), item.get('lastRunId')),
             **({'contextCompacted': True} if current_compaction(item) else {}),
             'pendingRunId': item.get('pendingRunId'),
@@ -3113,9 +3140,22 @@ class LocalApp:
                 # received during prepare is never overwritten by an old copy.
                 item.pop('_idleReleased', None)
                 item.pop('_idleReleaseFailed', None)
-                self.emit(sid, 'connected', bridge.connection_state())
+                connection = bridge.connection_state()
+                refresh = None
+                if (not _catalog and item.get('kind') == 'work' and item.get('trusted')
+                        and item.get('state') in ('idle', 'done') and not item.get('pendingRunId')
+                        and not current_compaction(item) and not self._retained_context(item, connection)
+                        and item.get('sessionId') == connection.get('sessionId')
+                        and item.get('lastRunId') and item.get('messages')
+                        and callable(getattr(bridge, 'plan_resume_summary', None))):
+                    refresh = bridge.plan_resume_summary(item['sessionId'], item['lastRunId'])
+                if refresh:
+                    connection = dict(connection, contextPending=True)
+                self.emit(sid, 'connected', connection)
                 session = self.public(item)
-                return {'ok': True, 'connection': session['connection'], 'session': session}
+            if refresh:
+                refresh()
+            return {'ok': True, 'connection': session['connection'], 'session': session}
         finally:
             with self.lock:
                 item['_connecting'] = bool(item.get('_restarting'))
@@ -3436,6 +3476,17 @@ class LocalApp:
         item.pop('contextCriticalNoticeShown', None)
 
     @staticmethod
+    def _retained_context(item, connection):
+        if (item.get('kind') != 'work' or not item.get('sessionId')
+                or item.get('sessionId') != connection.get('sessionId')):
+            return None
+        old = (item.get('connection') or {}).get('model')
+        new = connection.get('model')
+        if old and new and not models_match(old, new):
+            return None
+        return context_snapshot(item.get('contextUsage'))
+
+    @staticmethod
     def _clear_context_usage(item):
         item.pop('contextUsage', None)
         item.pop('_contextPending', None)
@@ -3445,6 +3496,7 @@ class LocalApp:
         """Keep UI records/profile while retiring cleared native context."""
         LocalApp._reset_context_notices(item)
         LocalApp._clear_context_usage(item)
+        item['_contextInvalidated'] = True
         item.pop('contextCompaction', None)
         handoff = item.get('handoff')
         if (isinstance(handoff, dict) and handoff.get('configRoot')
@@ -3531,14 +3583,13 @@ class LocalApp:
                             createdAt=time.time())
             if kind == 'context_usage':
                 # Late replies cannot change a new turn, model, session or retired child.
-                from .context_usage import normalize_snapshot
-                if (not isinstance(data, dict) or item.get('kind') != 'work' or item.get('state') != 'done'
+                if (not isinstance(data, dict) or item.get('kind') != 'work' or item.get('state') not in ('idle', 'done')
                         or not data.get('runId') or item.get('lastRunId') != data['runId']
                         or not data.get('sessionId') or item.get('sessionId') != data['sessionId']
                         or item.get('_modelUpdating') or item.get('pendingRunId') or self.stop_state(item)):
                     return
-                previous = normalize_snapshot(item.get('contextUsage'))
-                current = normalize_snapshot(data.get('contextUsage'))
+                previous = context_snapshot(item.get('contextUsage'))
+                current = context_snapshot(data.get('contextUsage'))
                 if not current:
                     return
                 if previous:
@@ -3548,6 +3599,7 @@ class LocalApp:
                 elif item.get('_contextPending') != (data['sessionId'], data['runId']):
                     return
                 item.pop('_contextPending', None)
+                item.pop('_contextInvalidated', None)
                 item['contextUsage'] = current
                 data = dict(runId=item['lastRunId'], sessionId=item['sessionId'], contextUsage=current)
             if kind in {'commands_changed', 'conversation_reset'}:
@@ -3701,8 +3753,22 @@ class LocalApp:
                         item['connection'] = self.public(item)['connection']
                         data['connection'] = item['connection']
             elif kind == "connected":
+                retained = self._retained_context(item, data)
+                previous_model = (item.get('connection') or {}).get('model')
+                if previous_model and data.get('model') and not models_match(previous_model, data['model']):
+                    item['_contextInvalidated'] = True
                 self._clear_context_usage(item)
-                item["connection"] = data
+                pending = data.get('contextPending') is True
+                item["connection"] = {k: v for k, v in data.items() if k not in ('contextPending', 'contextUsage')}
+                data = dict(item["connection"])
+                if retained:
+                    item['contextUsage'] = data['contextUsage'] = retained
+                elif (pending and item.get('kind') == 'work' and item.get('lastRunId')
+                      and item.get('sessionId') and item['sessionId'] == data.get('sessionId')
+                      and item.get('state') in ('idle', 'done') and not item.get('pendingRunId')
+                      and not current_compaction(item)):
+                    item['_contextPending'] = (item['sessionId'], item['lastRunId'])
+                    data.update(contextPending=True, lastRunId=item['lastRunId'])
                 if item.get('sessionId') != data.get('sessionId'):
                     item.pop('contextCompaction', None)
                 item["sessionId"] = data.get("sessionId")
@@ -3710,6 +3776,7 @@ class LocalApp:
                 item['permissionModeOverride'] = data.get('permissionModeOverride')
             elif kind == "model_changed":
                 self._clear_context_usage(item)
+                item['_contextInvalidated'] = True
                 item.setdefault('connection', {}).update(data)
                 item['modelOverride'] = data.get('modelOverride')
             elif kind == 'permission_mode_changed':
@@ -3754,8 +3821,7 @@ class LocalApp:
                 if (seed_run and seed_run == item.get('lastRunId') and item.get('handoff')
                         and re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', item['sessionId'] or '')):
                     item['handoff']['deliveredTo'] = item['sessionId']
-                from .context_usage import normalize_snapshot
-                context = (normalize_snapshot(data.get('contextUsage'))
+                context = (context_snapshot(data.get('contextUsage'))
                            if item.get('kind', 'work') == 'work' and item['sessionId'] else None)
                 # A late first measurement needs an explicit, memory-only grant
                 # for this result. Missing usage alone never authorizes an update.
@@ -3768,6 +3834,7 @@ class LocalApp:
                         and not item.get('_modelUpdating') and not item.get('pendingRunId') and not self.stop_state(item)):
                     item['_contextPending'] = (item['sessionId'], run)
                     data['contextPending'] = True
+                item.pop('_contextInvalidated', None)
                 item['contextUsage'] = context
                 data['contextUsage'] = context
                 # Only a matching native boundary plus the successful terminal

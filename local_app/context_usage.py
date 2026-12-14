@@ -10,7 +10,9 @@ def _count(value):
 
 
 def usage_snapshot(used, window, model_window=None, *, estimated=False):
-    if not _count(used) or not _count(window) or not window or used > window:
+    # A completed model request always has input. Some providers send all
+    # zeroes when the current usage is unavailable, including in old history.
+    if not _count(used) or not used or not _count(window) or not window or used > window:
         return None
     result = {'usedTokens': used, 'windowTokens': window, 'percent': (100 * used + window // 2) // window}
     if estimated is True:
@@ -83,6 +85,7 @@ class ContextSample(NamedTuple):
     used: int | None
     window: int | None
     estimated: bool = False
+    input_counts: tuple[int, int, int] | None = None
 
     def for_result(self, data):
         if self.session != data.get('session_id') or data.get('isReplay'):
@@ -92,6 +95,9 @@ class ContextSample(NamedTuple):
         capacity = _model_window(data.get('modelUsage', data.get('model_usage')), self.model)
         return usage_snapshot(self.used, self.window if self.window is not None else capacity,
                               capacity, estimated=self.estimated)
+
+
+_INPUT_FIELDS = ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
 
 
 def capture_sample(data, message, previous=None, *, context_command=False):
@@ -113,23 +119,44 @@ def capture_sample(data, message, previous=None, *, context_command=False):
         if previous and previous.session == session and previous.window is not None:
             return previous
         counts = parse_context_report(report_header(message.get('content')))
-        if counts:
+        if counts and counts[0]:
             return ContextSample(session, '', None, *counts, estimated=True)
     model = message.get('model')
     if not isinstance(model, str) or not 0 < len(model) <= 256 or not model.strip() or model == '<synthetic>':
         return None
     usage = message.get('usage')
-    if usage is None and previous and message_id and (session, model, message_id) == previous[:3]:
-        return previous
-    if usage is None or isinstance(usage, dict) and 'input_tokens' not in usage:
-        # No aggregate or inferred count. A matching summary can provide both values.
-        return ContextSample(session, model, message_id, None, None)
+    if not message_id or not previous or (session, model, message_id) != previous[:3]:
+        previous = None
+    if usage is None:
+        return previous or ContextSample(session, model, message_id, None, None)
     if not isinstance(usage, dict):
         return None
-    # Official statusline formula uses current input, including both cache
-    # components. Output tokens are not part of that reading.
-    values = (usage.get('input_tokens'), usage.get('cache_creation_input_tokens', 0),
-              usage.get('cache_read_input_tokens', 0))
+    # Streaming usage fields are cumulative for a single model message.
+    # Replace supplied components instead of adding a delta to previous usage.
+    prior = previous.input_counts if previous else None
+    if 'input_tokens' not in usage and prior is None:
+        return previous or ContextSample(session, model, message_id, None, None)
+    values = tuple(usage.get(key, old) for key, old in zip(_INPUT_FIELDS, prior or (0, 0, 0)))
     if not all(_count(value) for value in values):
         return None
-    return ContextSample(session, model, message_id, sum(values), None)
+    if previous and previous.used and not any(usage.get(key) for key in _INPUT_FIELDS):
+        return previous
+    # Keep the identity even when the count is missing so a matching
+    # controller summary can supply the first actual reading.
+    return ContextSample(session, model, message_id, sum(values) or None, None, input_counts=values)
+
+
+def capture_delta(data, message_id, previous):
+    """Accept only the active root stream's cumulative usage update."""
+    event = data.get('event')
+    if (not previous or previous.window is not None or not message_id or previous.message_id != message_id
+            or previous.session != data.get('session_id') or data.get('parent_tool_use_id')
+            or data.get('isReplay') or data.get('error')
+            or not isinstance(event, dict) or event.get('type') != 'message_delta'
+            or not isinstance(event.get('usage'), dict)):
+        return previous
+    for frame in (data, event):
+        if frame.get('message_id', message_id) != message_id or frame.get('model', previous.model) != previous.model:
+            return previous
+    message = {'id': message_id, 'model': previous.model, 'usage': event.get('usage')}
+    return capture_sample({'session_id': previous.session}, message, previous) or previous

@@ -345,6 +345,10 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           for(const [usedTokens,windowTokens] of [[1,0],[-1,200],[201,200],['10',200],[2.2,200]]){
             active.contextUsage={usedTokens,windowTokens};update();assert.equal(meter.hidden,true);
           }
+          active.contextUsage={usedTokens:3271,windowTokens:1000000};update();
+          assert.equal($('context-percent').textContent,'1% 미만');
+          assert.equal($('context-remaining').textContent,'99% 초과 남음');
+          assert.equal($('context-count').textContent,'3,271 / 1,000,000 토큰');
           active.contextUsage={usedTokens:92000,windowTokens:200000,percent:99};
           for(let i=0;i<500;i++)update();
           assert.equal(meter.hidden,false);assert.equal($('context-percent').textContent,'46%');
@@ -359,6 +363,30 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal(meter.hidden,true);assert.equal($('context-panel').hidden,true);
           active.kind='work';active.contextUsage=null;update();
           assert.equal(meter.hidden,true);assert.deepEqual(calls,[]);
+        })()""")
+
+    def test_unknown_meter_offers_only_manual_check_and_rejects_stale_clicks(self):
+        self.run_case(r"""(async()=>{
+          let sends=0;
+          canRequestContextUsage=()=>true;requestContextUsage=()=>sends++;
+          const update=WorkspaceProductivityActions.update, check=$('context-check'), meter=$('context-meter');
+          active.lastRunId='one';active.contextUsage={usedTokens:0,windowTokens:1000000};
+          for(let i=0;i<500;i++)update();
+          assert.equal(sends,0);assert.equal(meter.hidden,true);assert.equal(check.hidden,false);
+          assert.equal($('context-control').hidden,false);
+          pendingSelection='B';check.onclick();update();assert.equal(check.hidden,true);pendingSelection=null;
+          update();active.lastRunId='two';check.onclick();assert.equal(sends,0);
+          update();check.onclick();assert.equal(sends,1);
+          active.contextUsage={usedTokens:16700,windowTokens:220000};update();
+          assert.equal(check.hidden,true);assert.equal(meter.hidden,false);
+          assert.equal($('context-percent').textContent,'8%');
+          check.onclick();assert.equal(sends,1);
+          active.contextUsage={usedTokens:95,windowTokens:100};update();
+          assert.equal($('context-control').dataset.level,'high');
+          active.contextUsage=null;active.id='B';update();
+          assert.equal($('context-control').dataset.level,'normal');assert.equal(check.hidden,false);
+          active.kind='chat';update();
+          assert.equal($('context-control').hidden,true);assert.equal(check.hidden,true);
         })()""")
 
     def test_meter_shows_rounded_command_totals_without_polling(self):
