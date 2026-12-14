@@ -16,7 +16,7 @@ $exe=Join-Path $out 'ClickTrace.Live.exe'
 $args=@('/nologo','/target:winexe','/main:TraceNativeLive','/platform:x64','/optimize+','/codepage:65001',('/out:'+$exe),('/win32manifest:'+(Join-Path $repo 'deploy\CompanyWorkspace.Standalone.manifest')),
 '/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Web.Extensions.dll',
 ('/reference:'+(Join-Path $sdk 'Microsoft.Web.WebView2.Core.dll')),('/reference:'+(Join-Path $sdk 'Microsoft.Web.WebView2.WinForms.dll')),
-('/resource:'+(Join-Path $repo 'deploy\fonts\NotoSansKR-Regular.ttf.gz')+',Workspace.NotoSansKR.Regular.ttf.gz'),('/resource:'+(Join-Path $repo 'deploy\fonts\NotoSansKR-SemiBold.ttf.gz')+',Workspace.NotoSansKR.SemiBold.ttf.gz'),
+('/resource:'+(Join-Path $repo 'deploy\fonts\NotoSansKR-Medium.ttf.gz')+',Workspace.NotoSansKR.Medium.ttf.gz'),('/resource:'+(Join-Path $repo 'deploy\fonts\NotoSansKR-SemiBold.ttf.gz')+',Workspace.NotoSansKR.SemiBold.ttf.gz'),
 $hostSource,(Join-Path $PSScriptRoot 'ClickTraceSession.cs'),(Join-Path $PSScriptRoot 'live-test.cs'))
 & $compiler @args
 if($LASTEXITCODE -ne 0){throw 'Live harness compilation failed.'}

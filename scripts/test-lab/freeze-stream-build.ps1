@@ -31,7 +31,10 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'freeze-stream-observer.js') -De
 $resources=[ordered]@{}
 $resourceArgs=@()
 $assembly=$null
-foreach($weight in @('Regular','SemiBold')){
+# The chosen product can be an older bundle that embeds the 400 face.
+$hostSource=Join-Path $product 'deploy/Workspace.Desktop.cs'
+$bodyWeight=if(Select-String -Quiet -LiteralPath $hostSource -SimpleMatch 'Workspace.NotoSansKR.Medium.ttf.gz'){'Medium'}else{'Regular'}
+foreach($weight in @($bodyWeight,'SemiBold')){
     $resourceName="Workspace.NotoSansKR.$weight.ttf.gz"
     $resource=Join-Path $product "deploy\fonts\NotoSansKR-$weight.ttf.gz"
     $resourceSource=$resource

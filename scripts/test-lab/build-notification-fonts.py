@@ -53,7 +53,7 @@ def build():
         raise ValueError('Expected Noto Sans KR with all modern Hangul syllables.')
     outputs = {'OFL.txt': LICENSE.read_bytes()}
     fonts = []
-    for name, weight in (('Regular', 400), ('SemiBold', 600)):
+    for name, weight in (('Regular', 400), ('Medium', 500), ('SemiBold', 600)):
         font = instantiateVariableFont(TTFont(io.BytesIO(source_data), recalcTimestamp=False),
             {'wght': weight}, inplace=True, updateFontNames=True)
         font.flavor = None

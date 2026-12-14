@@ -22,7 +22,7 @@ $arguments = @('/nologo','/target:exe','/main:InitialWebFocusTests','/platform:x
     '/reference:System.Windows.Forms.dll','/reference:System.Web.Extensions.dll',
     ('/reference:' + (Join-Path $SdkDirectory 'Microsoft.Web.WebView2.Core.dll')),
     ('/reference:' + (Join-Path $SdkDirectory 'Microsoft.Web.WebView2.WinForms.dll')),
-    ('/resource:' + (Join-Path $repoRoot 'deploy\fonts\NotoSansKR-Regular.ttf.gz') + ',Workspace.NotoSansKR.Regular.ttf.gz'),
+    ('/resource:' + (Join-Path $repoRoot 'deploy\fonts\NotoSansKR-Medium.ttf.gz') + ',Workspace.NotoSansKR.Medium.ttf.gz'),
     ('/resource:' + (Join-Path $repoRoot 'deploy\fonts\NotoSansKR-SemiBold.ttf.gz') + ',Workspace.NotoSansKR.SemiBold.ttf.gz'),
     $hostSource, $testSource)
 $compileOutput = & $compiler @arguments 2>&1

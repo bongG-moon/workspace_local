@@ -42,8 +42,8 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "a49ea1d5d0d58625e27984c8a0222231cd0751dc903599ef9a5d013fd3c14996",
-      "size": 2993
+      "sha256": "ea770982b069f750670cb0602b5f003d92b5c46901f20a5a314e763f6128e80e",
+      "size": 3253
     },
     {
       "path": "company-agent-plugin/resources/onboarding-course.json",
@@ -87,8 +87,8 @@
     },
     {
       "path": "deploy/New-WorkspaceDesktop.ps1",
-      "sha256": "116922cb7e914325bd2bae3a2d226e31c5b9dbbb25b79c584ff18f01d48c6b87",
-      "size": 4371
+      "sha256": "3a23d2ad47b83523346ff442afcd0be671c8f2371be727b006ccf4e3d9ede002",
+      "size": 4368
     },
     {
       "path": "deploy/New-WorkspaceInstaller.ps1",
@@ -127,8 +127,8 @@
     },
     {
       "path": "deploy/Workspace.Desktop.cs",
-      "sha256": "4d76374731bc6003ecaa9d5c8bc887ece97c687f1fc53a2765b06f31618a4f73",
-      "size": 97003
+      "sha256": "6c7d418c63de62b5050fe93d415fb4f95a86cc9450045b3316ff79c2ff467170",
+      "size": 97316
     },
     {
       "path": "deploy/Workspace.InstallerSupport.cs",
@@ -144,6 +144,11 @@
       "path": "deploy/Workspace.Version.ps1",
       "sha256": "c53b6aac7a51d9a19ab8412e4f7062bcf44d5fbcffd7299bb6c996d9b4ddfc68",
       "size": 5446
+    },
+    {
+      "path": "deploy/fonts/NotoSansKR-Medium.ttf.gz",
+      "sha256": "6f9ef8976c68f0791df1709b0d578b3573781cff260cb59f98424c6a4d732a78",
+      "size": 3037260
     },
     {
       "path": "deploy/fonts/NotoSansKR-Regular.ttf.gz",
@@ -162,23 +167,23 @@
     },
     {
       "path": "deploy/fonts/README.md",
-      "sha256": "897aa21add972014d80d11dea6dc524030fc26fcf77b8ad63ff7e95113d1a695",
-      "size": 1830
+      "sha256": "0acae23cc212c96e375266607d44f3a881626cec831a2ef4def17b26da233a41",
+      "size": 2049
     },
     {
       "path": "deploy/fonts/SOURCE.json",
-      "sha256": "e39aa31e8272600c01fdbd745b77c062dd314f3d784dba31b179540bbd3996f6",
-      "size": 1829
+      "sha256": "8ce2af48f2e7053a5b937afa9cdb0627401c43e13bc1b5f2064a54341c98a11f",
+      "size": 2254
     },
     {
       "path": "deploy/workspace-previous-notes.json",
-      "sha256": "1fa8ab909e6483b40a1ba72f41427a96bac6441df4e9acfd68b41b25e07ed87a",
-      "size": 477
+      "sha256": "db71887f625160967464da7310539060008a9bbb4a12d2265018e3ed2811cc4d",
+      "size": 549
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "2c46dbf5aed5611daa3679d5f2f93980afd1833f66ed87a5ff40f564bd8a0b8f",
-      "size": 125065
+      "sha256": "b3d3852299b203d117d4d19ec0f30a1c96ce8c24d9e005bc0ea61ef8541a8361",
+      "size": 125243
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -392,8 +397,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.52.md",
-      "sha256": "d28be960e86c4f0f855937cab363cc639500e66d69d38e90afab3e7a597d2ba4",
-      "size": 3562
+      "sha256": "f75f97adc089068f3735474ca9a1e4af0a09b88ea31004eb4cf126a1525a5a93",
+      "size": 3739
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1552,8 +1557,8 @@
     },
     {
       "path": "local_app/native_fonts/README.md",
-      "sha256": "e9638368da4d9848eec80b9bc732776f0bb87cfbc7c99fe072e657e80f4f4877",
-      "size": 1180
+      "sha256": "9b8b206b0f75835a1b515b93de87d949599b793cf947e7c79b84c588d3e8981d",
+      "size": 1174
     },
     {
       "path": "local_app/native_fonts/SOURCE.json",
@@ -2307,8 +2312,8 @@
     },
     {
       "path": "scripts/test-lab/build-notification-fonts.py",
-      "sha256": "637dce1c7cb9dd92e87f7441c8073699665cbdfd5ce4020dd6939958cdfb1b70",
-      "size": 5078
+      "sha256": "c2ffd286a8fa86fc9a6660c9712d7e170212e3b77bb7452b0347edcec90e2325",
+      "size": 5095
     },
     {
       "path": "scripts/test-lab/build-update-fonts.py",
@@ -2552,8 +2557,8 @@
     },
     {
       "path": "scripts/test-lab/click-diagnostic-r9/live-test.ps1",
-      "sha256": "d68cac2260aab6fcf972896d18ce2c79ad272f247da44e25bf9728ed546851d0",
-      "size": 2769
+      "sha256": "a41409bee17a150f758731473fa836ca8f7186e822583d4cda6e9855871b856e",
+      "size": 2767
     },
     {
       "path": "scripts/test-lab/click-diagnostic-r9/native-selftest.cpp",
@@ -2637,8 +2642,8 @@
     },
     {
       "path": "scripts/test-lab/freeze-stream-build.ps1",
-      "sha256": "9cacf16b2ad98638aca525b3afe9413fbdaf8a821152efa93bd6d5921c44e66e",
-      "size": 4919
+      "sha256": "663d7e19f80dc9339897571c3569da83e01005b0d94416f6b5d7327492ab0e82",
+      "size": 5189
     },
     {
       "path": "scripts/test-lab/freeze-stream-host.cs",
@@ -2722,8 +2727,8 @@
     },
     {
       "path": "scripts/test-lab/input-compatibility-trial/startup-check.ps1",
-      "sha256": "eb232dc84d0268b51c46600ded93877d4bc4f1f82df1a1a9ac8ad9df0cce1ee8",
-      "size": 2679
+      "sha256": "f4bf5dcd9216617935fd18ff759ce3a0e3271e5c8b2d8c524e4cf01df80e185f",
+      "size": 2824
     },
     {
       "path": "scripts/test-lab/input-compatibility-trial/test_prepare.py",
@@ -2772,8 +2777,8 @@
     },
     {
       "path": "scripts/test-lab/product-short-click-native.ps1",
-      "sha256": "e75000960a530403254e68195afb717518578b4d99ced880c36a483f8d2df690",
-      "size": 3236
+      "sha256": "a4fe704632803c13a2d75e4eff75f9e1421f36b0337a505ece5d9b6d4a5c6e73",
+      "size": 3234
     },
     {
       "path": "scripts/test-lab/product-short-click-native.py",
@@ -2887,13 +2892,13 @@
     },
     {
       "path": "scripts/test-lab/test-initial-web-focus.ps1",
-      "sha256": "a017f373ffacb1d1f1fa2fe1d7d5665f34a97765e0f94450cf4dea855294b373",
-      "size": 3056
+      "sha256": "64f3ef51567d2ff05f0183e7956865e9efd8384e21abdbdd172f607c74c6df41",
+      "size": 3054
     },
     {
       "path": "scripts/test-lab/test-notification-card.cs",
-      "sha256": "92e804a963cae82e702d5e44b57fa0adae7de17092c19212742da6283b6b2262",
-      "size": 50540
+      "sha256": "04b9cbd5589ce178542470d231dbfac5f23a869db858f03124774333f6264382",
+      "size": 52655
     },
     {
       "path": "scripts/test-lab/test-notification-card.ps1",

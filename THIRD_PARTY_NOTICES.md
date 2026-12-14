@@ -2,12 +2,13 @@
 
 ## Noto Sans KR
 
-Company Workspace includes **Noto Sans KR**, distributed under the **SIL Open Font License 1.1**, in two forms:
+Company Workspace includes **Noto Sans KR**, distributed under the **SIL Open Font License 1.1**.
 
 - The app web UI uses a variable WOFF font with all 11,172 modern Hangul syllables. Its license is [local_app/web/fonts/OFL.txt](local_app/web/fonts/OFL.txt); source and hashes are recorded in [SOURCE.json](local_app/web/fonts/SOURCE.json).
+- The desktop host embeds static Medium and SemiBold faces for notifications and exit dialogs. See the [license](deploy/fonts/OFL.txt) and [font metadata](deploy/fonts/SOURCE.json). Fixed update labels use [separate subsets](local_app/native_fonts/SOURCE.json) with the [same license](local_app/native_fonts/OFL.txt).
 - The offline Company Agent user guide embeds a smaller character subset. Its license is [scripts/assets/manual-font/OFL.txt](scripts/assets/manual-font/OFL.txt), with [source/build notes](scripts/assets/manual-font/README.md) and [recorded metadata](scripts/assets/manual-font/manifest.json). The generated guide retains the license.
 
-The font is served locally or embedded in the guide. It is not installed into Windows, and these assets do not require a Google Fonts request.
+All forms are bundled locally. They require no Windows font installation or Google Fonts request.
 
 ## Python as an external prerequisite
 

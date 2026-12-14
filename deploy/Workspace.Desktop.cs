@@ -351,13 +351,13 @@ internal sealed class WorkspaceExitDialog : Form
         ShowInTaskbar = true; MinimizeBox = MaximizeBox = false; KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         DoubleBuffered = true;
-        var brand = LabelAt("AX Workspace", 28, 24, 365, 25, 12, false, muted);
+        var brand = LabelAt("AX Workspace", 28, 24, 365, 25, 13, false, muted);
         brand.MouseDown += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0x00A1, new IntPtr(2), IntPtr.Zero); } };
         LabelAt(confirm ? "앱을 완전히 종료할까요?" : "아직 종료하지 못했어요", 28, 66, 404, 36, 21, true, primary);
         string body = confirm ? "작성 중인 초안을 저장한 뒤\n진행 중인 작업과 연결을 종료합니다." : message;
-        var details = LabelAt(body, 28, 114, 404, confirm ? 58 : 100, 14, false, secondary);
+        var details = LabelAt(body, 28, 114, 404, confirm ? 58 : 100, 15, false, secondary);
         details.AutoEllipsis = !confirm;
-        if (confirm) LabelAt("저장된 대화와 파일은 유지됩니다.\n앱이 꺼져 있는 동안 예약은 실행되지 않습니다.", 28, 179, 404, 43, 12, false, muted);
+        if (confirm) LabelAt("저장된 대화와 파일은 유지됩니다.\n앱이 꺼져 있는 동안 예약은 실행되지 않습니다.", 28, 179, 404, 43, 13, false, muted);
         var close = new ExitButton(false, surface, outline, muted, accent) { Text = "×", AccessibleName = "닫기", TabIndex = 2, TabStop = false };
         close.SetBounds(S(399), S(16), S(40), S(36)); close.Borderless = true; close.Font = CreateFont(21, false);
         close.Click += delegate { Close(); }; Controls.Add(close);
@@ -1286,7 +1286,7 @@ internal sealed class WorkspaceNotificationFonts : IDisposable
 {
     private const int MaximumFontBytes = 32 * 1024 * 1024;
     private static readonly Lazy<WorkspaceNotificationFonts> Cache = new Lazy<WorkspaceNotificationFonts>(Create);
-    private readonly Face regular, semibold;
+    private readonly Face medium, semibold;
     private readonly FontFamily fallback;
     private bool disposed;
 
@@ -1298,7 +1298,7 @@ internal sealed class WorkspaceNotificationFonts : IDisposable
     }
     private WorkspaceNotificationFonts()
     {
-        regular = Load("Workspace.NotoSansKR.Regular.ttf.gz");
+        medium = Load("Workspace.NotoSansKR.Medium.ttf.gz");
         semibold = Load("Workspace.NotoSansKR.SemiBold.ttf.gz");
         try { fallback = new FontFamily("Malgun Gothic"); }
         catch
@@ -1316,12 +1316,12 @@ internal sealed class WorkspaceNotificationFonts : IDisposable
     internal static Font CreateFont(float pixels, bool emphasized)
     {
         var fonts = Cache.Value;
-        var face = emphasized ? fonts.semibold : fonts.regular;
+        var face = emphasized ? fonts.semibold : fonts.medium;
         if (!fonts.disposed && face != null)
             return new Font(face.Family, Math.Max(1, pixels), FontStyle.Regular, GraphicsUnit.Pixel);
         return new Font(fonts.fallback, Math.Max(1, pixels), emphasized ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
     }
-    internal static bool EmbeddedAvailable { get { return Cache.Value.regular != null && Cache.Value.semibold != null; } }
+    internal static bool EmbeddedAvailable { get { return Cache.Value.medium != null && Cache.Value.semibold != null; } }
 
     private static Face Load(string resource)
     {
@@ -1366,7 +1366,7 @@ internal sealed class WorkspaceNotificationFonts : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        if (regular != null) regular.Dispose();
+        if (medium != null) medium.Dispose();
         if (semibold != null) semibold.Dispose();
         if (fallback != null) fallback.Dispose();
     }
@@ -1614,6 +1614,7 @@ internal sealed class WorkspaceNotificationCard : Form
         SuspendLayout();
         try
         {
+            float previousScale = scale;
             float intended = Math.Max(.25f, dpi / 96f);
             int gap = Math.Max(0, Math.Min((int)Math.Round(16 * intended), Math.Min(area.Width, area.Height) / 12));
             bool hasSummary = summaryLabel.Text.Length > 0;
@@ -1621,14 +1622,19 @@ internal sealed class WorkspaceNotificationCard : Form
             scale = Math.Max(.01f, Math.Min(intended, Math.Min((area.Width - gap * 2) / 340f, (area.Height - gap * 2) / cardHeight)));
             ClientSize = new Size(Math.Min(area.Width, Px(340)), Math.Min(area.Height, Px(cardHeight)));
             Location = new Point(Math.Max(area.Left, area.Right - Width - gap), Math.Max(area.Top, area.Bottom - Height - gap));
-            var previousFonts = ownedFonts.ToArray(); ownedFonts.Clear();
-            SetFont(statusLabel, 12, false); SetFont(titleLabel, 14, true); SetFont(openButton, 13, true);
-            SetFont(summaryLabel, 12, false);
-            foreach (var font in previousFonts) font.Dispose();
+            // WinForms can keep the original Font when assigned an equal instance.
+            // Reuse it on same-scale display changes so it is never disposed in use.
+            if (ownedFonts.Count == 0 || scale != previousScale)
+            {
+                var previousFonts = ownedFonts.ToArray(); ownedFonts.Clear();
+                SetFont(statusLabel, 13, false); SetFont(titleLabel, 14, true);
+                SetFont(openButton, 13, true); SetFont(summaryLabel, 13, false);
+                foreach (var font in previousFonts) font.Dispose();
+            }
             statusLabel.SetBounds(Px(56), Px(hasSummary ? 12 : 19), Px(232), Px(20));
             titleLabel.SetBounds(Px(56), Px(hasSummary ? 36 : 44), Px(194), Px(26));
             titleLabel.Text = FitTitle(titleLabel.AccessibleName, titleLabel.Font, titleLabel.ClientSize.Width);
-            summaryLabel.SetBounds(Px(56), Px(68), Px(264), Px(36));
+            summaryLabel.SetBounds(Px(56), Px(66), Px(264), Px(40));
             openButton.SetBounds(Px(260), Px(hasSummary ? 35 : 43), Px(64), Px(28));
             closeButton.SetBounds(Px(304), Px(10), Px(20), Px(20));
             openButton.CornerRadius = Px(7); closeButton.CornerRadius = Px(5);

@@ -31,6 +31,17 @@
       "uncompressedSha256": "683e26445df547acaaa1a006d15642a6fdaa54e5013b4df2b6a758bac9b6fe49"
     },
     {
+      "file": "NotoSansKR-Medium.ttf.gz",
+      "weight": 500,
+      "family": "Noto Sans KR Medium",
+      "style": "Regular",
+      "postScriptName": "NotoSansKR-Medium",
+      "bytes": 3037260,
+      "sha256": "6f9ef8976c68f0791df1709b0d578b3573781cff260cb59f98424c6a4d732a78",
+      "uncompressedBytes": 6222432,
+      "uncompressedSha256": "c4cf4c671cefbadc79728b7b7555ef03f519d2360693535ea4e01e71ff7d1077"
+    },
+    {
       "file": "NotoSansKR-SemiBold.ttf.gz",
       "weight": 600,
       "family": "Noto Sans KR SemiBold",

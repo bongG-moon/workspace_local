@@ -13,11 +13,12 @@ foreach($name in @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Win
 }
 $exe=Join-Path $out 'InputTrial.StartupCheck.exe'
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$bodyWeight=if(Select-String -Quiet -LiteralPath $hostSource -SimpleMatch 'Workspace.NotoSansKR.Medium.ttf.gz'){'Medium'}else{'Regular'}
 $arguments=@('/nologo','/target:winexe','/main:InputTrialStartupCheck','/platform:x64','/optimize+','/codepage:65001',('/out:'+$exe),
   ('/win32manifest:'+(Join-Path $stageRoot 'deploy\CompanyWorkspace.Standalone.manifest')),
   '/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Web.Extensions.dll',
   ('/reference:'+(Join-Path $sdk 'Microsoft.Web.WebView2.Core.dll')),('/reference:'+(Join-Path $sdk 'Microsoft.Web.WebView2.WinForms.dll')),
-  ('/resource:'+(Join-Path $stageRoot 'deploy\fonts\NotoSansKR-Regular.ttf.gz')+',Workspace.NotoSansKR.Regular.ttf.gz'),
+  ('/resource:'+(Join-Path $stageRoot "deploy\fonts\NotoSansKR-$bodyWeight.ttf.gz")+",Workspace.NotoSansKR.$bodyWeight.ttf.gz"),
   ('/resource:'+(Join-Path $stageRoot 'deploy\fonts\NotoSansKR-SemiBold.ttf.gz')+',Workspace.NotoSansKR.SemiBold.ttf.gz'),
   $hostSource,(Join-Path $PSScriptRoot 'startup-check.cs'))
 & $compiler @arguments

@@ -16,7 +16,7 @@ $exe=Join-Path $out 'Product.ShortClick.Native.exe'
 $compilerArgs=@('/nologo','/target:winexe','/main:ProductShortClickNative','/platform:x64','/optimize+','/codepage:65001',('/out:'+$exe),('/win32manifest:'+(Join-Path $repo 'deploy\CompanyWorkspace.Standalone.manifest')),
 '/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Web.Extensions.dll',
 ('/reference:'+(Join-Path $sdk 'Microsoft.Web.WebView2.Core.dll')),('/reference:'+(Join-Path $sdk 'Microsoft.Web.WebView2.WinForms.dll')),
-('/resource:'+(Join-Path $repo 'deploy\fonts\NotoSansKR-Regular.ttf.gz')+',Workspace.NotoSansKR.Regular.ttf.gz'),
+('/resource:'+(Join-Path $repo 'deploy\fonts\NotoSansKR-Medium.ttf.gz')+',Workspace.NotoSansKR.Medium.ttf.gz'),
 ('/resource:'+(Join-Path $repo 'deploy\fonts\NotoSansKR-SemiBold.ttf.gz')+',Workspace.NotoSansKR.SemiBold.ttf.gz'),$hostSource,$source)
 & $compiler @compilerArgs
 if($LASTEXITCODE -ne 0){throw 'Product input harness compilation failed.'}

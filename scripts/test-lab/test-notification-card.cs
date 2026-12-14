@@ -182,16 +182,50 @@ internal static class TestNotificationCard
         var flags = BindingFlags.Static | BindingFlags.NonPublic;
         Check((bool)type.GetProperty("EmbeddedAvailable", flags).GetValue(null, null), "Private fonts fell back to installed fonts");
         var create = type.GetMethod("CreateFont", flags);
-        using (var regular = (Font)create.Invoke(null, new object[] { 20f, false }))
+        using (var medium = (Font)create.Invoke(null, new object[] { 20f, false }))
         using (var semibold = (Font)create.Invoke(null, new object[] { 20f, true }))
         {
-            Check(regular.FontFamily.Name.StartsWith("Noto Sans KR", StringComparison.Ordinal)
+            Check(medium.FontFamily.Name.StartsWith("Noto Sans KR", StringComparison.Ordinal)
                 && semibold.FontFamily.Name.StartsWith("Noto Sans KR", StringComparison.Ordinal), "Unexpected private font families");
-            Check(regular.Style == FontStyle.Regular && semibold.Style == FontStyle.Regular, "Emphasis must use real 600 face, not synthesized bold");
-            Check(regular.Unit == GraphicsUnit.Pixel && semibold.Unit == GraphicsUnit.Pixel, "Font size does not follow manual DPI layout");
-            long normalInk = Ink(regular), emphasizedInk = Ink(semibold);
-            Check(normalInk > 0 && emphasizedInk > normalInk * 1.03, "Regular and semibold faces render the same weight");
+            Check(medium.Style == FontStyle.Regular && semibold.Style == FontStyle.Regular, "Emphasis must use real 600 face, not synthesized bold");
+            Check(medium.Unit == GraphicsUnit.Pixel && semibold.Unit == GraphicsUnit.Pixel, "Font size does not follow manual DPI layout");
+            long normalInk = Ink(medium), emphasizedInk = Ink(semibold);
+            Check(normalInk > 0 && emphasizedInk > normalInk * 1.03, "Medium and semibold faces render the same weight");
         }
+    }
+    private static void RepeatMonitorLayout()
+    {
+        // Reuse one card across display/settings changes, including a second
+        // layout at the very same DPI. WinForms may retain an equal Font.
+        foreach (string kind in new[] { "completed", "attention" })
+            using (var card = Card(kind))
+                foreach (uint dpi in new uint[] { 96, 120, 144, 192, 96 })
+                    foreach (int left in new[] { 0, 0, 1920, -1920, 0 })
+                    {
+                        var area = new Rectangle(left, 0, 1920, 1040);
+                        Arrange(card, area, dpi);
+                        int gap = (int)Math.Round(16 * dpi / 96f);
+                        Check(card.Right == area.Right - gap && card.Bottom == area.Bottom - gap,
+                            "Card lost its monitor-relative inset");
+                        CompactLayout(card, dpi);
+                        foreach (Control child in card.Controls)
+                            Check(child.Font.GetHeight(96) > 0, "Relayout left an unusable font");
+                    }
+    }
+    private static void ExitTypography(Form dialog, float scale)
+    {
+        var sizes = new[] { 13, 21, 15, 13 }; // Brand, title, body and note.
+        int index = 0;
+        foreach (Control label in dialog.Controls)
+        {
+            if (!(label is Label)) continue;
+            Check(index < sizes.Length && Math.Abs(label.Font.Size - sizes[index] * scale) < .01f,
+                "Exit dialog typography changed: " + label.Text);
+            Check(label.Font.GetHeight(96) * label.Text.Split('\n').Length <= label.Height,
+                "Exit dialog text exceeds its bounds: " + label.Text);
+            index++;
+        }
+        Check(index == sizes.Length, "Missing exit dialog labels");
     }
     private static void NativeFrame(Form card)
     {
@@ -230,7 +264,7 @@ internal static class TestNotificationCard
         var status = (Label)cardType.GetField("statusLabel", Private).GetValue(card);
         var title = (Label)cardType.GetField("titleLabel", Private).GetValue(card);
         var action = (Button)cardType.GetField("openButton", Private).GetValue(card);
-        Check(Math.Abs(status.Font.Size - 12 * scale) < .01f && Math.Abs(title.Font.Size - 14 * scale) < .01f
+        Check(Math.Abs(status.Font.Size - 13 * scale) < .01f && Math.Abs(title.Font.Size - 14 * scale) < .01f
             && Math.Abs(action.Font.Size - 13 * scale) < .01f, "Typography hierarchy or DPI sizing changed");
         using (var graphics = Graphics.FromHwnd(IntPtr.Zero))
         {
@@ -246,7 +280,8 @@ internal static class TestNotificationCard
         if (hasSummary)
         {
             Check(summary.Top > title.Bottom, "Request summary must be bounded below the task title");
-            Check(summary.Height <= 36 * scale + 1 && Math.Abs(summary.Font.Size - 12 * scale) < .01f,
+            Check(summary.Top == Math.Round(66 * scale) && summary.Height == Math.Round(40 * scale)
+                && Math.Abs(summary.Font.Size - 13 * scale) < .01f && 2 * summary.Font.GetHeight(96) <= summary.Height,
                 "Request summary must retain compact two-line sizing");
             bool dark = (bool)cardType.GetField("darkAppearance", Private).GetValue(card);
             Check(SystemInformation.HighContrast || summary.ForeColor == (dark ? Color.FromArgb(203, 208, 224) : Color.FromArgb(75, 81, 98)),
@@ -591,7 +626,7 @@ internal static class TestNotificationCard
             }
             var assembly = Assembly.LoadFrom(Path.GetFullPath(args[0]));
             cardType = assembly.GetType("WorkspaceNotificationCard", true);
-            FontResource(assembly, "Workspace.NotoSansKR.Regular.ttf.gz", 400);
+            FontResource(assembly, "Workspace.NotoSansKR.Medium.ttf.gz", 500);
             FontResource(assembly, "Workspace.NotoSansKR.SemiBold.ttf.gz", 600);
             completed = Delegate.CreateDelegate(typeof(Action<,>).MakeGenericType(cardType, typeof(bool)),
                 typeof(TestNotificationCard).GetMethod("Completed", BindingFlags.Static | BindingFlags.NonPublic));
@@ -609,6 +644,8 @@ internal static class TestNotificationCard
             continueForeground = Array.IndexOf(args, "--continue-foreground") >= 0;
             if (args.Length > 2 && (args[2] == "--live" || args[2] == "--baseline")) return LiveMain(args[2] == "--baseline");
             PrivateFonts(assembly);
+            RepeatMonitorLayout();
+            Console.WriteLine("PASS: repeated FHD card layout across left/right screen coordinates and 4 DPIs.");
             RecoveryLayout(assembly);
             string output = Path.GetFullPath(args[1]); Directory.CreateDirectory(output);
             var exitType = assembly.GetType("WorkspaceExitDialog", true);
@@ -618,6 +655,7 @@ internal static class TestNotificationCard
                         using (var dialog = (Form)Activator.CreateInstance(exitType, Private, null,
                             new object[] { true, theme, "", parent, dpi / 96f }, null))
                         {
+                            ExitTypography(dialog, dpi / 96f);
                             GrayscaleText(dialog);
                             Render(dialog, Path.Combine(output, "tray-exit-" + theme + "-" + dpi + ".png"));
                         }
@@ -781,7 +819,7 @@ internal static class TestNotificationCard
             GC.KeepAlive(ownProcess); ownProcess.Dispose();
             Check(gdiBefore > 0 && userBefore > 0 && gdiAfter > 0 && userAfter > 0, "Native handle measurements unavailable");
             Check(gdiAfter <= gdiBefore + 8 && userAfter <= userBefore + 3, "Native handles grew across dispose cycles");
-            Console.WriteLine("PASS: input validation; full Hangul private fonts (actual 400/600 weights and different rendered weight); 3 compact card kinds and request/fallback/long summaries x 4 DPIs; grayscale antialiased text without colored fringes; dark-gray bounded summary below title; negative/short work areas; uniform 10-DIP region without legacy shadow or native non-client frame; non-activation styles; accessible open/close exactly once; 64 dispose cycles.");
+            Console.WriteLine("PASS: input validation; full Hangul private fonts (actual 500/600 weights and different rendered weight); 3 compact card kinds and request/fallback/long summaries x 4 DPIs; grayscale antialiased text without colored fringes; dark-gray bounded summary below title; negative/short work areas; uniform 10-DIP region without legacy shadow or native non-client frame; non-activation styles; accessible open/close exactly once; 64 dispose cycles.");
             Console.WriteLine("GDI {0}->{1}; USER {2}->{3}. Rendered cards: {4}", gdiBefore, gdiAfter, userBefore, userAfter, output);
             Console.WriteLine("PASS: initial dark cards; 3 dark card kinds x 4 DPIs; palette round-trip without timer/font recreation; high-contrast precedence.");
             Console.WriteLine("PASS: 3 background terminal states x light/dark x 4 DPIs; full status/description/accessibility; empty summary layout; original and background open/dismiss exactly once; mixed normal/background resource cycles.");

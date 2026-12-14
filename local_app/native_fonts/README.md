@@ -2,7 +2,7 @@
 
 These two 11 KB static TrueType subsets contain only the fixed Korean update
 messages and AX Workspace label from `local_app/update_progress.py`. They come
-from the verified Noto Sans KR Regular (400) and SemiBold (600) notification
+from the verified Noto Sans KR Regular (400) and SemiBold (600) static
 fonts in `deploy/fonts`. User-provided titles or other dynamic content must not
 be rendered with these limited subsets.
 
