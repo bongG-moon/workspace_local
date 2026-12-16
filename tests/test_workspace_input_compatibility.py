@@ -182,10 +182,87 @@ class InputCompatibilityTests(unittest.TestCase):
         self.assertFalse(result['restartRequired'])
         with self.assertRaises(ValueError):
             choice.configure({'enabled': True}, HOST)
-        self.assertEqual({'enabled': False}, json.loads(choice.path.read_text('utf-8')))
+        self.assertEqual({'enabled': False, 'mode': 'off'}, json.loads(choice.path.read_text('utf-8')))
+
+    def test_legacy_off_recovery_only_migrates_on_verified_application(self):
+        path = self.preference.path
+        path.write_text('{"enabled":false}', encoding='utf-8')
+        current = InputCompatibility(self.root, environment={})
+        self.assertEqual('legacy-off', current.snapshot(HOST)['mode'])
+        self.assertFalse(current.startup_enabled)
+        self.assertFalse(current.snapshot(HOST)['restartRequired'])
+        self.assertTrue(current.recovery_enabled())
+        for applied in (False, None, 1, 'true'):
+            self.assertFalse(current.mark_recovered(applied))
+            self.assertEqual('{"enabled":false}', path.read_text('utf-8'))
+        self.assertTrue(current.mark_recovered(True))
+        self.assertFalse(current.mark_recovered(True))
+        self.assertFalse(path.exists())
+        self.assertFalse(current.startup_enabled)  # immutable startup evidence
+        self.assertEqual('auto', current.snapshot({**HOST, 'applied': True})['mode'])
+        self.assertFalse(current.snapshot({**HOST, 'applied': True})['restartRequired'])
+        restarted = InputCompatibility(self.root, environment={})
+        self.assertTrue(restarted.startup_enabled and restarted.startup_automatic)
+
+    def test_pinned_off_and_explicit_override_survive_all_recovery_attempts(self):
+        for mode in ('on', 'off', 'auto'):
+            with self.subTest(mode=mode):
+                value = self.preference.configure({'mode': mode}, HOST)
+                self.assertEqual(mode, value['mode'])
+                self.assertEqual(mode=='auto', value['automatic'])
+                self.assertEqual(mode!='off', value['enabled'])
+                current = InputCompatibility(self.root, environment={})
+                self.assertEqual(mode!='off', current.recovery_enabled())
+                self.assertFalse(current.mark_recovered(True))
+                self.assertEqual(mode, current.snapshot(HOST)['mode'])
+        for raw in ('0', '1'):
+            path = self.preference.path
+            path.write_text('{"enabled":false}', encoding='utf-8')
+            current = InputCompatibility(self.root, environment={'AX_WORKSPACE_INPUT_COMPATIBILITY': raw})
+            self.assertEqual(raw=='1', current.recovery_enabled())
+            self.assertFalse(current.mark_recovered(True))
+            self.assertEqual('{"enabled":false}', path.read_text('utf-8'))
+
+    def test_late_recovery_ack_must_not_replace_intervening_setting(self):
+        for payload in ({'mode': 'off'}, {'mode': 'on'}, {'mode': 'auto'}, {'enabled': False}):
+            with self.subTest(payload=payload):
+                path = self.preference.path
+                path.write_text('{"enabled":false}', encoding='utf-8')
+                current = InputCompatibility(self.root, environment={})
+                self.assertTrue(current.recovery_enabled())
+                saved = current.configure(payload, HOST)
+                self.assertFalse(current.mark_recovered(True))
+                restarted = InputCompatibility(self.root, environment={})
+                self.assertEqual(saved['mode'], restarted.snapshot(HOST)['mode'])
+        path.write_text('{"enabled":false}', encoding='utf-8')
+        current = InputCompatibility(self.root, environment={})
+        InputCompatibility(self.root, environment={}).configure({'enabled': False}, HOST)
+        self.assertFalse(current.mark_recovered(True))
+        self.assertFalse(InputCompatibility(self.root, environment={}).recovery_enabled())
+
+    def test_recovery_respects_damaged_settings_and_failed_write(self):
+        path = self.preference.path
+        path.write_text('{"enabled":false,"mode":"auto"}', encoding='utf-8')
+        current = InputCompatibility(self.root, environment={})
+        self.assertIsNone(current.snapshot(HOST)['mode'])
+        self.assertFalse(current.recovery_enabled())
+        self.assertFalse(current.mark_recovered(True))
+        self.assertTrue(current.snapshot(HOST)['warning'])
+        path.write_text('{"enabled":false}', encoding='utf-8')
+        current = InputCompatibility(self.root, environment={})
+        with patch.object(Path, 'unlink', side_effect=OSError('SECRET_PATH')):
+            with self.assertRaises(OSError) as failure:
+                current.mark_recovered(True)
+        self.assertNotIn('SECRET_PATH', str(failure.exception))
+        self.assertEqual('legacy-off', current.snapshot(HOST)['mode'])
+        self.assertEqual('{"enabled":false}', path.read_text('utf-8'))
+        with self.assertRaises(ValueError):
+            current.configure({'mode': 'auto'}, {**HOST, 'profileVerified': False})
 
     def test_exact_boolean_and_fields_are_required(self):
         for payload in (None, [], {}, {'enabled': True, 'extra': 1}, {'enabled': 1},
+                        {'mode': 'legacy-off'}, {'mode': 'off', 'enabled': False}, {'mode': 0},
+                        {'mode': 'other'}, {'mode': []}, {'mode': None}, {'mode': 'auto', 'x': 1},
                         {'enabled': 0}, {'enabled': 'true'}, {'enabled': None}):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 self.preference.configure(payload, HOST)
@@ -325,6 +402,12 @@ class InputCompatibilityTests(unittest.TestCase):
             self.assertEqual(400, status)
             self.assertNotIn('PRIVATE_PATH', json.dumps(failure))
             self.assertTrue(request(route)[1]['enabled'])
+            self.assertEqual(200, request(route, {'mode': 'off'})[0])
+            self.assertFalse(app.input_compatibility.recovery_enabled())
+            self.assertEqual('auto', request(route, {'mode': 'auto'})[1]['mode'])
+            self.assertTrue(app.input_compatibility.recovery_enabled())
+            self.assertFalse(app.input_compatibility.path.exists())
+            self.assertEqual(before, item)
             # No desktop/browser-only state must still permit explicit recovery.
             app._desktop_window = None
             self.assertFalse(request(route)[1]['available'])

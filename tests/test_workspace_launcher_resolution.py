@@ -43,9 +43,9 @@ class LauncherResolutionTests(unittest.TestCase):
             if native:
                 native_executable.parent.mkdir(parents=True)
                 native_executable.touch()
-            npm_shim = root / 'npm' / 'claude.ps1'
+            npm_shim = root / 'AppData/Roaming/npm/claude.ps1'
             if npm:
-                npm_shim.parent.mkdir()
+                npm_shim.parent.mkdir(parents=True)
                 npm_shim.write_bytes((SHIM_FIXTURES / 'node.ps1.txt').read_bytes())
             reported_python = root / '바탕 화면 & 실행 경로' / 'python.exe'
             if unicode_python:
@@ -92,6 +92,7 @@ function Start-Process {
         shellValid=($env:COMPANY_WORKSPACE_SHELL -and (Test-Path -LiteralPath $env:COMPANY_WORKSPACE_SHELL -PathType Leaf));
         nativeSelected=($env:COMPANY_WORKSPACE_CLAUDE_ENTRY -eq NATIVE_FILE);
         nativeCandidate=$env:COMPANY_WORKSPACE_CLAUDE_NATIVE_CANDIDATE;
+        npmCandidate=$env:COMPANY_WORKSPACE_CLAUDE_NPM_PS1;
         npmSelected=($env:COMPANY_WORKSPACE_CLAUDE_ENTRY -eq NPM_FILE);
         path=$env:PATH;
         explicit=$env:COMPANY_AGENT_CLAUDE;
@@ -130,6 +131,7 @@ function Start-Process {
                 env['PATH'] = str(npm_shim.parent) + os.pathsep + env['PATH']
             env.update(COMPANY_AGENT_CLAUDE='explicit-fixture-wrapper' if explicit else '',
                        COMPANY_WORKSPACE_CLAUDE_NATIVE_CANDIDATE='stale-candidate',
+                       COMPANY_WORKSPACE_CLAUDE_NPM_PS1='stale-candidate',
                        COMPANY_WORKSPACE_CLAUDE_UNAVAILABLE='1',
                        COMPANY_WORKSPACE_CLAUDE_ENTRY='stale-entry', COMPANY_WORKSPACE_CLAUDE_PROFILE='1',
                        COMPANY_WORKSPACE_CLAUDE_DEFINITION_HASH='stale-hash', COMPANY_WORKSPACE_SHELL='stale-shell',
@@ -150,6 +152,8 @@ function Start-Process {
             self.assertEqual(env.get('PATH'), value.pop('path'))
             if value['nativeCandidate']:
                 self.assertEqual(str(native_executable), value['nativeCandidate'])
+            if value['npmCandidate']:
+                self.assertEqual(str(npm_shim), value['npmCandidate'])
             if unicode_python:
                 expected_python = reported_python.with_name('pythonw.exe') if windowless else reported_python
                 self.assertEqual(str(expected_python), value['python'])
@@ -245,11 +249,13 @@ function Start-Process {
                             native=True, npm=True)
         self.assertTrue(value['npmSelected'])
         self.assertFalse(value['nativeCandidate'])
+        self.assertFalse(value['npmCandidate'])
 
     def test_npm_only_uses_the_existing_entry(self):
         value = self.launch('', npm=True)
         self.assertTrue(value['npmSelected'])
         self.assertFalse(value['nativeCandidate'])
+        self.assertTrue(value['npmCandidate'])
 
     def test_hidden_cp949_launcher_preserves_unicode_python_probe_path(self):
         self.launch("throw 'Automatic discovery should not run'", explicit=True, unicode_python=True)

@@ -108,9 +108,11 @@ class WorkspaceTray:
     calls stop() only once the server has actually finished. start() reports
     whether the icon was added, while available reflects later shell recovery.
     """
-    def __init__(self, instance_key, on_open, on_exit, icon_path=None, *, native_factory=None):
+    def __init__(self, instance_key, on_open, on_exit, icon_path=None, *, native_factory=None, on_recover=None):
         self._key = hashlib.sha256(str(instance_key).encode('utf-8')).hexdigest()[:32]
         self._callbacks = {'open': on_open, 'exit': on_exit}
+        if on_recover is not None:
+            self._callbacks['recover'] = on_recover
         self.icon_path = Path(icon_path) if icon_path is not None else Path(__file__).parent / 'web/app-icon.ico'
         self._factory = native_factory or _WindowsTray
         self._supported = os.name == 'nt' or native_factory is not None
@@ -246,7 +248,7 @@ class WorkspaceTray:
         with self._lock:
             if action not in self._callbacks or action in self._pending or self._stopping.is_set():
                 return
-            if 'exit' in self._pending:
+            if 'exit' in self._pending or 'recover' in self._pending:
                 return
             self._pending.add(action)
         def invoke():
@@ -299,7 +301,7 @@ class _WindowsTray:
     NOTIFICATION = 0x8003
     TIMER = 1
     ICON_ID = 1
-    OPEN, EXIT = 100, 101
+    OPEN, EXIT, RECOVER = 100, 101, 102
 
     def __init__(self, owner):
         from ctypes import wintypes as wt
@@ -549,7 +551,9 @@ class _WindowsTray:
             self.user.AppendMenuW(menu, 1, 0, self.owner._text())
             self.user.AppendMenuW(menu, 0x800, 0, None)
             with self.owner._lock:
-                closing = 'exit' in self.owner._pending
+                closing = bool(self.owner._pending & {'exit', 'recover'})
+            if 'recover' in self.owner._callbacks:
+                self.user.AppendMenuW(menu, 1 if closing else 0, self.RECOVER, '화면 입력 복구')
             self.user.AppendMenuW(menu, 1 if closing else 0, self.EXIT, '완전 종료')
             self.user.SetForegroundWindow(self.hwnd)
             command = self.user.TrackPopupMenu(menu, 0x100 | 2, point.x, point.y, 0, self.hwnd, None)
@@ -557,6 +561,8 @@ class _WindowsTray:
             self._notify(3)
             if command == self.OPEN:
                 self.owner._dispatch('open')
+            elif command == self.RECOVER:
+                self.owner._dispatch('recover')
             elif command == self.EXIT:
                 self.owner._dispatch('exit')
         finally:

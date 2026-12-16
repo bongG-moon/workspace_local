@@ -48,6 +48,8 @@ def track_display_event(item, kind, data):
         item['_displayError'] = str(data.get('message') or '')[:10000]
         if data.get('diagnostic'):
             item['_displayFailure'] = {'code': data.get('code'), 'diagnostic': data['diagnostic']}
+        elif data.get('code') in ('resume_session_not_found', 'cli_authentication'):
+            item['_displayFailure'] = {'code': data['code']}
         else:
             item.pop('_displayFailure', None)
         item.pop('_displayStatusLabel', None)

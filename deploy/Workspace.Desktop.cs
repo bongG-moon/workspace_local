@@ -591,7 +591,7 @@ internal sealed class DesktopWindow : Form
     private readonly bool background;
     private readonly bool adminApiBridge;
     // The parent sends the resolved app preference; diagnostics retain explicit modes.
-    private readonly bool hostInputProcessing;
+    private bool hostInputProcessing;
     private bool hostInputProcessingApplied;
     private bool userDataFolderVerified;
     // File/catalog reads and large uploads may take seconds. Keep a bounded
@@ -894,70 +894,7 @@ internal sealed class DesktopWindow : Form
             else await view.EnsureCoreWebView2Async(environment);
             if (exiting) return;
             stage = "view_configuration";
-            var core = view.CoreWebView2;
-            view.ZoomFactorChanged += delegate { PublishZoomFeedback(true); };
-            ApplyAppearance();
-            core.Settings.IsStatusBarEnabled = false;
-            core.Settings.AreDevToolsEnabled = false;
-            core.Settings.AreHostObjectsAllowed = false;
-            core.Settings.IsWebMessageEnabled = false;
-            core.Settings.IsBuiltInErrorPageEnabled = false;
-            core.Settings.IsPasswordAutosaveEnabled = false;
-            core.Settings.IsGeneralAutofillEnabled = false;
-            // Keep editing/IME/Tab/Shift+Tab shortcuts in the page; suppress
-            // browser-specific refresh/devtools/navigation accelerators.
-            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-            core.PermissionRequested += delegate(object sender, CoreWebView2PermissionRequestedEventArgs e)
-            { e.State = CoreWebView2PermissionState.Deny; };
-            core.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs e)
-            { if (!SameOrigin(e.Uri) || new Uri(e.Uri).AbsolutePath != "/") e.Cancel = true; };
-            core.FrameNavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs e)
-            { if (!SameOrigin(e.Uri) && e.Uri != "about:blank" && e.Uri != "about:srcdoc") e.Cancel = true; };
-            core.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e)
-            {
-                e.Handled = true;
-                Uri target;
-                if (TryManualTarget(home, e.Uri, e.IsUserInitiated, out target))
-                {
-                    OpenManual(target);
-                    return;
-                }
-                if (e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out target) &&
-                    (target.Scheme == "https" || target.Scheme == "http") && target.UserInfo == "" &&
-                    !target.IsLoopback && !SameOrigin(e.Uri))
-                {
-                    try { Process.Start(new ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true }); }
-                    catch { DesktopProgram.Emit(new { type = "external_link_failed" }); }
-                }
-            };
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested += async delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e)
-            {
-                var uri = e.Request.Uri;
-                if (!SameOrigin(uri) && !uri.StartsWith("data:", StringComparison.Ordinal) &&
-                    !uri.StartsWith("blob:" + home.GetLeftPart(UriPartial.Authority) + "/", StringComparison.Ordinal) &&
-                    uri != "about:blank" && uri != "about:srcdoc")
-                    e.Response = environment.CreateWebResourceResponse(null, 403, "Blocked", "");
-                else if (adminApiBridge && SameOrigin(uri) && new Uri(uri).AbsolutePath.StartsWith("/api/", StringComparison.Ordinal))
-                {
-                    var deferral = e.GetDeferral();
-                    try { await ProxyApi(environment, e); }
-                    catch { /* Closing the owned view can invalidate its response. */ }
-                    finally { try { deferral.Complete(); } catch { } }
-                }
-            };
-            core.DownloadStarting += Download;
-            core.ProcessFailed += delegate { DesktopProgram.Emit(new { type = "process_failed" }); ShowRecovery(); };
-            core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e)
-            {
-                if (!e.IsSuccess) { DesktopProgram.Emit(new { type = "navigation_failed", code = (int)e.WebErrorStatus }); ShowRecovery(); return; }
-                if (recovery != null) { Controls.Remove(recovery); recovery.Dispose(); recovery = null; }
-                view.BringToFront();
-                webNavigationReady = true;
-                QueueInitialWebFocus();
-                PublishZoomFeedback(false);
-                DesktopProgram.Emit(new { type = "loaded" });
-            };
+            ConfigureView(view, environment);
             // Ready is deliberately BEFORE navigation completes: Python starts
             // serving HTTP after the host is initialized. No startup deadlock.
             if (!started)
@@ -970,7 +907,7 @@ internal sealed class DesktopWindow : Form
                 started = true;
             }
             stage = "navigation";
-            core.Navigate(home.AbsoluteUri);
+            view.CoreWebView2.Navigate(home.AbsoluteUri);
         }
         catch (WebView2RuntimeNotFoundException)
         { DesktopProgram.Emit(new { type = "error", code = 46, stage = stage }); if (!started) Exit(); else ShowRecovery(); }
@@ -1325,6 +1262,275 @@ internal sealed class DesktopWindow : Form
             shutdownRequested = nativeConfirmed && reason == null, confirmationReason = reason });
     }
 
+    private void ConfigureView(WebView2 page, CoreWebView2Environment environment)
+    {
+        var core = page.CoreWebView2;
+        page.ZoomFactorChanged += delegate { if (page == view) PublishZoomFeedback(true); };
+        ApplyAppearance();
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsWebMessageEnabled = false;
+        core.Settings.IsBuiltInErrorPageEnabled = false;
+        core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        // Keep editing/IME/Tab/Shift+Tab shortcuts in the page; suppress
+        // browser-specific refresh/devtools/navigation accelerators.
+        core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        core.PermissionRequested += delegate(object sender, CoreWebView2PermissionRequestedEventArgs e)
+        { e.State = CoreWebView2PermissionState.Deny; };
+        core.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs e)
+        { if (!SameOrigin(e.Uri) || new Uri(e.Uri).AbsolutePath != "/") e.Cancel = true; };
+        core.FrameNavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs e)
+        { if (!SameOrigin(e.Uri) && e.Uri != "about:blank" && e.Uri != "about:srcdoc") e.Cancel = true; };
+        core.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e)
+        {
+            e.Handled = true;
+            Uri target;
+            if (TryManualTarget(home, e.Uri, e.IsUserInitiated, out target))
+            {
+                OpenManual(target);
+                return;
+            }
+            if (e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out target) &&
+                (target.Scheme == "https" || target.Scheme == "http") && target.UserInfo == "" &&
+                !target.IsLoopback && !SameOrigin(e.Uri))
+            {
+                try { Process.Start(new ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true }); }
+                catch { DesktopProgram.Emit(new { type = "external_link_failed" }); }
+            }
+        };
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += async delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            var uri = e.Request.Uri;
+            if (!SameOrigin(uri) && !uri.StartsWith("data:", StringComparison.Ordinal) &&
+                !uri.StartsWith("blob:" + home.GetLeftPart(UriPartial.Authority) + "/", StringComparison.Ordinal) &&
+                uri != "about:blank" && uri != "about:srcdoc")
+                e.Response = environment.CreateWebResourceResponse(null, 403, "Blocked", "");
+            else if (adminApiBridge && SameOrigin(uri) && new Uri(uri).AbsolutePath.StartsWith("/api/", StringComparison.Ordinal))
+            {
+                var deferral = e.GetDeferral();
+                try { await ProxyApi(environment, e); }
+                catch { /* Closing the owned view can invalidate its response. */ }
+                finally { try { deferral.Complete(); } catch { } }
+            }
+        };
+        core.DownloadStarting += Download;
+        core.ProcessFailed += delegate { if (page != view) return; DesktopProgram.Emit(new { type = "process_failed" }); ShowRecovery(); };
+        core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e)
+        {
+            if (page != view) return;
+            if (!e.IsSuccess) { DesktopProgram.Emit(new { type = "navigation_failed", code = (int)e.WebErrorStatus }); ShowRecovery(); return; }
+            if (recovery != null) { Controls.Remove(recovery); recovery.Dispose(); recovery = null; }
+            view.BringToFront();
+            webNavigationReady = true;
+            QueueInitialWebFocus();
+            PublishZoomFeedback(false);
+            DesktopProgram.Emit(new { type = "loaded" });
+        };
+    }
+
+    // A short observation window is armed only while "new task" is open.
+    // Count completed, stationary presses in our foreground client. Neither
+    // keystrokes nor pointer positions are logged. Never replay an input.
+    private int watchGeneration;
+    private bool replacingInput, automaticReported;
+    private long stalledAt;
+
+    private bool IsAppPage(WebView2 page)
+    {
+        if (page == null || page.IsDisposed || page.CoreWebView2 == null) return false;
+        Uri source;
+        string url = page.CoreWebView2.Source;
+        return Uri.TryCreate(url, UriKind.Absolute, out source) && SameOrigin(url) && source.AbsolutePath == "/";
+    }
+
+    private async Task<string> InputScript(WebView2 page, string method)
+    {
+        if (!IsAppPage(page) || exiting) return null;
+        var task = page.CoreWebView2.ExecuteScriptAsync(
+            "globalThis.WorkspaceInputRecovery && globalThis.WorkspaceInputRecovery." + method);
+        if (await Task.WhenAny(task, Task.Delay(1600)) != task) return null;
+        return await task;
+    }
+
+    private bool Watching(WebView2 page, int ticket)
+    {
+        return !exiting && !initializing && !replacingInput && !automaticReported &&
+            recovery == null && ticket == watchGeneration && page == view && Visible &&
+            WindowState != FormWindowState.Minimized && GetForegroundWindow() == Handle;
+    }
+
+    private async void WatchDialog(int id)
+    {
+        var page = view;
+        bool armed = Watching(page, watchGeneration) && webNavigationReady;
+        DesktopProgram.Emit(new { type = "ack", id = id, ok = true, watching = armed });
+        if (!armed) return;
+        int ticket = ++watchGeneration;
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            string last = await InputScript(page, "signal()");
+            int missed = 0, elapsed = 0, checkAt = 1500;
+            bool pressed = false, idle = false;
+            Point origin = Point.Empty;
+            while (clock.ElapsedMilliseconds < 30000 && last != null && Regex.IsMatch(last, "^[0-9]+$"))
+            {
+                await Task.Delay(25);
+                if (!Watching(page, ticket)) return;
+                bool left = GetAsyncKeyState(1) < 0;
+                if (!left && !pressed)
+                {
+                    idle = true;
+                    // Stop promptly when the dialog closes without a mouse action.
+                    if (clock.ElapsedMilliseconds >= checkAt)
+                    {
+                        string current = await InputScript(page, "signal()");
+                        if (current != last) missed = 0;
+                        last = current;
+                        checkAt = (int)clock.ElapsedMilliseconds + 1500;
+                    }
+                    continue;
+                }
+                if (!idle || GetAsyncKeyState(2) < 0 || GetAsyncKeyState(4) < 0)
+                { pressed = false; idle = false; missed = 0; continue; }
+                Point point = page.PointToClient(Cursor.Position);
+                if (!page.ClientRectangle.Contains(point)) { pressed = false; idle = false; missed = 0; continue; }
+                if (!pressed) { origin = point; elapsed = (int)clock.ElapsedMilliseconds; pressed = true; }
+                if (Math.Abs(origin.X - point.X) >= 4 || Math.Abs(origin.Y - point.Y) >= 4 ||
+                    clock.ElapsedMilliseconds - elapsed > 600) { pressed = false; idle = false; missed = 0; continue; }
+                if (left) continue;
+                pressed = false;
+                await Task.Delay(350);
+                if (!Watching(page, ticket)) return;
+                string next = await InputScript(page, "signal()");
+                if (next == last) missed++; else missed = 0;
+                last = next;
+                if (missed < 2) continue;
+                await Task.Delay(700);
+                if (!Watching(page, ticket) || GetAsyncKeyState(1) < 0 ||
+                    await InputScript(page, "signal()") != last || !Watching(page, ticket)) return;
+                automaticReported = true;
+                stalledAt = Stopwatch.GetTimestamp();
+                stalledSignal = last;
+                DesktopProgram.Emit(new { type = "input_stalled" });
+                return;
+            }
+        }
+        catch { /* An unavailable page never authorizes automatic recovery. */ }
+    }
+
+    private string stalledSignal;
+    private async Task<string> DraftProof(WebView2 page, bool save, Stopwatch clock)
+    {
+        if (await InputScript(page, save ? "begin(true)" : "begin(false)") != "true") return null;
+        while (clock.ElapsedMilliseconds < 16500)
+        {
+            string proof = await InputScript(page, "proof()");
+            if (proof != "\"pending\"")
+                return proof != null && Regex.IsMatch(proof, "^\"[a-f0-9]{64}\"$") ? proof : null;
+            await Task.Delay(100);
+        }
+        return null;
+    }
+
+    private async void RecoverInput(Dictionary<string, object> input, int id)
+    {
+        object requested, auto;
+        if (replacingInput || exiting || initializing || recovery != null || !webNavigationReady ||
+            !input.TryGetValue("hostInputProcessing", out requested) || !(requested is bool) ||
+            !input.TryGetValue("automatic", out auto) || !(auto is bool))
+        {
+            DesktopProgram.Emit(new { type = "ack", id = id, ok = true, replaced = false });
+            return;
+        }
+        replacingInput = true;
+        ++watchGeneration;
+        WebView2 old = view, candidate = null;
+        bool replaced = false;
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            if (!IsAppPage(old) || !userDataFolderVerified) return;
+            if ((bool)auto && (!automaticReported || GetForegroundWindow() != Handle ||
+                Stopwatch.GetTimestamp() - stalledAt > Stopwatch.Frequency * 3 ||
+                await InputScript(old, "signal()") != stalledSignal)) return;
+            if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0 || GetAsyncKeyState(4) < 0) return;
+            var environment = old.CoreWebView2.Environment;
+            if (!SameUserDataFolder(profile, environment.UserDataFolder) || runtimeVersion != environment.BrowserVersionString) return;
+            // Keep the original document alive until the new controller has
+            // loaded the same session, drafts, stashes and attachment references.
+            old.Enabled = false;
+            string before = await DraftProof(old, true, clock);
+            if (before == null || exiting || old != view) return;
+            candidate = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor,
+                AllowExternalDrop = true, Enabled = false };
+            Controls.Add(candidate);
+            candidate.SendToBack();
+            var options = environment.CreateCoreWebView2ControllerOptions();
+            options.AllowHostInputProcessing = (bool)requested;
+            if (options.AllowHostInputProcessing != (bool)requested) return;
+            var create = candidate.EnsureCoreWebView2Async(environment, options);
+            if (await Task.WhenAny(create, Task.Delay(6000)) != create) return;
+            await create;
+            if (exiting || clock.ElapsedMilliseconds > 15000) return;
+            ConfigureView(candidate, environment);
+            candidate.ZoomFactor = old.ZoomFactor;
+            var core = candidate.CoreWebView2;
+            if (!SameUserDataFolder(profile, core.Environment.UserDataFolder)) return;
+            var loaded = new TaskCompletionSource<bool>();
+            EventHandler<CoreWebView2NavigationCompletedEventArgs> done = (sender, e) => loaded.TrySetResult(e.IsSuccess);
+            core.NavigationCompleted += done;
+            core.Navigate(home.AbsoluteUri);
+            if (await Task.WhenAny(loaded.Task, Task.Delay(Math.Max(1, 16500 - (int)clock.ElapsedMilliseconds))) != loaded.Task) return;
+            core.NavigationCompleted -= done;
+            if (!await loaded.Task) return;
+            while (await InputScript(candidate, "available()") != "true")
+            {
+                if (exiting || clock.ElapsedMilliseconds >= 16000) return;
+                await Task.Delay(120);
+            }
+            if (await DraftProof(candidate, false, clock) != before || await InputScript(old, "proof()") != before ||
+                exiting || old != view || recovery != null || clock.ElapsedMilliseconds > 20000) return;
+            if (((bool)auto && GetForegroundWindow() != Handle) || GetAsyncKeyState(1) < 0 ||
+                GetAsyncKeyState(2) < 0 || GetAsyncKeyState(4) < 0) return;
+            candidate.Enabled = true;
+            candidate.BringToFront();
+            view = candidate;
+            candidate = null;
+            hostInputProcessing = hostInputProcessingApplied = (bool)requested;
+            replaced = true;
+            Controls.Remove(old);
+            old.Dispose();
+            if (!(bool)auto) ActivateWindow();
+            else { initialWebFocusPending = true; QueueInitialWebFocus(); }
+            PublishZoomFeedback(false);
+            await InputScript(view, "complete()");
+        }
+        catch { /* Transaction rejected: leave the original window in place. */ }
+        finally
+        {
+            try
+            {
+                if (candidate != null) { Controls.Remove(candidate); candidate.Dispose(); }
+                if (!replaced && !exiting && old != null && !old.IsDisposed)
+                {
+                    old.Enabled = true;
+                    old.BringToFront();
+                    if (GetForegroundWindow() == Handle) old.Focus();
+                }
+            }
+            catch { }
+            replacingInput = false;
+            DesktopProgram.Emit(new { type = "ack", id = id, ok = true, replaced = replaced,
+                pid = Process.GetCurrentProcess().Id, hostInputProcessing = hostInputProcessingApplied,
+                runtime = runtimeVersion, userDataFolderVerified = userDataFolderVerified,
+                inputEnvironment = WorkspaceInputEnvironment.Snapshot(runtimeVersion) });
+        }
+    }
+
     private void ReadCommands()
     {
         try
@@ -1338,6 +1544,8 @@ internal sealed class DesktopWindow : Form
                 BeginInvoke((Action)delegate
                 {
                     if (command == "close") { Exit(); return; }
+                    if (command == "watch_input") { WatchDialog(id); return; }
+                    if (command == "recover_input") { RecoverInput(input, id); return; }
                     if (command == "notify") { Notify(input, id); return; }
                     if (command == "confirm_shutdown") { ConfirmShutdown(input, id); return; }
                     if (command == "shutdown_after_confirmation") { ConfirmShutdown(input, id, true); return; }

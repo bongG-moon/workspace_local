@@ -14,6 +14,11 @@ globalThis.WorkspaceErrorHelp = (() => {
     cli_initialize:'Claude의 첫 연결 응답을 확인하지 못했어요.',
     cli_protocol:'Claude의 연결 응답 형식을 읽지 못했어요.'
   };
+  function connectionCause(code) {
+    if(code==='resume_session_not_found')return 'missing_session';
+    if(code==='cli_authentication'||code==='authentication_failed')return 'auth';
+    return null;
+  }
   const stages = {launcher_profile:'실행기 프로필',profile_restore:'프로필 불러오기',command_resolution:'명령 찾기',
     function_restore:'함수 확인',process_start:'프로세스 시작',version:'버전 확인',help:'실행 옵션 확인',
     initialize:'첫 연결 응답',protocol:'응답 형식 확인'};
@@ -28,7 +33,7 @@ globalThis.WorkspaceErrorHelp = (() => {
       const updated=parts.some((part,i)=>part==='updates'&&parts[i+1]==='versions');
       lines.push('실행 위치  '+(updated?'업데이트 버전 폴더':parts.includes('workspace-runtime')?'설치 실행 폴더':'별도 실행 폴더'));
     }
-    if(Object.hasOwn(launchReasons,d.category))lines.push('진단  '+d.category);
+    if(Object.hasOwn(launchReasons,d.category)||connectionCause(d.category))lines.push('진단  '+d.category);
     if(Object.hasOwn(stages,d.stage))lines.push('단계  '+stages[d.stage]+' ('+d.stage+')');
     if(/^\d{1,2}\.\d{1,3}(?:\.\d{1,6}){0,2}$/.test(d.shellVersion))lines.push('PowerShell '+d.shellVersion);
     if(['Function','Application','ExternalScript','Alias','Unknown'].includes(d.commandType))lines.push('명령 유형  '+d.commandType);
@@ -45,6 +50,16 @@ globalThis.WorkspaceErrorHelp = (() => {
   const entries = {
     not_found: ['Claude Code를 찾지 못했어요', '앱이 현재 실행 환경에서 Claude 명령을 찾지 못했어요.', ['Claude Code가 설치되지 않았거나 앱의 실행 경로에서 보이지 않을 수 있어요.', '터미널과 앱의 실행 계정이나 환경이 다를 수 있어요.'], ['Windows 시작 메뉴에서 PowerShell을 열고 claude --version을 입력해 실행되는지 확인하세요.', '명령을 찾지 못하면 회사의 Claude Code 설치 안내를 따르거나 담당자에게 문의하세요.', '터미널에서는 되는데 앱에서만 안 되면 앱의 설정에서 완전히 종료한 뒤 같은 Windows 계정으로 다시 열어 보세요.']],
     unsupported: ['Claude 연결 기능을 확인해 주세요', '현재 Claude Code가 앱에 필요한 연결 옵션을 제공하지 않았어요.', ['Claude Code 버전이 오래됐거나 다른 실행 파일을 사용 중일 수 있어요.'], ['Windows 시작 메뉴에서 PowerShell을 열고 claude --version을 입력해 버전을 확인하세요.', '회사에 정해진 업데이트 방법이 있으면 그 안내를 따르세요. 그렇지 않으면 터미널에서 claude를 실행하고 Claude에게 ‘최신 버전으로 업데이트해 줘’라고 요청하세요. 실행 전 제안된 변경을 확인하세요.', 'Claude가 실행되지 않거나 업데이트가 제한되면 회사 담당자에게 업데이트 방법을 문의하세요.', '업데이트가 완료됐는지 확인한 뒤 앱의 설정에서 완전히 종료하고 다시 열어 연결해 보세요.']],
+    missing_chat: ['원래 대화 기록을 찾지 못했어요', 'Claude가 이 대화의 세션 기록을 찾지 못했어요.',
+      ['원래 사용한 Claude 설정 폴더가 바뀌었거나 세션 기록이 이동 또는 삭제됐을 수 있어요.'],
+      ['설정에서 Claude 실행 환경을 열고 원래 쓰던 설정 폴더가 맞는지 확인하세요.',
+       '원래 기록을 찾기 어렵다면 새 대화를 열어 필요한 내용을 복사해 주세요.'],
+      '앱에 저장된 이전 대화는 유지돼요.'],
+    missing_session: ['원래 대화 기록을 찾지 못했어요', 'Claude가 이 업무에 연결된 세션 기록을 찾지 못했어요.',
+      ['원래 사용한 Claude 설정 폴더가 바뀌었거나 세션 기록이 이동 또는 삭제됐을 수 있어요.'],
+      ['설정에서 Claude 실행 환경을 열고 원래 쓰던 설정 폴더가 맞는지 확인하세요.',
+       '원래 기록을 찾기 어렵다면 이 창을 닫고 업무 화면에 ‘기록으로 새 대화’가 표시되는지 확인하세요. 앱에 남은 대화를 정리해 새 대화에서 이어갈 수 있어요.'],
+      '전달할 내용을 확인한 뒤 직접 시작할 수 있어요. 원래 업무 기록은 유지돼요.'],
     auth: ['Claude 인증을 확인해 주세요', 'Claude Code가 인증 실패를 알려왔어요.', ['로그인이 만료됐거나, 앱이 평소 쓰는 터미널과 다른 설정 폴더 또는 실행 파일을 사용하고 있을 수 있어요.'], ['같은 Windows 계정에서 평소 쓰는 PowerShell을 열고 claude를 실행해 간단한 질문에 답변이 나오는지 확인하세요.', '터미널에서 답변이 오면 아래의 ‘실행 환경 자동 확인’을 열고 ‘자동으로 찾기’를 누르세요. 찾은 결과에서 평소 쓰는 환경의 ‘이 환경 사용’을 누르면 새 연결부터 사용해요.', '해결되지 않으면 ‘자동 찾기로 연결되지 않을 때’를 펼쳐 설정하세요. 터미널에서도 인증 오류가 나면 회사의 Claude 로그인 또는 인증 갱신 안내를 따르세요.'], '자동 확인은 실행 여부를 점검해요. 로그인과 모델 권한은 실제 질문을 보낼 때 확인해요.'],
     timeout: ['Claude 연결 준비가 오래 걸려요', 'Claude가 준비 응답을 제시간에 보내지 않았어요.', ['로그인 대기, MCP 연결, 시작 후크 또는 네트워크 지연이 원인일 수 있어요.'], ['같은 Windows 계정에서 PowerShell을 열고 claude를 입력해 정상적으로 시작되는지 확인하세요.', '터미널에서도 오래 걸리면 로그인 안내, 네트워크 및 최근 추가한 MCP 연결을 확인하거나 담당자에게 문의하세요.', '문제를 확인한 뒤 앱의 연결 다시 확인을 누르고 다시 요청하세요.']],
     closed: ['Claude 연결이 종료됐어요', 'Claude 연결이 예상보다 일찍 종료됐어요.', ['인증, 네트워크, CLI 실행 환경이나 보안 프로그램 등 여러 원인이 가능해요.'], ['오류가 나기 전의 안내와 발생 시점을 확인하세요.', '대화와 이번 결과에서 이미 수행된 작업 및 파일 변경을 먼저 확인하세요.', '같은 계정에서 PowerShell을 열고 claude가 정상 실행되는지 확인한 뒤 앱의 연결 다시 확인을 누르세요. 계속되면 오류 내용과 시점을 담당자에게 알려 주세요.']],
@@ -57,6 +72,7 @@ globalThis.WorkspaceErrorHelp = (() => {
   };
   function classify(message, code) {
     const s=String(message||'').toLowerCase(), c=String(code||'').toLowerCase();
+    if(c==='resume_session_not_found')return 'missing_session';
     if(c.startsWith('launch_')&&Object.hasOwn(launchReasons,c.slice(7)))return 'launch';
     if (c==='model_permission' || /\b(?:team|key|token|user)[^\n]{0,200}\bnot allowed[^\n]{0,100}\bmodel\b/.test(s) || /\b(?:no|not have|does not have|do not have)[^\n]{0,40}\b(?:access|permission)[^\n]{0,80}\bmodel\b/.test(s)) return 'model_permission';
     if (c==='model_not_found') return 'model_not_found';
@@ -73,13 +89,17 @@ globalThis.WorkspaceErrorHelp = (() => {
   let current=null;
   const node=id=>document.getElementById(id);
   function update(message, code, owner, diagnostic){
-    const category=diagnostic?.category||String(code||'').replace(/^launch_/,'');
+    // A generic startup diagnostic may accompany a more specific CLI failure.
+    const explicit=String(code||'').replace(/^launch_/,'');
+    const category=connectionCause(explicit)?explicit:diagnostic?.category||explicit;
     const launch=Object.hasOwn(launchReasons,category);
+    const specific=connectionCause(category);
+    const kind=launch?'launch':classify(message,specific?category:code);
     const guide=launch?classify(message):null;
     const startup=diagnostic?.startupProfile;
     const observed=startup?.stage==='launcher_profile'&&['profile_parse','profile_load'].includes(startup.category);
-    const next=message?{kind:launch?'launch':classify(message,code),guide,owner:owner||null,
-      diagnostic:launch?{...diagnostic,category}:observed?{startupProfile:startup}:null}:null;
+    const next=message?{kind,guide,owner:owner||null,
+      diagnostic:(launch||specific&&diagnostic)?{...diagnostic,category}:observed?{startupProfile:startup}:null}:null;
     const dialog=node('error-help-dialog');
     if(dialog?.open && (!next || !current || next.kind!==current.kind || next.owner!==current.owner || diagnosticSummary(next.diagnostic)!==diagnosticSummary(current.diagnostic)))dialog.close();
     current=next;
@@ -87,7 +107,8 @@ globalThis.WorkspaceErrorHelp = (() => {
   function open(show){
     if(!current)return;
     const d=current.diagnostic;
-    const launchCauses={profile_parse:'파일의 문법이나 PowerShell이 문자를 읽는 방식에 따라 시작 설정을 불러오지 못할 수 있어요.',
+    const launchCauses={cli_initialize:'업무에 저장된 대화를 불러오는 과정이나 폴더의 시작 후크, MCP 연결에서 문제가 생겼을 수 있어요.',
+      profile_parse:'파일의 문법이나 PowerShell이 문자를 읽는 방식에 따라 시작 설정을 불러오지 못할 수 있어요.',
       config_root:'설정 폴더를 찾을 수 없어요. ‘자동 찾기로 연결되지 않을 때 → Claude 위치 직접 지정’에서 폴더를 다시 선택하고 ‘점검 후 적용’을 누르세요.',
       profile_load:'시작 설정에서 참조하는 파일이나 명령이 이 환경에서 제공되는지 확인하세요.',
       function_changed:'터미널을 열 때마다 다른 함수가 만들어지거나 서로 다른 프로필을 사용했을 수 있어요.',
@@ -96,10 +117,12 @@ globalThis.WorkspaceErrorHelp = (() => {
       d.category==='command_not_found'?'not_found':d.category==='cli_initialize'&&current.guide==='timeout'?'timeout':null);
     const launchHelp=current.kind==='launch'&&[related?entries[related][0]:'Claude 실행 환경을 확인해 주세요',launchReasons[d.category],
       [d.encodingHint==='utf8_without_bom'?'이 파일은 UTF-8로 읽었을 때 문법 검사를 통과했어요. 평소 사용하는 PowerShell에서 점검해 보세요.':launchCauses[d.category]||'사용 중인 Claude 실행 버전과 연결에 필요한 옵션을 확인해 주세요.'],
-      ['아래의 실행 환경 확인을 열고 ‘자동으로 찾기’를 누르세요. 찾은 환경을 확인한 뒤 적용할 수 있어요.',
+      [d.category==='cli_initialize'?'업무에서 발생했다면 아래의 ‘실행 환경 확인’을 열고 ‘현재 업무 연결 확인’을 눌러 보세요.'
+         :'아래의 실행 환경 확인을 열고 ‘자동으로 찾기’를 누르세요. 찾은 환경을 확인한 뒤 적용할 수 있어요.',
        ...(related?entries[related][3]:[]),
        '도움이 필요하면 진단 요약을 복사해 담당자에게 전달하세요.']];
-    const [title,summary,causes,actions,note]=launchHelp||entries[current.kind], dialog=node('error-help-dialog');
+    const helpKind=current.kind==='missing_session'&&shellControls?.context()?.taskKind==='chat'?'missing_chat':current.kind;
+    const [title,summary,causes,actions,note]=launchHelp||entries[helpKind], dialog=node('error-help-dialog');
     const comparePaths=current.kind==='auth';
     node('error-launch-details').hidden=!d&&!comparePaths;
     node('error-launch-summary').hidden=node('error-launch-copy').hidden=!d;
@@ -118,6 +141,7 @@ globalThis.WorkspaceErrorHelp = (() => {
     shellControls=controls;
     const panel=node('claude-shell-panel'), select=node('claude-shell-choice'), status=node('claude-shell-status');
     const check=node('claude-shell-check'), apply=node('claude-shell-apply'), copy=node('claude-shell-copy');
+    const test=node('claude-shell-test-connection'), testHint=node('claude-shell-test-hint'), testStatus=node('claude-shell-test-status');
     const report=node('claude-shell-diagnostic');
     const reportDetails=node('claude-shell-report'), applyRow=node('claude-shell-apply-row');
     const paths=node('claude-shell-paths');
@@ -129,8 +153,20 @@ globalThis.WorkspaceErrorHelp = (() => {
     const shellNames={default:'앱 기본 환경',windows:'Windows PowerShell 5.1',pwsh:'PowerShell 7'};
     let saved=null, busy=false, dialogGeneration=0, available={}, stopFinding=false;
     const candidateButtons=[];
+    let testRevision=0;
+    function clearTest(){
+      testRevision++;
+      testStatus.textContent='';
+    }
+    function testUnavailable(c){
+      if(c.demo)return '체험 화면에서는 업무 연결을 확인할 수 없어요.';
+      if(c.taskKind!=='work'||!c.taskId)return '업무를 선택하면 연결 준비도 확인할 수 있어요.';
+      if(!c.trusted)return '이 업무의 폴더를 신뢰한 뒤 연결을 확인할 수 있어요.';
+      if(isEdited())return '변경한 환경을 적용한 뒤 업무 연결을 확인하세요.';
+      return '';
+    }
     node('settings-dialog').addEventListener('close',()=>{
-      dialogGeneration++;stopFinding=true;panel.open=false;candidateButtons.length=0;candidates.replaceChildren();candidates.hidden=true;
+      clearTest();dialogGeneration++;stopFinding=true;panel.open=false;candidateButtons.length=0;candidates.replaceChildren();candidates.hidden=true;
       discoveryStatus.textContent='';stopDiscovery.hidden=true;
     });
     const pathValue=input=>input.value.trim().replace(/^"([^"]+)"$/,'$1');
@@ -140,6 +176,9 @@ globalThis.WorkspaceErrorHelp = (() => {
     const lock=()=>{
       select.disabled=busy||!saved;
       discover.disabled=select.disabled;
+      const reason=testUnavailable(controls.context());
+      test.disabled=select.disabled||!!reason;
+      testHint.textContent=reason||'저장한 환경으로 업무 연결을 확인해요. 질문은 보내지 않으며 폴더의 후크와 MCP가 실행될 수 있어요.';
       for(const control of [check,configDir,executable,configPick,executablePick,configClear,executableClear])control.disabled=select.disabled;
       for(const button of candidateButtons)button.disabled=select.disabled;
       configClear.hidden=!configDir.value;
@@ -171,7 +210,7 @@ globalThis.WorkspaceErrorHelp = (() => {
       catch{controls.toast('복사할 수 없어요. 표시된 진단 내용을 선택해 복사하세요.');}
     }
     panel.ontoggle=async()=>{
-      if(!panel.open){stopFinding=true;return;}
+      if(!panel.open){clearTest();stopFinding=true;return;}
       if(busy)return;
       if(controls.context().demo){status.textContent='실행 환경 점검은 실제 앱 연결에서 사용할 수 있어요.';return;}
       const generation=dialogGeneration;
@@ -186,10 +225,52 @@ globalThis.WorkspaceErrorHelp = (() => {
       }catch{if(generation===dialogGeneration){saved=null;status.textContent='설정을 불러올 수 없어요. 이 항목을 닫았다 다시 열어 주세요.';}}
       finally{finish(generation);}
     };
+    // Explicit only. Discovery and the lightweight executable check never start a workspace.
+    test.onclick=async()=>{
+      const ctx={...controls.context()}, generation=dialogGeneration, revision=testRevision;
+      if(busy||!saved||!panel.open||!node('settings-dialog').open||testUnavailable(ctx))return;
+      const currentTest=()=>{
+        const now=controls.context();
+        return revision===testRevision&&generation===dialogGeneration&&panel.open&&node('settings-dialog').open&&
+          now.taskId===ctx.taskId&&now.selectionGeneration===ctx.selectionGeneration&&!testUnavailable(now);
+      };
+      busy=true;lock();showReport(null);status.textContent='';
+      testStatus.textContent='현재 업무의 Claude 연결을 확인하고 있어요…';
+      let fresh=false;
+      try{
+        const result=await controls.api('/api/claude-shell/test-connection',{id:ctx.taskId});
+        if(!currentTest())return;
+        if(result?.ok!==true||typeof result.alreadyConnected!=='boolean'){
+          testStatus.textContent='업무 연결 확인 결과를 받지 못했어요.';
+        }else if(result.alreadyConnected){
+          testStatus.textContent='이 업무는 이미 연결돼 있어요. 기존 연결을 유지하고 새 연결은 검사하지 않았어요.';
+        }else{
+          testStatus.textContent='업무 연결 준비를 확인하고 점검용 연결을 닫았어요. 대화 복원과 로그인, 모델 권한은 질문할 때 최종 확인해요.';
+          fresh=true;
+        }
+      }catch(err){
+        if(!currentTest())return;
+        const explicit=String(err.code||'').replace(/^launch_/,'');
+        const category=connectionCause(explicit)?explicit:err.diagnostic?.category||explicit;
+        const kind=classify(err.message,connectionCause(category)?category:err.code);
+        const reason=Object.hasOwn(launchReasons,category)?launchReasons[category]:null;
+        testStatus.textContent=kind==='missing_session'?'Claude가 원래 세션 기록을 찾지 못했어요. 설정을 닫고 업무 화면에 ‘기록으로 새 대화’가 표시되면 이어갈 수 있어요.'
+          :kind==='auth'?'Claude에서 인증 실패를 알려 왔어요. 평소 쓰던 실행 환경과 로그인 상태를 확인하세요.'
+          :kind==='model_permission'||kind==='model_not_found'?entries[kind][1]
+          :err.code==='stop_cleanup_unverified'?'연결 종료를 확인하지 못했어요. 종료 상태를 먼저 확인하세요.'
+          :reason||(!err.code&&err.httpStatus===400&&err.message)||'업무 연결 준비를 확인하지 못했어요. 현재 업무 상태를 확인하세요.';
+        showReport((connectionCause(category)||reason)?{...err.diagnostic,category}:err.diagnostic);
+        controls.probeFailure?.(err,ctx);
+      }finally{
+        if(!currentTest())testStatus.textContent='';
+        finish(generation);
+      }
+      if(fresh&&currentTest())controls.probeSuccess?.(ctx);
+    };
     async function probe(checkOnly, candidateChoice=null){
       if(busy||!saved||!checkOnly&&candidateChoice===null&&!isEdited())return;
       const generation=dialogGeneration;
-      busy=true;lock();showReport(null);status.textContent='Claude 실행을 확인하고 있어요…';
+      clearTest();busy=true;lock();showReport(null);status.textContent='Claude 실행을 확인하고 있어요…';
       try{
         const result=await controls.api('/api/claude-shell',{choice:candidateChoice||select.value,checkOnly,
           configDir:candidateChoice===null?pathValue(configDir):'',executable:candidateChoice===null?pathValue(executable):''});
@@ -244,7 +325,7 @@ globalThis.WorkspaceErrorHelp = (() => {
       const generation=dialogGeneration;
       const choices=Object.keys(shellNames).filter(choice=>available[choice]===true);
       if(!choices.length){discoveryStatus.textContent='확인할 환경이 없어요. ‘자동 찾기로 연결되지 않을 때’를 펼치세요.';return;}
-      busy=true;stopFinding=false;candidateButtons.length=0;candidates.replaceChildren();candidates.hidden=true;
+      clearTest();busy=true;stopFinding=false;candidateButtons.length=0;candidates.replaceChildren();candidates.hidden=true;
       stopDiscovery.hidden=false;stopDiscovery.disabled=false;lock();showReport(null);status.textContent='';
       let found=0;
       try{
@@ -273,7 +354,7 @@ globalThis.WorkspaceErrorHelp = (() => {
     discover.onclick=discoverShells;
     stopDiscovery.onclick=()=>{stopFinding=true;stopDiscovery.disabled=true;discoveryStatus.textContent='진행 중인 확인을 마치고 중지해요.';};
     function edited(){
-      showReport(null);
+      clearTest();showReport(null);
       status.textContent=isEdited()?'점검 후 적용을 누르면 이후 새 연결에 사용해요.':'현재 사용 중인 설정이에요.';
       lock();
     }

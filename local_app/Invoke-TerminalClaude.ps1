@@ -10,6 +10,13 @@ try {
     $Entry = [string]$args[1]
     $LoadProfiles = $args.Count -gt 2 -and $args[2] -eq '-LoadProfiles'
     $argumentOffset = if ($LoadProfiles) { 3 } else { 2 }
+    if (-not $LoadProfiles -and $args.Count -gt 2 -and $args[2] -ceq '-AxNpmCmd') {
+        # The verified npm CMD can call node by name. Don't search a task
+        # directory implicitly. This setting lives only in this launch tree.
+        if ([IO.Path]::GetExtension($Entry) -ne '.cmd') { throw 'Expected npm CMD' }
+        $env:NoDefaultCurrentDirectoryInExePath = '1'
+        $argumentOffset++
+    }
     $configOverride = $null
     if ($args.Count -gt ($argumentOffset + 1) -and $args[$argumentOffset] -ceq '-AxConfigDir') {
         $configOverride = $args[$argumentOffset + 1]

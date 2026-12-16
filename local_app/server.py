@@ -60,7 +60,7 @@ from .chat_attachments import prepare_chat_content, chat_attachment_policy, vali
 ASSETS = Path(__file__).parent / "web"
 SAFE_FILES = REFERENCE_FILE_TYPES
 MAX_BODY = 256 * 1024
-WORKSPACE_VERSION = "0.23.52"
+WORKSPACE_VERSION = "0.23.53"
 from .execution_mode import EXECUTION_MODE_PROTOCOL
 MANUAL_FILENAME = "WORKSPACE_USER_GUIDE.html"
 STORY_FILENAME = "AX_WORKSPACE_STORY.html"
@@ -211,6 +211,8 @@ class LocalApp:
         self.appearance = Appearance(state)
         self.layout_preferences = LayoutPreferences(state)
         self.input_compatibility = InputCompatibility(state)
+        self._input_recovery_lock = threading.Lock()
+        self._auto_input_attempted = False
         self.extensions = ExtensionHost(state)
         from .extension_tasks import ExtensionTasks
         self.extension_tasks = ExtensionTasks(self)
@@ -280,6 +282,7 @@ class LocalApp:
         self._recovery_handoff_previews = {}
         self._recovery_handoff_cancelled = {}
         self.shell_preference = ShellPreference(state)
+        self._npm_profile_hint = {}
         config_dir = self.shell_preference.config_dir if command is None and not demo else ''
         self.inventory_client = ClaudeInventory(config=config_dir or None)
         if command is None and not demo:
@@ -287,7 +290,7 @@ class LocalApp:
                 paths = self._saved_shell_paths()
                 if self.shell_preference.choice == 'default' and not paths:
                     self.command = resolve_cli()
-                    self.command, self.info = probe_discovered_cli(self.command)
+                    self.command, self.info = probe_discovered_cli(self.command, profile_hint=self._npm_profile_hint)
                 else:
                     self.command, self.info, _ = self._probe_shell(self.shell_preference.choice, **paths)
                     self.inventory_client = ClaudeInventory(config=runtime_context(self.command)['configRoot'])
@@ -1107,7 +1110,12 @@ class LocalApp:
         from . import recovery_handoff
         with self.lock:
             item = self.require_work(sid)
-            return workspace_recovery.status(self, item) | recovery_handoff.availability(self, item)
+            state = workspace_recovery.status(self, item) | recovery_handoff.availability(self, item)
+            if item.get('_missingResumeId') and item['_missingResumeId'] == item.get('sessionId'):
+                state['missingResume'] = True
+                if item.get('_connecting') or item.get('_capacityReservation') or item.get('_observationPending'):
+                    state['pendingCleanup'] = True
+            return state
 
     def preview_recovery_handoff(self, sid, *, refresh=False, request_id=None):
         from . import recovery_handoff
@@ -1265,6 +1273,10 @@ class LocalApp:
     @staticmethod
     def stop_state(item):
         bridge = item.get('bridge')
+        if getattr(bridge, '_probe_only', False) is True and not bridge.cleanup_complete:
+            # Retained for shutdown only. A failed close must never promote a
+            # probe with a silent event sink to a reusable work connection.
+            return 'failed'
         state = getattr(bridge, 'stop_state', None)
         if state == 'stopped' and (item.get('state') == 'stopping'
                 or (item.get('_observationPending') or {}).get('phase') == 'finish'):
@@ -1424,6 +1436,39 @@ class LocalApp:
         window = self._desktop_window
         snapshot = getattr(window, 'input_compatibility_state', None)
         return snapshot() if callable(snapshot) else None
+
+    def input_recovery_identity(self):
+        window = self._desktop_window
+        state = self.input_compatibility_state()
+        if (self.demo or not window or not state.get('ready') or not state.get('profileVerified')
+                or not window.process or self._shutdown_state != 'running'):
+            raise ValueError('실행 중인 전용 앱 창을 확인할 수 없어요.')
+        return {'application': 'company-workspace', 'workspaceVersion': WORKSPACE_VERSION,
+                'demo': False, 'launchId': self.ui_health.launch_id, 'hostPid': window.process.pid}
+
+    def recover_input(self, *, automatic=False):
+        # No lock used by conversation traffic or draft writes may span the
+        # WebView acknowledgement. Recovery never starts or stops a CLI.
+        if not self._input_recovery_lock.acquire(blocking=False):
+            raise ValueError('이미 화면을 복구하고 있어요.')
+        try:
+            with self.operation(upgrade_change=True):
+                identity = self.input_recovery_identity()
+                window = self._desktop_window
+                if automatic:
+                    if self._auto_input_attempted:
+                        raise ValueError('이번 실행에서 이미 자동 복구를 시도했어요.')
+                    self._auto_input_attempted = True
+                target = self.input_compatibility.recovery_enabled()
+                if not window.recover_input(target, identity['hostPid'], automatic=automatic):
+                    raise ValueError('화면을 안전하게 바꿀 수 없어 기존 창을 유지했어요. 입력이나 파일 추가가 끝난 뒤 다시 시도해 주세요.')
+                try:
+                    self.input_compatibility.mark_recovered(target)
+                except (OSError, ValueError):
+                    return {'ok': True, 'applied': target, 'saved': False}
+                return {'ok': True, 'applied': target}
+        finally:
+            self._input_recovery_lock.release()
 
     def input_compatibility_snapshot(self):
         return self.input_compatibility.snapshot(self.input_compatibility_state())
@@ -2672,7 +2717,7 @@ class LocalApp:
                 else:
                     command, info = probe_discovered_cli(command, **options)
             else:
-                command, info = probe_discovered_cli(resolve_cli(), **options)
+                command, info = probe_discovered_cli(resolve_cli(), profile_hint=self._npm_profile_hint, **options)
             diagnostic = {'stage': 'help'}
             if len(command) == 1:
                 diagnostic.update(commandType='Application', loadProfiles=False)
@@ -2704,6 +2749,8 @@ class LocalApp:
                 customizations.lock, customizations.cancel = self.customizations.lock, self.customizations.cancel
                 replacement = inventory, CompletionDiscovery(inventory), customizations
             self.shell_preference.save(choice, config_dir=config_dir, executable=executable)
+            if manual:
+                self._npm_profile_hint.clear()
             if replacement:
                 # Retain the readers/writer for connected tasks only. A released
                 # bridge takes its references with it. Nothing is persisted.
@@ -2718,6 +2765,109 @@ class LocalApp:
             else:
                 self.customizations.command, self.customizations.info = command, info
             self.command, self.info, self.error, self.launch_diagnostic = command, info, None, None
+
+    @staticmethod
+    def _remember_missing_resume(item, code, resume):
+        # Only a refusal for this exact stored conversation can enable recovery.
+        # It is deliberately transient and cannot be asserted by an API client.
+        item.pop('_missingResumeId', None)
+        if (code != 'resume_session_not_found' or item.get('kind', 'work') != 'work'
+                or not resume or resume != item.get('sessionId') or not isinstance(resume, str)):
+            return
+        try:
+            if str(uuid.UUID(resume)) == resume:
+                item['_missingResumeId'] = resume
+        except ValueError:
+            pass
+
+    def check_work_connection(self, sid):
+        '''One explicit, temporary initialize. No prompt, slot eviction or task event replay.'''
+        if not self.reconnect_lock.acquire(blocking=False):
+            raise ValueError('이미 연결을 확인하고 있어요. 잠시 후 다시 시도해 주세요.')
+        try:
+            with self.lock:
+                self._require_running()
+                item = self.require_work(sid)
+                if self.demo:
+                    raise ValueError('화면 체험에서는 실제 업무 연결을 확인할 수 없어요.')
+                self._validate_remembered_trust(item)
+                root = workspace_folder(item)
+                if not item.get('trusted'):
+                    raise ValueError('업무 폴더를 신뢰한 뒤 연결을 확인해 주세요.')
+                self._check_stopping(item)
+                if (item['state'] in {'starting', 'running', 'stopping', 'approval', 'question'}
+                        or any(item.get(k) for k in ('_connecting', '_restarting', '_modelUpdating',
+                            '_permissionUpdating', '_dispatchClaim', '_choiceAnswerClaim', '_capacityReservation',
+                            'requests', 'choice', 'pendingRunId', '_removingFromList'))
+                        or sid in self._handoff_jobs):
+                    raise ValueError('진행 중인 작업이나 연결 변경을 마친 뒤 확인해 주세요.')
+                self._require_cli_ready()
+                self._check_import_context(item)
+                old = item.get('bridge')
+                if old is not None and not old.closed:
+                    if (old.command != self.command or getattr(old, '_workspace_metadata', None)):
+                        raise ValueError('이 업무는 이전 실행 환경에 연결되어 있어요. 업무 연결을 종료한 뒤 확인해 주세요.')
+                    if (old.busy or old.stopping or not old.ready.is_set() or old.initialization_error
+                            or not old.process or old.process.poll() is not None):
+                        raise ValueError('현재 연결 상태를 확인할 수 없어요. 연결 준비가 끝난 뒤 다시 확인해 주세요.')
+                    return {'ok': True, 'alreadyConnected': True}
+                if old is not None and not old.cleanup_complete:
+                    raise BridgeError('stop_cleanup_unverified', '이전 연결의 종료를 먼저 확인해 주세요.', '업무 연결 종료')
+                if (item.get('branch') or {}).get('status') == 'pending':
+                    raise ValueError('아직 시작하지 않은 분기예요. 첫 요청을 마친 뒤 연결을 확인해 주세요.')
+                workspace_recovery.ensure_launch_available(self, item)
+                if not self.connection_capacity_available(item):
+                    raise ValueError('연결이 가득 찼어요. 사용하지 않는 업무 연결을 종료한 뒤 확인해 주세요.')
+                options = self._resume_options(item)
+                resume = options.pop('resume')
+                if options.get('fork_session'):
+                    raise ValueError('분기 준비가 끝난 뒤 확인해 주세요.')
+                if resume:
+                    options['require_resume_identity'] = True
+                # Do not expose this temporary CLI as the user's live connection.
+                # In particular, ignore transcript replays and never grant a tool.
+                probe = ClaudeSession(self.command, self.info, root, lambda *_: None, resume, **options)
+                item['_connectionProbe'] = probe
+                item['_capacityReservation'] = threading.get_ident()
+                item['_connecting'] = True
+            failure = None
+            try:
+                probe.prepare()
+            except BridgeError as exc:
+                failure = exc
+            except (OSError, ValueError, subprocess.SubprocessError):
+                # No raw CLI text, profile data or local paths in a diagnostic.
+                failure = BridgeError('launch_cli_initialize', 'Claude의 첫 연결 응답을 확인하지 못했어요.',
+                                      '실행 환경 확인')
+            finally:
+                try:
+                    stopped = probe.close() is True and probe.cleanup_complete
+                except Exception:
+                    stopped = False
+                with self.lock:
+                    if item.get('_connectionProbe') is probe:
+                        item.pop('_connectionProbe')
+                        item.pop('_capacityReservation', None)
+                        item['_connecting'] = False
+                        if not stopped:
+                            # Retain ownership so a retry or app shutdown can finish cleanup.
+                            probe._probe_only = True
+                            item['bridge'] = probe
+                        if failure:
+                            self._remember_missing_resume(item, failure.code, resume)
+                        elif stopped and not getattr(probe, '_resume_pending', True):
+                            # Some CLIs acknowledge initialize before actually loading history.
+                            item.pop('_missingResumeId', None)
+            with self.lock:
+                self._require_running()
+            if failure:
+                raise failure
+            if not stopped:
+                raise BridgeError('stop_cleanup_unverified', '점검용 연결의 종료를 확인하지 못했어요.',
+                                  '업무 연결 종료')
+            return {'ok': True, 'alreadyConnected': False}
+        finally:
+            self.reconnect_lock.release()
 
     def check_shell(self, data):
         choice, check_only = data.get('choice'), data.get('checkOnly', False)
@@ -2768,7 +2918,9 @@ class LocalApp:
         if not self.reconnect_lock.acquire(blocking=False):
             raise ValueError('연결을 확인하고 있습니다. 잠시 후 결과를 확인해 주세요.')
         try:
-            # Probe only --version/--help. Never stop an active child or replay a request.
+            # A requested reconnect refreshes even recently verified folder evidence.
+            # Never stop an active child or replay a request.
+            self._npm_profile_hint.clear()
             choice = self.shell_preference.choice
             paths = self._saved_shell_paths()
             command, info, _ = self._probe_shell(choice, cancel_event=self.customizations.cancel, **paths)
@@ -3126,7 +3278,15 @@ class LocalApp:
         try:
             # Reader events need the app lock. Never hold it while waiting for
             # initialization, and never create a synthetic conversation turn.
-            bridge.prepare()
+            try:
+                bridge.prepare()
+            except BridgeError as exc:
+                # prepare() can wake the HTTP caller before its reader publishes
+                # the final event. Bind recovery to this owned bridge only.
+                with self.lock:
+                    if self._event_current(sid, bridge):
+                        self._remember_missing_resume(item, exc.code, getattr(bridge, 'resume_id', None))
+                raise
             self._apply_control_baselines(item, bridge)
             self._apply_default_permission(item, bridge)
             # Make the real, prepared state visible if a previously selected
@@ -3877,7 +4037,8 @@ class LocalApp:
                 item["state"] = "error"
                 item["requests"].clear()
                 item.pop('choice', None)
-                if "resumeSessionId" in data:
+                self._remember_missing_resume(item, data.get('code'), data.get('resumeSessionId'))
+                if "resumeSessionId" in data and data.get('code') != 'resume_session_not_found':
                     item["sessionId"] = data["resumeSessionId"]
             terminal = kind in {'result', 'error'} or kind == 'status' and data.get('state') == 'stopped'
             if terminal:
@@ -3925,6 +4086,8 @@ class LocalApp:
                         'model_changed', 'effort_changed', 'status', 'result', 'error'}:
                 data = dict(data, permissionDefaultNotice=item.get('permissionDefaultNotice') or '',
                             permissionPreferenceNotice=item.get('permissionPreferenceNotice') or '')
+            if kind in {'connected', 'conversation_reset', 'result'}:
+                item.pop('_missingResumeId', None)
             track_display_event(item, kind, data)
             item["seq"] += 1
             item["events"].append({"seq": item["seq"], "type": kind, "data": data})
@@ -4183,6 +4346,7 @@ class LocalApp:
                 # A restarted app restores stopped history, not an in-flight execution.
                 item['runStartedAt'] = item['updated']
                 item['_runTimer'] = {'runId': run_id, 'startedAt': item['runStartedAt'], 'monotonic': time.monotonic()}
+                item.pop('_missingResumeId', None)
                 track_display_event(item, 'status', {'state': 'starting'})
                 item.pop('runActivity', None)
                 item['messages'][-1]['runId'] = item['lastRunId']
@@ -4260,6 +4424,8 @@ class LocalApp:
             item = self.get(sid)
             if item.get('_restarting'):
                 raise ValueError('Claude 연결을 재시작하고 있습니다. 끝난 뒤 다시 시도해 주세요.')
+            if item.get('_connectionProbe') is not None:
+                raise ValueError('업무 연결 확인을 마친 뒤 다시 시도해 주세요.')
             if item.get('_stopAdmission'):
                 raise BridgeError('stop_in_progress', '현재 작업을 중지하고 있습니다.', '중지 완료 후 이어서 보내기')
             item.pop('_pendingWorkTitleRun', None)
@@ -4602,6 +4768,15 @@ class LocalApp:
                 issues.append({'code':'title_cleanup_pending'})
             if not self.extensions.close():
                 issues.append({'code': 'extension_cleanup_pending'})
+            # A settings probe owns no user turn. Wake initialize waiters before
+            # draining HTTP handlers even during an ordinary (non-force) quit.
+            with self.lock:
+                probes = [item['_connectionProbe'] for item in self.sessions.values() if item.get('_connectionProbe')]
+            for probe in probes:
+                try:
+                    probe.close()
+                except Exception:
+                    issues.append({'code': 'cleanup_exception'})
             cleaned = {}
             def close_bridges():
                 with self.lock:
@@ -4820,6 +4995,8 @@ class Handler(BaseHTTPRequestHandler):
                     int(query.get('offset', ['0'])[0]), int(query.get('limit', ['50'])[0])))
             if route.path == "/api/appearance":
                 return self.reply(app.appearance.snapshot())
+            if route.path == '/api/recover-input':
+                return self.reply(app.input_recovery_identity())
             if route.path == '/api/input-compatibility':
                 return self.reply(app.input_compatibility_snapshot())
             if route.path == "/api/bootstrap":
@@ -4969,6 +5146,7 @@ class Handler(BaseHTTPRequestHandler):
                       "/session-import.js": ("session-import.js", "text/javascript; charset=utf-8"),
                       "/session-groups.js": ("session-groups.js", "text/javascript; charset=utf-8"),
                       "/rich-content.js": ("rich-content.js", "text/javascript; charset=utf-8"),
+                      "/input-recovery.js": ("input-recovery.js", "text/javascript; charset=utf-8"),
                       "/startup-health.js": ("startup-health.js", "text/javascript; charset=utf-8"),
                       "/startup-health.css": ("startup-health.css", "text/css; charset=utf-8"),
                       "/execution-view.js": ("execution-view.js", "text/javascript; charset=utf-8"),
@@ -5138,6 +5316,14 @@ class Handler(BaseHTTPRequestHandler):
             # even after shutdown has closed admission for normal mutations.
             if route == '/api/ui-health':
                 return self.dispatch_post(route, data)
+            if route == '/api/recover-input':
+                if data != {}:
+                    raise ValueError('화면 복구 요청을 확인해 주세요.')
+                return self.reply(app.recover_input())
+            if route == '/api/watch-input':
+                if data != {} or app.demo or not app._desktop_window or app._auto_input_attempted:
+                    return self.reply({'watching': False})
+                return self.reply({'watching': app._desktop_window.watch_input()})
             if route == '/api/claude-shell':
                 # Only saving a verified preference is an upgrade mutation.
                 # A cancellable read-only probe can be drained after admission closes.
@@ -5570,6 +5756,10 @@ class Handler(BaseHTTPRequestHandler):
             if 'model' not in data:
                 raise ValueError('사용할 모델 또는 기본 모델 복원을 선택해 주세요.')
             return self.reply(app.set_model(sid, data['model']))
+        if route == '/api/claude-shell/test-connection':
+            if set(data) != {'id'} or not isinstance(sid, str) or not sid:
+                raise ValueError('확인할 업무를 선택해 주세요.')
+            return self.reply(app.check_work_connection(sid))
         if route == '/api/claude-shell':
             return self.reply(app.check_shell(data))
         if route == '/api/open-claude-settings':
@@ -5744,6 +5934,20 @@ def main():
                          on_event=app.ui_health.native, admin_api_bridge=app.execution_mode == 'administrator',
                          appearance=app.appearance.snapshot()['theme'],
                          host_input_processing=app.input_compatibility.startup_enabled)
+    def recover_from_tray(automatic=False):
+        try:
+            result = app.recover_input(automatic=automatic)
+            if not automatic and result.get('saved') is False:
+                from .tray import notify_native_exit_failure
+                notify_native_exit_failure('이번 화면을 복구했지만 다음 실행 설정은 저장하지 못했어요.')
+            return True
+        except (OSError, ValueError, RuntimeError):
+            if not automatic:
+                from .tray import notify_native_exit_failure
+                notify_native_exit_failure('기존 창을 유지했어요. 입력이나 첨부를 마친 뒤 다시 시도해 주세요. 진행 중인 업무는 종료하지 않았어요.')
+            return False
+    if not args.demo:
+        window.on_input_stalled = lambda: recover_from_tray(automatic=True)
     def reopen():
         app.app_updates.check(startup=True)
         result = window.open()
@@ -5752,7 +5956,8 @@ def main():
     app._open_window_callback = reopen
     if not args.no_browser and not args.demo:
         from .tray import WorkspaceTray
-        app.tray = WorkspaceTray(str(args.state.resolve()), reopen, quit_from_tray, ASSETS / 'app-icon.ico')
+        app.tray = WorkspaceTray(str(args.state.resolve()), reopen, quit_from_tray, ASSETS / 'app-icon.ico',
+                                 on_recover=recover_from_tray)
         app.tray.start()
         window.background = app.tray.available is True
     try:

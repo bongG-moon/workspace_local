@@ -383,9 +383,11 @@ def _cli_version(output: str) -> str:
     return next(iter(versions)) + " (Claude Code)" if len(versions) == 1 else ""
 
 
-def probe_cli(command: list[str], *, cancel_event=None) -> dict:
+def probe_cli(command: list[str], *, cancel_event=None, verify_entry=None) -> dict:
     info = {}
     for flag, key in [("--version", "version"), ("--help", "help")]:
+        if verify_entry is not None:
+            verify_entry()
         category = 'cli_version' if key == 'version' else 'cli_options'
         try:
             result = run_owned(command + [flag], capture_output=True, encoding="utf-8",
@@ -411,21 +413,19 @@ def probe_cli(command: list[str], *, cancel_event=None) -> dict:
     return info
 
 
+# Complete npm cmd-shim outputs for Claude's bin/claude.exe and cli.js.
+# Pair only the same entry point. Unknown scripts may configure company auth.
+# See tests/fixtures/npm_claude_shims.
+_NPM_PAIRS = {
+    'b5f3d62824ffd02d9e9ca8786868f4d1233d78a68a199d8e91d3cd3a9a11b4f7':
+        '542d9d1ddde28df8887d15e13c583b0243589dd30a6f5ecc5dc844c344af1412',
+    '0c980027b9b1adc04ef44004f8ef4948c9519c9852e4b89e8e6b357cd4ef054d':
+        'fdca6b86896e39d5b3162f68c745c1dd3f810b9d5d90e1cbd39b5b9a168853df',
+}
+
+
 def _npm_claude_shim_digest(path: Path) -> str | None:
-    # Complete npm cmd-shim outputs for Claude's bin/claude.exe and cli.js.
-    # Keep the templates in tests/fixtures/npm_claude_shims. Unknown or modified
-    # scripts may configure company authentication and must retain shell priority.
-    stock = {
-        'claude.ps1': {
-            'b5f3d62824ffd02d9e9ca8786868f4d1233d78a68a199d8e91d3cd3a9a11b4f7',
-            '0c980027b9b1adc04ef44004f8ef4948c9519c9852e4b89e8e6b357cd4ef054d',
-        },
-        'claude.cmd': {
-            '542d9d1ddde28df8887d15e13c583b0243589dd30a6f5ecc5dc844c344af1412',
-            'fdca6b86896e39d5b3162f68c745c1dd3f810b9d5d90e1cbd39b5b9a168853df',
-        },
-    }
-    accepted = stock.get(path.name.lower())
+    accepted = {'claude.ps1': _NPM_PAIRS, 'claude.cmd': _NPM_PAIRS.values()}.get(path.name.lower())
     if not accepted:
         return None
     try:
@@ -439,17 +439,78 @@ def _npm_claude_shim_digest(path: Path) -> str | None:
     return digest if digest in accepted else None
 
 
-def probe_discovered_cli(command: list[str], *, cancel_event=None) -> tuple[list[str], dict]:
-    """Probe the verified-user native candidate only for a stock, unaliased npm shim."""
+def _paired_npm_command(shim, digest):
+    """Never resolve a second executable through a work folder or a different PATH."""
+    marker = os.environ.get('COMPANY_WORKSPACE_CLAUDE_NPM_PS1')
+    if not marker or digest not in _NPM_PAIRS or Path(marker) != shim:
+        return None
+    candidate = shim.with_suffix('.cmd')
+    try:
+        if (shim != Path.home() / 'AppData/Roaming/npm/claude.ps1'
+                or candidate.resolve(strict=True) != candidate
+                or not candidate.is_file() or _npm_claude_shim_digest(candidate) != _NPM_PAIRS[digest]):
+            return None
+    except (OSError, RuntimeError):
+        return None
+    return candidate
+
+
+def _bind_confirmed_npm_profile(command, info, digest, cache, cancel_event):
+    """A status check confirms the default folder, never selects a different identity."""
+    if (_terminal_bound_root(command) or os.environ.get('CLAUDE_CONFIG_DIR')
+            or os.environ.get('CLAUDE_CODE_USE_COWORK_PLUGINS')):
+        return command
+    version = re.fullmatch(r'(\d+)\.(\d+)\.(\d+) \(Claude Code\)', info.get('version', ''))
+    # Earlier CLIs need not report configDirectory. Never send a prompt to
+    # discover a folder, including on versions without an auth subcommand.
+    if (not version or tuple(map(int, version.groups())) < (2, 1, 268)
+            or not re.search(r'(?m)^[ \t]*auth(?:[ \t]|\[)', info.get('help', ''))):
+        return command
+    expected = Path.home() / '.claude'
+    try:
+        if not expected.is_dir() or expected.resolve(strict=True) != expected:
+            return command
+        # Reuse only a positive folder match within this server. No token,
+        # login state, email, raw output or settings contents go into the hint.
+        stamp = Path(command[8]).stat()  # -Entry path before the private npm switch
+        key = (tuple(command), digest, info['version'], expected, expected.stat().st_ino,
+               stamp.st_ino, stamp.st_mtime_ns)
+        if cache and cache.get('key') == key and time.monotonic() < cache['until']:
+            return bind_config_dir(command, str(expected))
+        result = run_owned(command + ['auth', 'status'], capture_output=True,
+                           timeout=4, output_limit=16384, encoding='utf-8-sig',
+                           creationflags=HIDDEN, cancel_event=cancel_event)
+        status = json.loads(result.stdout)
+        if (not isinstance(status, dict) or not isinstance(status.get('configDirectory'), str)
+                or not status['configDirectory'].strip()):
+            return command
+        reported = Path(status['configDirectory'])
+    except CancelledError:
+        raise
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return command  # Optional CLI metadata may be unavailable on a gateway.
+    if reported != expected:
+        raise _launch_error('config_root', 'command_resolution', command,
+                            'Claude가 다른 설정 폴더를 사용 중입니다. 설정에서 사용할 폴더를 직접 선택해 주세요.')
+    if result.returncode or status.get('loggedIn') is not True:
+        return command
+    if cache is not None:
+        cache.update(key=key, until=time.monotonic() + 60)
+    return bind_config_dir(command, str(expected))
+
+
+def probe_discovered_cli(command: list[str], *, cancel_event=None, profile_hint=None) -> tuple[list[str], dict]:
+    """Prefer a verified native install, then a matching npm CMD in automatic mode."""
     options = {'cancel_event': cancel_event} if cancel_event is not None else {}
     native = os.environ.get('COMPANY_WORKSPACE_CLAUDE_NATIVE_CANDIDATE')
     root = _terminal_bound_root(command)
     base = command[:-2] if root else command
-    if (os.name == 'nt' and native and not os.environ.get('COMPANY_AGENT_CLAUDE')
-            and base[-2:-1] == ['-Entry']):
+    if (os.name == 'nt' and not os.environ.get('COMPANY_AGENT_CLAUDE')
+            and (native or os.environ.get('COMPANY_WORKSPACE_CLAUDE_NPM_PS1'))
+            and _bundled_wrapper(base) and base[-2:-1] == ['-Entry']):
         shim = Path(base[-1])
         digest = _npm_claude_shim_digest(shim)
-        if digest:
+        if digest and native:
             try:
                 native_command = bind_config_dir(resolve_cli(native), root)
                 return native_command, probe_cli(native_command, **options)
@@ -460,6 +521,30 @@ def probe_discovered_cli(command: list[str], *, cancel_event=None) -> tuple[list
                 # the terminal shim. Never execute a changed wrapper on fallback.
                 if _npm_claude_shim_digest(shim) != digest:
                     raise
+        candidate = _paired_npm_command(shim, digest)
+        if candidate:
+            # Keep the child-only CMD search policy with this launch, including
+            # status/help probes, title generation, handoff and CLI sessions.
+            cmd = bind_config_dir(terminal_command(str(candidate)) + ['-AxNpmCmd'], root)
+
+            def verify_entry():
+                if _paired_npm_command(shim, digest) != candidate or _npm_claude_shim_digest(shim) != digest:
+                    raise _launch_error('command_not_found', 'command_resolution', cmd)
+
+            try:
+                info = probe_cli(cmd, verify_entry=verify_entry, **options)
+            except CancelledError:
+                raise
+            except (LaunchDiagnosticError, OSError, subprocess.SubprocessError):
+                # Fallback is for version/help failures only. Authentication,
+                # session startup and user turns are never retried here.
+                if _npm_claude_shim_digest(shim) != digest or _paired_npm_command(shim, digest) != candidate:
+                    raise
+            else:
+                verify_entry()
+                selected = _bind_confirmed_npm_profile(cmd, info, digest, profile_hint, cancel_event)
+                verify_entry()
+                return selected, info
     return command, probe_cli(command, **options)
 
 
@@ -482,6 +567,8 @@ def _launched_user_settings(command, env, cwd):
             return None
         env = {'CLAUDE_CONFIG_DIR': command[11]}
         command = [command[8]] if command[9] == 'Application' and Path(command[8]).suffix.lower() == '.exe' else ['-Entry', command[8]]
+    if _bundled_wrapper(command) and command[-1] == '-AxNpmCmd':
+        command = command[:-1]
     native = len(command) == 1 and Path(command[0]).name.lower() in {'claude.exe', 'claude'}
     if not native:
         if command[-2:-1] != ['-Entry'] or not _npm_claude_shim_digest(Path(command[-1])):
@@ -619,6 +706,9 @@ class ClaudeSession:
         self.busy = False
         self.initialization_error = None
         self._launch_failure = None
+        self._stderr_failure = None
+        # An initialize ACK alone doesn't mean the requested history was found.
+        self._resume_pending = bool(resume and not fork_session)
         self.stderr = deque(maxlen=30)
         self.initialize_id = "initialize-" + uuid.uuid4().hex
         self.last_result = None
@@ -1237,21 +1327,32 @@ class ClaudeSession:
                 'Claude의 작업 위치가 다시 연결한 업무 폴더와 일치하는지 확인하지 못했습니다. 폴더 위치와 Claude Code 버전을 확인해 주세요.',
                 '업무 폴더와 Claude 연결 확인') from None
 
-    def _fail_workspace_recovery(self, data):
-        """Report a root terminal failure without adopting unconfirmed CLI state."""
-        errors = data.get('errors')
-        details = [data.get('result'), *(errors[:8] if isinstance(errors, list) else [])]
-        detail = ' '.join(value[:8192] for value in details if isinstance(value, str))
-        model_error = model_error_code(*details)
+    def _connection_refusal(self, *details):
+        """Classify only CLI error fields. Never forward their text or an unconfirmed ID."""
+        fields = []
+        for item in details[:10]:
+            values = (item.get('code'), item.get('type'), item.get('message')) if isinstance(item, dict) else (item,)
+            fields.extend(value[:8192] for value in values if isinstance(value, str))
+        detail = '\n'.join(fields)
+        model_error = model_error_code(*fields)
         if model_error:
-            error = self._provider_error(model_error, model_error_message(model_error), '모델 선택')
-        elif self._auth_error(detail):
-            error = self._provider_error('cli_authentication',
-                '기존 Claude Code의 인증을 확인하지 못해 대화를 복구하지 못했습니다. 터미널의 Claude 인증 상태를 확인한 뒤 다시 연결해 주세요.',
-                '기존 Claude 인증 상태 확인')
-        elif re.search(r'\bno (?:conversation|session) found\b|\b(?:conversation|session)_not_found\b|'
-                       r'\b(?:conversation|session)(?: [^\s:]{1,120})? (?:was |is )?not found\b',
-                       detail, re.IGNORECASE):
+            return self._provider_error(model_error, model_error_message(model_error), '모델 선택')
+        # An unrelated MCP/OAuth session or a new task with no --resume must
+        # never be presented as a missing conversation. A coarse provider
+        # authentication_failed tag alone must not mask an explicit refusal.
+        if self._resume_pending and re.search(
+                r'\bno conversation found\b|\bconversation_not_found\b|'
+                r'^\s*(?:error:\s*)?(?:no session found\b|session_not_found\b|'
+                r'(?:conversation|session)(?: [^\s:]{1,120})? (?:was |is )?not found\b|'
+                r'could not find (?:the )?(?:conversation|session)\b)',
+                detail, re.IGNORECASE | re.MULTILINE):
+            if self.runtime_profile == CHAT_RUNTIME_PROFILE:
+                return BridgeError('resume_session_not_found',
+                    'Claude가 원래 세션 기록을 찾지 못했습니다. 앱에 저장된 대화는 유지했습니다.', '새 대화 시작')
+            if self._expected_workspace is None:
+                return BridgeError('resume_session_not_found',
+                    'Claude가 이 업무의 원래 세션 기록을 찾지 못했습니다. 앱에 저장된 대화 기록은 그대로 유지했습니다.',
+                    '기록으로 새 대화')
             # Only the bounded canonical probe version can select this advice.
             # Wrapper output and unknown versions must not imply an upgrade
             # will recover a missing record or expose private probe details.
@@ -1267,26 +1368,87 @@ class ClaudeSession:
             else:
                 message = 'Claude가 원래 대화의 세션 기록을 찾지 못했습니다. 원래 Claude 설정 폴더와 세션 기록을 확인한 뒤 다시 연결해 주세요.'
                 action = '원래 Claude 세션 기록 확인'
-            error = BridgeError('resume_session_not_found', message, action)
-        else:
-            error = BridgeError('cli_recovery_failed',
-                'Claude가 업무 폴더 확인 전에 대화 복구를 중단했습니다. 원래 세션 기록과 Claude 연결 상태를 확인한 뒤 다시 연결해 주세요.',
-                '원래 Claude 세션과 연결 상태 확인')
-        # Failure may carry a fresh, absent or malformed session ID. None of
-        # those confirms resume or cwd. Keep only our previously known UUID;
-        # never show the raw terminal payload or private stderr in this path.
+            return BridgeError('resume_session_not_found', message, action)
+        if self._auth_error(detail) or re.search(r'\binvalid (?:x-)?api[ -]key\b|\bauthentication_error\b',
+                                                 detail, re.IGNORECASE):
+            return self._provider_error('cli_authentication',
+                'Claude Code 인증을 확인하지 못했습니다. 터미널에서 Claude가 정상 응답하는지 확인한 뒤 다시 연결해 주세요.',
+                '기존 Claude 인증 상태 확인')
+        return None
+
+    def _fail_connection(self, error, terminal=None):
+        """One owner publishes the original refusal to both prepare() and the event stream."""
+        with self.lock:
+            if self.closed or self._launch_failure:
+                return
+            self._launch_failure = error
+            self.initialization_error = str(error)
         try:
             resume_id = str(uuid.UUID(self.resume_id))
         except (ValueError, TypeError, AttributeError):
             resume_id = None
-        failure = {**error.event(), 'terminalDiagnostic': self._terminal_diagnostic(data, None),
-                   **({'resumeSessionId': resume_id} if resume_id else {})}
-        self._launch_failure = error
-        self.initialization_error = str(error)
+        failure = error.event()
+        if resume_id:
+            failure['resumeSessionId'] = resume_id
+        if terminal is not None:
+            failure['terminalDiagnostic'] = self._terminal_diagnostic(terminal, None)
         self._progress_error(str(error), error)
+        self._interrupt_executions()
         self.ready.set()
         self.close()
         self.emit('error', failure)
+
+    def _preparing_connection(self):
+        # get_settings and mcp_status are still part of the initial handshake.
+        return (self.process is not None and self._turn_submitted is not True
+                and (not self._initialized or self._control_active or self._turn_submitted is False))
+
+    def _early_refusal(self, data):
+        """Root CLI errors can precede both initialize and system/init."""
+        if self.stopping or data.get('parent_tool_use_id') or data.get('isReplay'):
+            return False
+        kind = data.get('type')
+        if kind == 'control_response':
+            response = data.get('response')
+            if (not isinstance(response, dict) or response.get('request_id') != self.initialize_id
+                    or response.get('subtype') == 'success' or self._initialized):
+                return False
+            if response.get('subtype') != 'error':
+                self._fail_connection(_launch_error('cli_protocol', 'protocol', self.command))
+                return True
+            error = self._connection_refusal(response.get('error')) or _launch_error(
+                'cli_initialize', 'initialize', self.command, 'Claude가 대화 연결 요청을 거절했습니다. 실행 환경과 기존 대화 기록을 확인해 주세요.')
+            self._fail_connection(error)
+            return True
+        recovery = self._expected_workspace is not None and not self._workspace_confirmed
+        preparing = self._preparing_connection()
+        if not (preparing or recovery or self._resume_pending):
+            return False
+        if kind == 'assistant' and data.get('error'):
+            message = data.get('message')
+            blocks = message.get('content') if isinstance(message, dict) else None
+            details = [b.get('text') for b in blocks[:8]
+                       if isinstance(b, dict) and b.get('type') == 'text'] if isinstance(blocks, list) else []
+            error = self._connection_refusal(data['error'], *details)
+            if preparing or (error and error.code == 'resume_session_not_found'):
+                self._fail_connection(error or _launch_error('cli_initialize', 'initialize', self.command))
+                return True
+        if kind == 'result' and data.get('is_error') is True:
+            errors = data.get('errors')
+            error = self._connection_refusal(data.get('error'), data.get('result'),
+                                             *(errors[:8] if isinstance(errors, list) else []))
+            if not error and recovery:
+                error = BridgeError('cli_recovery_failed',
+                    'Claude가 업무 폴더 확인 전에 대화 복구를 중단했습니다. 원래 세션 기록과 Claude 연결 상태를 확인한 뒤 다시 연결해 주세요.',
+                    '원래 Claude 세션과 연결 상태 확인')
+            # A submitted request may still get model fallback or use the
+            # existing model selector. Don't adopt a new ID from a refusal.
+            unexpected = self._resume_pending and data.get('session_id') not in (None, self.resume_id)
+            if (preparing or recovery or not self._initialized or unexpected
+                    or error and error.code == 'resume_session_not_found'):
+                self._fail_connection(error or _launch_error('cli_initialize', 'initialize', self.command), data)
+                return True
+        return False
 
     def start(self):
         with self.lock:
@@ -1334,10 +1496,22 @@ class ClaudeSession:
                         '앱 다시 연결 또는 기존 터미널 사용') from exc
             self._readers = [threading.Thread(target=self._read, daemon=True),
                              threading.Thread(target=self._read_stderr, daemon=True)]
-            for reader in self._readers:
+            # A refusal before reading stdin may close both pipes at once.
+            # Make the stderr reader joinable before stdout can observe EOF.
+            for reader in reversed(self._readers):
                 reader.start()
-            self._write({"type": "control_request", "request_id": self.initialize_id,
-                         "request": {"subtype": "initialize"}})
+            try:
+                self._write({"type": "control_request", "request_id": self.initialize_id,
+                             "request": {"subtype": "initialize"}})
+                return
+            except (OSError, ValueError):
+                pass
+        # Don't wait for a reader while holding the lock it needs. The child
+        # may have already sent its refusal and exited before our first write.
+        self.ready.wait(.6)
+        if not self._launch_failure and not self.stopping:
+            self._fail_connection(_launch_error('cli_initialize', 'initialize', self.command))
+        raise self._launch_failure or _launch_error('cli_initialize', 'initialize', self.command)
 
     def connection_state(self):
         """Only metadata the live child has reported, including pre-turn commands."""
@@ -1375,12 +1549,18 @@ class ClaudeSession:
                 self._read_runtime_settings()
                 self._raise_runtime_settings_error()
             self._read_runtime_inventory()
+            if self._launch_failure:
+                raise self._launch_failure
             if self.runtime_profile == CHAT_RUNTIME_PROFILE and (self.initialization_error or self.closed):
                 raise BridgeError('chat_runtime_unavailable', self.initialization_error or '대화 연결이 종료되었습니다.', 'Claude Code 버전과 회사 정책 확인')
+            if self.closed or self.stopping or self.process.poll() is not None:
+                raise _launch_error('cli_initialize', 'initialize', self.command)
             self._check_workspace_identity()
             return self.connection_state()
-        except Exception:
+        except Exception as exc:
             self.close()
+            if self._launch_failure and self._launch_failure is not exc:
+                raise self._launch_failure from None
             raise
         finally:
             with self.lock:
@@ -1476,7 +1656,7 @@ class ClaudeSession:
         except Exception as exc:
             if turn_epoch is not None and turn_epoch != self._turn_epoch:
                 return  # A cancelled sender cannot retire the following turn.
-            if not self.stopping and (not self.closed or starting):
+            if not self._launch_failure and not self.stopping and (not self.closed or starting):
                 self._progress_error(str(exc), exc)
                 self._interrupt_executions()
                 self.emit("error", exc.event() if isinstance(exc, BridgeError) else {"message": str(exc)})
@@ -1487,6 +1667,17 @@ class ClaudeSession:
         decoder = getincrementaldecoder('utf-8')(errors='replace')
         retained = ''
         line_started = False
+        remaining = 64
+
+        def remember(line):
+            nonlocal remaining
+            self.stderr.append(line)
+            # Preserve just the first safe classification even if the bounded
+            # stderr deque rolls over. Only use it if the handshake dies at EOF.
+            if remaining and not self._stderr_failure and not self.closed and self._preparing_connection():
+                remaining -= 1
+                self._stderr_failure = self._connection_refusal(line)
+
         try:
             while True:
                 # Bound the read itself: truncating after an unlimited readline
@@ -1496,13 +1687,13 @@ class ClaudeSession:
                 retained += text[:max(0, 2000 - len(retained))]
                 if not chunk:
                     if line_started:
-                        self.stderr.append(retained)
+                        remember(retained)
                     break
                 line_started = True
                 if chunk.endswith(b'\n'):
                     # Never persist or expose stderr automatically: it can
                     # contain secrets. Keep one bounded entry per actual line.
-                    self.stderr.append(retained)
+                    remember(retained)
                     retained = ''
                     line_started = False
                     decoder.reset()
@@ -1528,24 +1719,24 @@ class ClaudeSession:
             failure = exc if isinstance(exc, BridgeError) else _launch_error('cli_protocol', 'protocol', self.command)
         finally:
             if not self.closed and not self.stopping:
-                if not self._initialized and not self.initialization_error:
-                    if not failure and not self._launch_failure and _bundled_wrapper(self.command):
-                        # Pipes can reach EOF in either order. Only an early
-                        # wrapper exit needs a short wait for its fixed marker.
+                if self._preparing_connection() and not self.initialization_error:
+                    if not failure and not self._launch_failure:
+                        # Pipes can reach EOF in either order. A wrapper's
+                        # fixed marker takes priority over generic stderr.
+                        if len(self._readers) == 2 and self._readers[1].ident is not None:
+                            self._readers[1].join(.2)
                         try:
-                            if self.process.wait(timeout=.15) == 78 and len(self._readers) == 2:
-                                reader = self._readers[1]
-                                if reader.ident is not None:
-                                    reader.join(.15)
+                            if _bundled_wrapper(self.command) and self.process.wait(timeout=.15) == 78:
                                 failure = launch_marker_error(''.join(self.stderr))
                         except (OSError, subprocess.TimeoutExpired):
                             pass
-                    failure = self._launch_failure or failure or _launch_error('cli_initialize', 'initialize', self.command)
-                    self._launch_failure = failure
-                message = str(failure) if failure else 'CLI 연결이 종료되었습니다. 로그인 또는 실행 환경을 확인해 주세요.'
-                self._progress_error(message, failure)
-                self._interrupt_executions()
-                self.emit('error', failure.event() if isinstance(failure, BridgeError) else {'message': message})
+                        failure = failure or self._stderr_failure
+                    self._fail_connection(failure or _launch_error('cli_initialize', 'initialize', self.command))
+                elif failure or not (self.last_result and self.last_result.get('is_error') is True and not self.busy):
+                    message = str(failure) if failure else 'CLI 연결이 종료되었습니다. 실행 환경을 확인해 주세요.'
+                    self._progress_error(message, failure)
+                    self._interrupt_executions()
+                    self.emit('error', failure.event() if isinstance(failure, BridgeError) else {'message': message})
             self.close()
             self.process.stdout.close()
 
@@ -2084,19 +2275,16 @@ class ClaudeSession:
             return
         kind = data.get("type")
         subtype = data.get('subtype')
+        if kind in ('result', 'assistant', 'control_response') and self._early_refusal(data):
+            return
+        if data.get('isReplay') and (kind == 'result' or kind == 'assistant' and data.get('error')):
+            return
         if self._expected_workspace is not None:
             # The app already retains historical messages with their original
             # file provenance. Replayed output must not become a new result in
             # the recovered folder. Live task-notification user frames still
             # follow the existing background correlation path below.
             if data.get('isReplay') and kind in {'assistant', 'result', 'stream_event'}:
-                return
-            if (not self._workspace_confirmed and kind == 'result' and data.get('is_error') is True
-                    and not data.get('parent_tool_use_id')):
-                # A terminal CLI refusal is useful even before system/init.
-                # It grants no tool access and cannot confirm a different cwd
-                # or session; success and live content still need both checks.
-                self._fail_workspace_recovery(data)
                 return
             try:
                 if (kind == 'system' and subtype == 'init'
@@ -2157,11 +2345,9 @@ class ClaudeSession:
                 except (ValueError, TypeError, AttributeError):
                     accepted = False
                 if not accepted:
-                    self.initialization_error = 'Claude가 원래 대화의 세션 ID를 확인해 주지 않았습니다. 새 대화로 대신 이어가지 않았어요. 원래 환경과 세션 기록을 확인해 주세요.'
-                    self.ready.set()
-                    self.close()
-                    self.emit('error', {'code': 'resume_identity', 'message': self.initialization_error,
-                                        'nextAction': '원래 Claude 세션 확인'})
+                    self._fail_connection(BridgeError('resume_identity',
+                        'Claude가 원래 대화의 세션 ID를 확인해 주지 않았습니다. 새 대화로 대신 이어가지 않았어요. 원래 환경과 세션 기록을 확인해 주세요.',
+                        '원래 Claude 세션 확인'))
                     return
         if self._fork_source and not data.get('parent_tool_use_id'):
             native_id = data.get('session_id')
@@ -2183,6 +2369,9 @@ class ClaudeSession:
                 self._fork_confirmed = True
                 if self._conversation_reset_pending is None:
                     self.resume_id = self._fork_target
+        if (self._resume_pending and not data.get('parent_tool_use_id') and not data.get('isReplay')
+                and (kind == 'assistant' and not data.get('error') or kind == 'result')):
+            self._resume_pending = False
         if (data.get('session_id') in (None, self.session_id)
                 and (not data.get('isReplay') or self._live_background_origin_replay(data))):
             owner_run = (None if self._pending_native_reply is not None and not self._native_reply_linked else
@@ -2228,17 +2417,7 @@ class ClaudeSession:
             if self._handle_stop_response(response):
                 return
             if response.get("request_id") == self.initialize_id:
-                if response.get("subtype") == "error":
-                    detail = response.get('error', '')
-                    detail = detail[:8192] if isinstance(detail, str) else ''
-                    model_error = model_error_code(detail)
-                    if model_error:
-                        self._launch_failure = self._provider_error(model_error, model_error_message(model_error), '모델 선택')
-                    elif self._auth_error(detail):
-                        self._launch_failure = self._provider_error('cli_authentication', '기존 Claude Code의 인증을 확인해 주세요.', '기존 Claude 인증 상태 확인')
-                    else:
-                        self._launch_failure = _launch_error('cli_initialize', 'initialize', self.command, 'CLI 대화 초기화가 거절되었습니다. 설치 버전을 확인해 주세요.')
-                else:
+                if response.get("subtype") == "success" and not data.get('isReplay') and not data.get('parent_tool_use_id'):
                     self._initialized = True
                     detail = response.get("response", {})
                     if isinstance(detail, dict):
@@ -2257,7 +2436,7 @@ class ClaudeSession:
                             self.permission_mode = self.original_permission_mode = reported_mode
                             self._permission_init_seen = True
                             self._permission_source = 'cli-initialize'
-                self.ready.set()
+                    self.ready.set()
             else:
                 late_state = late_error = None
                 with self.lock:
@@ -2361,6 +2540,8 @@ class ClaudeSession:
                         and self.session_id in (None, data['session_id']) and data.get('claude_code_version')):
                     self._context_version_pending = False
                     self._context_summary_enabled = supports_summary(data['claude_code_version'])
+                if not data.get('parent_tool_use_id') and not data.get('isReplay'):
+                    self._resume_pending = False
                 self.session_id = data.get("session_id") or self.session_id
                 with self.lock:
                     attempt = self._stop_attempt

@@ -324,7 +324,7 @@ def status(app, item):
 
 _CLEAR = ('connection', '_allowBypass', '_sessionControls', '_idleRestoreControls', '_inheritPermissionMode',
           '_controlRestore', '_needsControlRestore', '_idleReleased', '_idleReleaseFailed', '_replacementOffer',
-          '_controlBaselines', '_pendingControlRestore', '_controlRestoreIssues', '_displayError', '_displayFailure',
+          '_controlBaselines', '_pendingControlRestore', '_controlRestoreIssues', '_displayError', '_displayFailure', '_missingResumeId',
           'modelOverride', 'permissionModeOverride', 'permissionDefaultNotice', 'permissionPreferenceNotice',
           '_artifactSnapshot', 'artifactObservation', 'observedChanges', 'contextUsage', '_choiceSourceKey',
           '_pendingWorkTitleRun')

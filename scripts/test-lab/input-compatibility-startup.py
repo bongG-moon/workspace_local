@@ -172,7 +172,7 @@ def main(argv=None):
         require(status == 200 and off['enabled'] is False and off['applied'] is True
                 and off['requested'] is False and off['restartRequired'] is True
                 and off['automatic'] is False, 'save_recreated_or_failed')
-        require(json.loads((state / 'input-compatibility.json').read_text('utf-8')) == {'enabled': False},
+        require(json.loads((state / 'input-compatibility.json').read_text('utf-8')) == {'enabled': False, 'mode': 'off'},
                 'explicit_opt_out_not_saved')
         report['steps'].append({'name': 'saved_off_current_unchanged', **public_snapshot(off)})
         run.stop(); report['firstShutdownVerified'] = True; run = None

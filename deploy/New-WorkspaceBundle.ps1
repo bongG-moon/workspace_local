@@ -66,7 +66,7 @@ $files = @(
     'local_app\web\focus-navigation.js',
     'local_app\web\zoom-feedback.js', 'local_app\web\zoom-feedback.css',
     'local_app\web\input-keys.js', 'local_app\web\chat-shortcuts.js', 'local_app\web\chat-shortcuts.css',
-    'local_app\web\startup-health.js', 'local_app\web\startup-health.css',
+    'local_app\web\input-recovery.js', 'local_app\web\startup-health.js', 'local_app\web\startup-health.css',
     'local_app\web\conversation-nav.js', 'local_app\web\conversation-nav.css',
     'local_app\message_library.py', 'local_app\web\message-targets.js', 'local_app\web\message-targets.css',
     'local_app\web\message-search.js', 'local_app\web\message-search.css',

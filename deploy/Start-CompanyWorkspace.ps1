@@ -476,7 +476,7 @@ try {
     if ($ExecutionMode -ne 'auto' -and $ExecutionMode -ne $actualExecutionMode) { throw 'WORKSPACE_STARTUP:33' }
     $ExecutionMode = $actualExecutionMode
     # Forward before acquiring the startup mutex: the child owns that lock.
-    if (Invoke-WorkspaceManagedUpdate -State $appStateRoot -CurrentVersion '0.23.52' -Python $PythonCommand -IsDemo ([bool]$Demo) -Headless ([bool]$NoBrowser) -Mode $ExecutionMode -ModeRequestId $ExecutionRequestId -Package $ExtensionPackage) { return }
+    if (Invoke-WorkspaceManagedUpdate -State $appStateRoot -CurrentVersion '0.23.53' -Python $PythonCommand -IsDemo ([bool]$Demo) -Headless ([bool]$NoBrowser) -Mode $ExecutionMode -ModeRequestId $ExecutionRequestId -Package $ExtensionPackage) { return }
     $mutexName = 'Local\CompanyWorkspace-' + $context.sid
     if ($Demo) { $mutexName += '-demo' }
     $workspaceMutex = New-Object Threading.Mutex($false, $mutexName)
@@ -548,7 +548,7 @@ try {
         # A same/newer live version owns the window regardless of ZIP location.
         # Never downgrade a running app just because an older EXE was opened.
         $runningVersion = $null
-        $targetVersion = [version]'0.23.52'
+        $targetVersion = [version]'0.23.53'
         if (-not [version]::TryParse([string]$health.workspaceVersion, [ref]$runningVersion)) { throw 'WORKSPACE_STARTUP:39' }
         $validExecutionPolicy = $health.executionModeProtocol -is [int] -or $health.executionModeProtocol -is [long]
         $executionPolicyUpgrade = $runningVersion -eq $targetVersion -and (-not $validExecutionPolicy -or $health.executionModeProtocol -lt 3)
@@ -582,6 +582,7 @@ try {
         $startupProfileError = $null
     }
     Remove-Item -LiteralPath Env:COMPANY_WORKSPACE_CLAUDE_NATIVE_CANDIDATE -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath Env:COMPANY_WORKSPACE_CLAUDE_NPM_PS1 -ErrorAction SilentlyContinue
     if (-not $Demo -and -not $env:COMPANY_AGENT_CLAUDE) {
         # Record what this user's launch shell selected, including profile wrappers.
         # Never reuse stale launcher evidence inherited from another process.
@@ -618,6 +619,12 @@ try {
                     if ([IO.File]::Exists($nativeClaude)) {
                         $env:COMPANY_WORKSPACE_CLAUDE_NATIVE_CANDIDATE = $nativeClaude
                     }
+                    # Only the exact user's npm shim, never a profile alias or
+                    # custom location. Python checks both templates before use.
+                    $npmPs1 = Join-Path $context.userProfile 'AppData\Roaming\npm\claude.ps1'
+                    if ($terminalClaude.Source -eq $npmPs1) {
+                        $env:COMPANY_WORKSPACE_CLAUDE_NPM_PS1 = $npmPs1
+                    }
                 }
             } elseif ($terminalClaude.CommandType -eq 'Function') {
                 # Reload the same trusted profiles, without copying their body or secrets.
@@ -637,7 +644,7 @@ try {
             # A fixed marker prevents the server from silently choosing another shim.
             foreach ($name in @('COMPANY_WORKSPACE_CLAUDE_ENTRY', 'COMPANY_WORKSPACE_CLAUDE_PROFILE',
                                 'COMPANY_WORKSPACE_CLAUDE_DEFINITION_HASH', 'COMPANY_WORKSPACE_SHELL',
-                                'COMPANY_WORKSPACE_CLAUDE_NATIVE_CANDIDATE')) {
+                                'COMPANY_WORKSPACE_CLAUDE_NATIVE_CANDIDATE', 'COMPANY_WORKSPACE_CLAUDE_NPM_PS1')) {
                 Remove-Item -LiteralPath ('Env:' + $name) -ErrorAction SilentlyContinue
             }
             $env:COMPANY_WORKSPACE_CLAUDE_UNAVAILABLE = '1'

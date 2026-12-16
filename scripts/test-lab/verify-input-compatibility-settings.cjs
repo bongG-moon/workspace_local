@@ -18,10 +18,10 @@ const hashes=()=>sourceFiles.map(file=>({file,sha256:crypto.createHash('sha256')
 const sourceHashes=hashes();
 const rows=[{id:'fixture-work',kind:'work',title:'설정 화면 시험',workspace:'C:/fixture/settings',state:'idle',trusted:true,created:1,updated:1,seq:0,messages:[],requests:[],artifacts:[],toolActivity:[],executions:[]}];
 const desktop={preferences:{enabled:false},inbox:[],unreadCount:0};
-let enabled=true,automatic=true,applied=false,available=true,canEnable=true,override=null,failRead=false,failWrite=false,pendingWrite=null;
-const snapshot=()=>({enabled,applied,requested:override===null?enabled:override,
+let enabled=true,automatic=true,legacyOff=false,applied=false,available=true,canEnable=true,override=null,failRead=false,failWrite=false,pendingWrite=null;
+const snapshot=()=>({mode:automatic?'auto':legacyOff?'legacy-off':enabled?'on':'off',enabled,applied,requested:override===null?enabled:override,
   restartRequired:typeof applied==='boolean'&&applied!==(override===null?enabled:override),
-  available,canEnable,override,automatic,requestedKnown:true,source:override!==null?'environment':automatic?'default':'preference',
+  available,canEnable,override,automatic:automatic&&override===null,requestedKnown:true,source:override!==null?'environment':automatic?'default':'preference',
   reason:canEnable?null:'앱의 현재 입력 상태를 확인하지 못해 다시 켤 수 없어요.',warning:null,
   environment:{fixture:true}});
 const result={schemaVersion:1,startedUtc:new Date().toISOString(),complete:false,passed:false,
@@ -35,8 +35,8 @@ async function idle(){await page.waitForFunction(()=>document.getElementById('in
 async function state(){return page.locator('#input-compatibility-section').evaluate(section=>{
   const el=name=>document.getElementById('input-compatibility-'+name);
   return {current:el('current').textContent,saved:el('saved').textContent,next:el('next').textContent,
-    draft:el('toggle').getAttribute('aria-checked'),message:el('message').textContent,reason:el('reason').textContent,
-    restart:!el('restart').hidden,disabled:Object.fromEntries(['toggle','save','restore','refresh'].map(name=>[name,el(name).getAttribute('aria-disabled')==='true'])),
+    draft:el('toggle').getAttribute('aria-pressed'),message:el('message').textContent,reason:el('reason').textContent,
+    restart:!el('restart').hidden,disabled:Object.fromEntries(['auto','toggle','save','restore','refresh'].map(name=>[name,el(name).getAttribute('aria-disabled')==='true'])),
     busy:section.getAttribute('aria-busy'),focused:document.activeElement?.id};
 });}
 async function refresh(){await page.evaluate(()=>WorkspaceInputCompatibility.refresh());await idle();}
@@ -69,9 +69,9 @@ async function shot(name){
         if(request.method()==='POST'){
           if(pendingWrite)await pendingWrite;
           if(failWrite)return route.fulfill({status:503,json:{error:'시험용 저장 실패'}});
-          if(!body||Object.keys(body).length!==1||typeof body.enabled!=='boolean')return route.fulfill({status:400,json:{error:'Invalid fixture preference'}});
-          if(body.enabled&&!enabled&&(!available||!canEnable||override!==null))return route.fulfill({status:400,json:{error:'Unconfirmed fixture input state'}});
-          enabled=body.enabled;automatic=false;
+          if(!body||Object.keys(body).length!==1||!['auto','on','off'].includes(body.mode))return route.fulfill({status:400,json:{error:'Invalid fixture preference'}});
+          if(body.mode!=='off'&&(!available||!canEnable||override!==null))return route.fulfill({status:400,json:{error:'Unconfirmed fixture input state'}});
+          enabled=body.mode!=='off';automatic=body.mode==='auto';legacyOff=false;
         }else if(failRead)return route.fulfill({status:503,json:{error:'시험용 상태 조회 실패'}});
         return route.fulfill({json:snapshot()});
       }
@@ -92,12 +92,12 @@ async function shot(name){
     await record('full shipped page opens settings with authenticated request',async()=>{
       await page.locator('#settings-open').evaluate(el=>el.click());
       await page.waitForFunction(()=>document.getElementById('input-compatibility-current')?.textContent==='기존 방식');
-      const s=await state();assert.equal(s.saved,'기본값(사용)');assert.equal(s.next,'호환 방식');assert.equal(s.disabled.toggle,false);
+      const s=await state();assert.equal(s.saved,'자동');assert.equal(s.next,'호환 방식');assert.equal(s.disabled.toggle,false);
       assert.equal(calls.filter(row=>row.path==='/api/input-compatibility').length,1);
       assert.ok(calls.every(row=>row.authenticated));
     });
     await record('default use can be saved off before manual reenable',async()=>{
-      await click('restore');await idle();const s=await state();
+      await click('restore');await click('save');await idle();const s=await state();
       assert.equal(enabled,false);assert.equal(automatic,false);assert.equal(s.saved,'사용 안 함');assert.equal(s.next,'기존 방식');
     });
     const initialPosts=calls.filter(row=>row.path==='/api/input-compatibility'&&row.method==='POST').length;
@@ -114,18 +114,18 @@ async function shot(name){
       const s=await state();assert.equal(s.focused,'input-compatibility-save');assert.equal(s.disabled.save,true);assert.equal(s.draft,'true');
       release();pendingWrite=null;await idle();
       assert.equal(calls.filter(row=>row.path==='/api/input-compatibility'&&row.method==='POST').length,initialPosts+1);
-      const saved=await state();assert.equal(saved.saved,'사용');assert.equal(saved.current,'기존 방식');assert.equal(saved.next,'호환 방식');assert.equal(saved.restart,true);
+      const saved=await state();assert.equal(saved.saved,'항상 사용');assert.equal(saved.current,'기존 방식');assert.equal(saved.next,'호환 방식');assert.equal(saved.restart,true);
       assert.equal(saved.message,'선택을 저장했어요.');
       assert.match(await page.locator('#input-compatibility-restart').textContent(),/완전히 종료한 뒤 다시 실행/);
       await shot('allowed-on-awaiting-restart');
     });
     await record('restore persists off without automatic restart or work interruption',async()=>{
-      await click('restore');await idle();const s=await state();assert.equal(enabled,false);assert.equal(s.saved,'사용 안 함');assert.equal(s.next,'기존 방식');
+      await click('restore');await click('save');await idle();const s=await state();assert.equal(enabled,false);assert.equal(s.saved,'사용 안 함');assert.equal(s.next,'기존 방식');
       assert.equal(calls.some(row=>['/api/quit','/api/stop','/api/create','/api/send','/api/connect','/api/native/restart'].includes(row.path)),false);
     });
     await record('unconfirmed host still allows saved preference to be disabled',async()=>{
       enabled=true;applied=true;available=false;canEnable=false;await refresh();
-      assert.equal((await state()).disabled.restore,false);await click('restore');await idle();
+      assert.equal((await state()).disabled.restore,false);await click('restore');await click('save');await idle();
       const s=await state();assert.equal(s.saved,'사용 안 함');assert.equal(s.current,'호환 방식');assert.equal(s.next,'기존 방식');assert.equal(s.restart,true);assert.equal(s.disabled.toggle,true);
       await click('toggle');assert.equal((await state()).draft,'false');
       await shot('unconfirmed-host-off-awaiting-restart');
@@ -142,10 +142,19 @@ async function shot(name){
       failRead=false;await click('refresh');await idle();assert.equal((await state()).saved,'사용 안 함');
     });
     await record('test override keeps its next-run value while saving off',async()=>{
-      override=true;enabled=true;applied=true;canEnable=false;await refresh();await click('restore');await idle();
+      override=true;enabled=true;applied=true;canEnable=false;await refresh();await click('restore');await click('save');await idle();
       const s=await state();assert.equal(s.saved,'사용 안 함');assert.equal(s.current,'호환 방식');assert.equal(s.next,'호환 방식');
       assert.equal(s.disabled.toggle,true);assert.match(s.message,/시험용 실행 설정이 우선/);
       override=null;enabled=false;applied=false;canEnable=true;await refresh();
+    });
+    await record('legacy setting is preserved until the user pins it or chooses automatic',async()=>{
+      legacyOff=true;await refresh();assert.equal((await state()).saved,'이전 설정(끔)');
+      assert.match((await state()).reason,/입력 복구에 성공/);await shot('legacy-off');
+      await click('restore');assert.equal(legacyOff,true);await click('save');await idle();
+      assert.equal((await state()).saved,'사용 안 함');assert.equal(legacyOff,false);
+      await click('auto');assert.equal(enabled,false);await click('save');await idle();
+      assert.equal((await state()).saved,'자동');assert.equal(enabled,true);assert.equal(automatic,true);
+      applied=true;await refresh();
     });
     for(const width of [1440,360])for(const theme of ['light','dark']){
       await record(`settings layout ${width}px ${theme} has no horizontal overflow`,async()=>{
@@ -154,7 +163,7 @@ async function shot(name){
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
         const data=await page.evaluate(()=>{
           const measure=id=>{const el=document.getElementById(id),r=el.getBoundingClientRect();return {x:r.x,right:r.right,width:r.width,clientWidth:el.clientWidth,scrollWidth:el.scrollWidth};};
-          return {viewport:innerWidth,documentOverflow:document.documentElement.scrollWidth-innerWidth,dialog:measure('settings-dialog'),section:measure('input-compatibility-section'),controls:['toggle','save','restore','refresh'].map(name=>({name,...measure('input-compatibility-'+name)}))};
+          return {viewport:innerWidth,documentOverflow:document.documentElement.scrollWidth-innerWidth,dialog:measure('settings-dialog'),section:measure('input-compatibility-section'),controls:['auto','toggle','save','restore','refresh'].map(name=>({name,...measure('input-compatibility-'+name)}))};
         });
         assert.ok(data.documentOverflow<=2);assert.ok(data.dialog.x>=-1&&data.dialog.right<=width+1);assert.ok(data.dialog.scrollWidth-data.dialog.clientWidth<=2);assert.ok(data.section.scrollWidth-data.section.clientWidth<=2);
         assert.ok(data.controls.every(control=>control.x>=data.dialog.x&&control.right<=data.dialog.right+1));

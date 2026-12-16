@@ -22,10 +22,24 @@ def environment_override(source=None):
     return True if value == '1' else False if value == '0' else None
 
 
-def validated(value):
-    if not isinstance(value, dict) or set(value) != {'enabled'} or type(value['enabled']) is not bool:
-        raise ValueError('입력 호환성 설정은 켜기 또는 끄기만 선택해 주세요.')
-    return {'enabled': value['enabled']}
+def _saved_mode(value):
+    # The old troubleshooting switch wrote the same OFF as the settings UI.
+    # Preserve it at startup and distinguish it from a newly pinned OFF.
+    if isinstance(value, dict) and type(value.get('enabled')) is bool:
+        if set(value) == {'enabled'}:
+            return 'on' if value['enabled'] else 'legacy-off'
+        if value == {'enabled': False, 'mode': 'off'}:
+            return 'off'
+    raise ValueError('저장된 클릭 호환성 설정을 확인할 수 없습니다.')
+
+
+def _requested_mode(value):
+    if isinstance(value, dict):
+        if set(value) == {'enabled'} and type(value['enabled']) is bool:
+            return 'on' if value['enabled'] else 'off'
+        if set(value) == {'mode'} and value['mode'] in ('auto', 'on', 'off'):
+            return value['mode']
+    raise ValueError('클릭 호환성은 자동, 항상 사용, 사용 안 함 중에서 선택해 주세요.')
 
 
 def input_environment(value):
@@ -60,22 +74,40 @@ class InputCompatibility:
     def __init__(self, state, *, environment=None):
         self.path = Path(state) / 'input-compatibility.json'
         self.lock = threading.Lock()
-        self.preference = None
+        self.mode = 'auto'
         self.warning = None
         self.override = environment_override(environment)
         try:
-            self.preference = validated(read(self.path, 1024))
+            self.mode = _saved_mode(read(self.path, 1024))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError):
+            self.mode = None
             self.warning = PROFILE_WARNING
         # A running server owns one startup request. Later saves must not change
         # an unopened/recreated host indirectly or interrupt active work.
-        self.startup_enabled = (self.override if self.override is not None else
-                                self.preference['enabled'] if self.preference is not None else
-                                self.warning is None)
-        self.startup_automatic = (self.override is None and self.preference is None
-                                  and self.warning is None)
+        self.startup_enabled = self.override if self.override is not None else self.mode in ('auto', 'on')
+        self.startup_automatic = self.override is None and self.mode == 'auto'
+
+    def recovery_enabled(self):
+        """Select a replacement controller's route without changing the saved choice."""
+        with self.lock:
+            return self.override if self.override is not None else self.mode in ('auto', 'on', 'legacy-off')
+
+    def mark_recovered(self, applied: bool) -> bool:
+        """Called only after the replacement host verifies its profile, route and load."""
+        with self.lock:
+            if applied is not True or self.override is not None or self.mode != 'legacy-off':
+                return False
+            # A regular save during recovery changes self.mode, even when pinning
+            # the same OFF. Also preserve an out-of-process edit to the file.
+            try:
+                if _saved_mode(read(self.path, 1024)) != 'legacy-off':
+                    return False
+            except (OSError, ValueError, TypeError):
+                return False
+            self._store('auto')
+            return True
 
     def _snapshot(self, host):
         host = host if isinstance(host, dict) else {}
@@ -84,8 +116,9 @@ class InputCompatibility:
         environment = input_environment(host.get('environment'))
         can_enable = bool(self.override is None and available and applied is not None
                           and host.get('profileVerified') is True)
-        automatic = self.override is None and self.preference is None and self.warning is None
-        enabled = self.preference['enabled'] if self.preference is not None else self.warning is None
+        automatic = self.override is None and self.mode == 'auto'
+        enabled = self.mode in ('auto', 'on')
+        source = 'automatic' if automatic else 'default' if self.warning else 'preference'
         requested = self.override if self.override is not None else enabled
         reason_code, reason = None, None
         if not available:
@@ -96,11 +129,11 @@ class InputCompatibility:
             reason_code = 'environment_override'
             reason = '이번 실행은 별도로 지정한 입력 경로가 우선합니다. 저장한 선택은 이 실행 설정을 제거한 뒤 앱을 다시 시작할 때 적용됩니다.'
         return {
-            'enabled': enabled, 'applied': applied, 'requested': requested,
+            'mode': self.mode, 'enabled': enabled, 'applied': applied, 'requested': requested,
             'automatic': automatic, 'requestedKnown': True,
             'restartRequired': applied is not None and requested != applied,
             'available': available, 'canEnable': can_enable, 'override': self.override,
-            'source': 'environment' if self.override is not None else 'preference' if self.preference is not None else 'automatic' if automatic else 'default',
+            'source': 'environment' if self.override is not None else source,
             'reason': reason, 'reasonCode': reason_code, 'warning': self.warning,
             'environment': environment,
         }
@@ -109,28 +142,33 @@ class InputCompatibility:
         with self.lock:
             return self._snapshot(host)
 
-    def configure(self, value, host=None):
-        preference = validated(value)
-        with self.lock:
-            # Keeping an existing choice after an update is not a new opt-in.
-            # Turning off is always allowed, including a browser-only recovery.
-            if (preference['enabled'] and not (self.preference and self.preference['enabled'])
-                    and not self._snapshot(host)['canEnable']):
-                raise ValueError('전용 앱 창의 현재 입력 경로를 확인한 뒤 입력 호환성을 켜 주세요. 끄기는 언제든 저장할 수 있습니다.')
-            if preference != self.preference:
+    def _store(self, mode):
+        if self.mode == mode:
+            return
+        try:
+            safe(self.path)
+            if mode == 'auto':
+                # Absence is the automatic default, including on older clients.
+                self.path.unlink(missing_ok=True)
+            else:
+                preference = {'enabled': True} if mode == 'on' else {'enabled': False, 'mode': 'off'}
                 temporary = self.path.with_name('.input-compatibility-' + uuid.uuid4().hex + '.tmp')
                 try:
-                    safe(self.path)
                     with safe(temporary).open('x', encoding='utf-8') as stream:
                         json.dump(preference, stream)
-                    safe(self.path)
-                    os.replace(safe(temporary), self.path)
-                    self.preference = preference
-                    self.warning = None
-                except OSError as exc:
-                    raise OSError('입력 호환성 설정을 저장하지 못했습니다. 이전 선택을 유지합니다.') from exc
+                    os.replace(safe(temporary), safe(self.path))
                 finally:
                     safe(temporary).unlink(missing_ok=True)
+        except OSError as exc:
+            raise OSError('입력 호환성 설정을 저장하지 못했습니다. 이전 선택을 유지합니다.') from exc
+        self.mode, self.warning = mode, None
+
+    def configure(self, value, host=None):
+        mode = _requested_mode(value)
+        with self.lock:
+            if mode != 'off' and mode != self.mode and not self._snapshot(host)['canEnable']:
+                raise ValueError('전용 앱 창의 현재 입력 경로를 확인한 뒤 입력 호환성을 켜 주세요. 끄기는 언제든 저장할 수 있습니다.')
+            self._store(mode)
             return self._snapshot(host)
 
 

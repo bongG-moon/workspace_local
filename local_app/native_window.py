@@ -72,9 +72,9 @@ class DesktopHost:
         self.host_input_processing = (override if override is not None else
                                       host_input_processing if host_input_processing is not None else False)
         self._input_evidence = None
-        # The host currently reports applied input/profile facts only at its
-        # initial ready. Recovery can recreate a controller without a new ready,
-        # so any window failure retires these facts for this app launch.
+        self.on_input_stalled = None
+        self._stall_reported = False
+        # Only an acknowledged, verified replacement may publish new evidence.
         self._input_evidence_invalidated = False
         self.appearance = appearance
         self.reader = None
@@ -205,6 +205,10 @@ class DesktopHost:
                     responses.put_nowait(event)
                 elif kind in {'notification_opened', 'notification_dismissed'}:
                     self._notification_event(process, event)
+                elif (kind == 'input_stalled' and process is self.process and self.on_input_stalled
+                      and not self._stall_reported and not self.closed):
+                    self._stall_reported = True
+                    threading.Thread(target=self.on_input_stalled, name='workspace-input-recovery', daemon=True).start()
                 elif kind == 'close_requested' and self.on_close and not self.closed:
                     threading.Thread(target=self.on_close, name='workspace-desktop-close', daemon=True).start()
         except (OSError, ValueError, queue.Full):
@@ -227,7 +231,7 @@ class DesktopHost:
         self.sequence += 1
         sequence = self.sequence
         self._write({**payload, 'command': command, 'id': sequence})
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + (25 if command == 'recover_input' else 5)
         while time.monotonic() < deadline:
             event = self.responses.get(timeout=max(.01, deadline - time.monotonic()))
             if event.get('type') == 'exited':
@@ -237,6 +241,47 @@ class DesktopHost:
                     raise DesktopError()
                 return event
         raise DesktopError()
+
+    def watch_input(self):
+        # Opening a dialog must never queue behind a long recovery or shutdown.
+        if self._stall_reported or not self.lock.acquire(blocking=False):
+            return False
+        try:
+            if not self.input_compatibility_state()['ready']:
+                return False
+            return self._command('watch_input').get('watching') is True
+        except (OSError, ValueError, queue.Empty):
+            return False
+        finally:
+            self.lock.release()
+
+    def recover_input(self, target, expected_pid, *, automatic=False):
+        if type(target) is not bool or not self.lock.acquire(blocking=False):
+            return False
+        try:
+            process = self.process
+            if (not process or process.pid != expected_pid or
+                    self.input_compatibility_state().get('profileVerified') is not True):
+                return False
+            try:
+                event = self._command('recover_input', hostInputProcessing=target, automatic=automatic)
+            except (OSError, ValueError, queue.Empty):
+                self._input_evidence = None
+                return False
+            if event.get('replaced') is not True:
+                return False
+            if (process is not self.process or process.poll() is not None or self._input_evidence_invalidated
+                    or event.get('hostInputProcessing') is not target or event.get('userDataFolderVerified') is not True
+                    or event.get('pid') != expected_pid or event.get('runtime') != self.presentation.get('runtime')):
+                self._input_evidence = None
+                return False
+            self.host_input_processing = target
+            self.presentation['inputRouting'] = 'host' if target else 'default'
+            self._input_evidence = {'pid': expected_pid, 'applied': target, 'profileVerified': True,
+                                    'environment': input_environment(event.get('inputEnvironment'))}
+            return True
+        finally:
+            self.lock.release()
 
     def confirm_shutdown(self, confirmation_id):
         """Show the app's quit dialog; True acknowledges display, never consent."""

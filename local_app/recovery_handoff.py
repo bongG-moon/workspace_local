@@ -1,7 +1,8 @@
 """Explicit, bounded recovery from app history when native resume is unavailable.
 
-Folder recovery and trust happen first. Preview only produces a tool-free note;
-confirmation creates a separate task. Neither step sends a work request.
+An explicit folder recovery or a confirmed missing native session is required.
+Preview produces a tool-free note. Confirmation creates a separate task.
+Neither step sends a work request.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ import uuid
 from . import history, task_handoff, workspace_recovery
 from .bridge import runtime_context
 from .progress_log import clean_text
-from .workspace_preferences import identity
+from .workspace_preferences import ORDINARY_MODES, identity
 
 PREVIEW_SECONDS = 300
 MAX_PREVIEWS = 8
@@ -52,7 +53,11 @@ def _message_digest(messages):
 def current_conversation(item):
     """Copy only current-folder display text. Never reinstate an earlier /clear."""
     rows = []
+    if not isinstance(item.get('messages'), list):
+        raise ValueError('앱에 보관된 대화 기록을 확인하지 못했어요.')
     for message in reversed(item['messages'][-MAX_MESSAGES:]):
+        if not isinstance(message, dict):
+            raise ValueError('앱에 보관된 대화 기록을 확인하지 못했어요.')
         role, text = message.get('role'), message.get('text')
         if role not in ('user', 'assistant') or not isinstance(text, str):
             raise ValueError('앱에 보관된 대화 기록을 확인하지 못했어요.')
@@ -64,12 +69,16 @@ def current_conversation(item):
     return rows
 
 
-def current_summary_input(rows):
-    text, _, _ = _messages({'messages': rows})
+def _current_messages(rows):
+    text, digest, count = _messages({'messages': rows})
     if not any(m['role'] == 'user' and not task_handoff.is_command(m['text'].strip())
                for m in json.loads(text)['messages']):
         raise ValueError('현재 대화에 요약할 사용자 요청이 남아 있지 않아요. 원래 업무에서 계속해 주세요.')
-    return text
+    return text, digest, count
+
+
+def current_summary_input(rows):
+    return _current_messages(rows)[0]
 
 
 def _messages(item):
@@ -105,13 +114,55 @@ def _messages(item):
     return text, digest, len(rows)
 
 
-def _source(app, sid, *, job=None, related=True):
+def _missing_resume(item):
+    """Only the server may mark a specific failed native resume as recoverable."""
+    native = item.get('sessionId')
+    if not isinstance(native, str) or item.get('_missingResumeId') != native:
+        return False
+    try:
+        return str(uuid.UUID(native)) == native
+    except ValueError:
+        return False
+
+
+def _projection(item):
+    if 'workspaceRecovery' in item:
+        return _messages(item)
+    return _current_messages(current_conversation(item))
+
+
+class _FolderInUse(ValueError):
+    pass
+
+
+def _check_related(app, item):
+    if 'workspaceRecovery' in item:
+        return workspace_recovery.ensure_launch_available(app, item)
+    # Ordinary shared folders are allowed during normal work. For recovery,
+    # check active peers as for a folder reconnect, without changing that policy.
+    rows = workspace_recovery._related(app, item, Path(item['workspace']))
+    if any(row['busy'] for row in rows):
+        raise _FolderInUse('같거나 겹치는 폴더를 사용하는 다른 업무의 작업과 연결을 종료한 뒤 다시 확인해 주세요.')
+
+
+def _ordinary_controls(item):
+    controls = {**item.get('_idleRestoreControls', {}), **item.get('_sessionControls', {})}
+    if controls.get('permissionMode') is not None and controls['permissionMode'] not in ORDINARY_MODES:
+        controls['permissionMode'] = 'default'
+    if item.get('_allowBypass'):
+        controls.setdefault('permissionMode', 'default')
+    return {k: v for k, v in controls.items() if k in ('model', 'effort', 'permissionMode')}
+
+
+def _source(app, sid, *, job=None, related=True, projection=None):
     """Called under app.lock; only our exact reservation can be ignored."""
     app._require_running()
     item = app.require_work(sid)
-    if 'workspaceRecovery' not in item:
-        raise ValueError('폴더를 다시 연결한 업무에서 기록으로 이어갈 수 있어요.')
-    recovery = workspace_recovery.normalize(item['workspaceRecovery'], item['workspace'])
+    recovery = None
+    if 'workspaceRecovery' in item:
+        recovery = workspace_recovery.normalize(item['workspaceRecovery'], item['workspace'])
+    elif not _missing_resume(item):
+        raise ValueError('폴더를 다시 연결했거나 Claude가 원래 세션을 찾지 못한 업무에서 기록으로 이어갈 수 있어요.')
     own_job = job is not None and app._handoff_jobs.get(sid) is job
     if job is not None and (not own_job or job.is_set()):
         raise ValueError('인계문 정리를 취소했습니다. 기존 대화는 유지됩니다.')
@@ -119,25 +170,33 @@ def _source(app, sid, *, job=None, related=True):
     if reason:
         raise ValueError(reason)
     folder = workspace_recovery._directory(app, item['workspace'])
-    if recovery['requiresTrust'] or item.get('trusted') is not True or not app.workspace_preferences.approved(folder):
-        raise ValueError('다시 연결한 업무 폴더의 신뢰를 확인한 뒤 이어가 주세요.')
+    if ((recovery and recovery['requiresTrust']) or item.get('trusted') is not True
+            or not app.workspace_preferences.approved(folder)):
+        raise ValueError('업무 폴더의 신뢰를 확인한 뒤 이어가 주세요.')
     if not app.command:
         raise ValueError('Claude 실행 환경을 확인한 뒤 인계문을 정리해 주세요.')
     app._require_cli_ready()
+    if recovery is None:
+        app._check_import_context(item)
     if related:
-        workspace_recovery.ensure_launch_available(app, item)
-    text, message_digest, count = _messages(item)
+        _check_related(app, item)
+    text, message_digest, count = projection or _projection(item)
     command = list(app.command)
     config_path = Path(runtime_context(command)['configRoot'])
     if not config_path.is_absolute():
         raise ValueError('Claude 설정 폴더의 전체 경로를 확인한 뒤 이어가 주세요.')
     config = str(config_path.resolve())
+    if recovery is None and 'branch' in item and Path(item['branch']['configRoot']).resolve() != Path(config):
+        raise ValueError('원래 분기의 Claude 설정 위치를 확인해 주세요.')
     model = task_handoff.summary_model(item)
     # Use the same text retention as History.save, excluding transient message
     # metadata. Otherwise saving a long live response and reopening the app
     # would change the deterministic child ID without any new user request.
     stored = history.row({**{key: item.get(key) for key in history.KEYS},
                           'messages': item['messages']})['messages']
+    if recovery is None:
+        # A /clear or detachment boundary also changes which child can be reused.
+        stored = current_conversation({'messages': stored})
     durable_messages = _message_digest([{'role': m['role'], 'text': m['text']} for m in stored])
     # Child identity describes the retained work and its approved destination,
     # not runtime-only model controls that disappear on app restart. Current
@@ -147,6 +206,8 @@ def _source(app, sid, *, job=None, related=True):
     key = hashlib.sha256(json.dumps(durable, sort_keys=True, ensure_ascii=False,
                                    allow_nan=False).encode('utf-8')).hexdigest()
     binding = dict(key=key, liveMessages=message_digest, title=item['title'], command=command, model=model, info=app.info)
+    if recovery is None:
+        binding.update(controls=_ordinary_controls(item), inherit=bool(item.get('_inheritPermissionMode')))
     signature = hashlib.sha256(json.dumps(binding, sort_keys=True, ensure_ascii=False,
                                          allow_nan=False).encode('utf-8')).hexdigest()
     return item, key, text, count, command, config, model, signature
@@ -165,19 +226,20 @@ def availability(app, item):
     """Selected-task read only; no model or native transcript discovery."""
     with app.lock:
         _cache(app)
-        if 'workspaceRecovery' not in item:
+        if 'workspaceRecovery' not in item and not _missing_resume(item):
             return {'canHandoff': False, 'hasHandoffHistory': False, 'handoffReason': ''}
         try:
-            _messages(item)
-            history = True
+            projection = _projection(item)
         except (ValueError, TypeError, OSError):
-            history = False
+            return {'canHandoff': False, 'hasHandoffHistory': False, 'handoffReason': ''}
         try:
-            _source(app, item['id'])
-            return {'canHandoff': True, 'hasHandoffHistory': history, 'handoffReason': ''}
+            _source(app, item['id'], projection=projection)
+            return {'canHandoff': True, 'hasHandoffHistory': True, 'handoffReason': ''}
+        except _FolderInUse as exc:
+            return {'canHandoff': False, 'hasHandoffHistory': True, 'handoffReason': str(exc)}
         except (ValueError, TypeError, OSError, RuntimeError):
             # The detailed guard is returned by the explicit preview request.
-            return {'canHandoff': False, 'hasHandoffHistory': history,
+            return {'canHandoff': False, 'hasHandoffHistory': True,
                     'handoffReason': '업무 폴더의 신뢰와 이전 연결, 진행 중인 작업을 확인해 주세요.'}
 
 
@@ -266,18 +328,23 @@ def preview(app, sid, *, refresh=False, request_id=None):
                      'messageCount': count, 'expires': time.monotonic() + PREVIEW_SECONDS}
             cache[token] = entry
             return {**_public(entry, token), 'reused': True}
-        workspace_recovery.ensure_launch_available(app, item)
+        _check_related(app, item)
         if len(app._handoff_jobs) >= 2:
             raise ValueError('다른 업무의 인계문을 정리하고 있어요. 잠시 뒤 다시 시도해 주세요.')
         owner = id(item)
         folder, title = Path(item['workspace']), item['title']
+        same_folder = 'workspaceRecovery' not in item
         info = dict(app.info)
         cancel = app._handoff_jobs[sid] = _PreviewJob(request_id)
     try:
         method = 'claude'
         try:
-            summary = task_handoff.summarize_history(command, info, folder, text, model, cancel, config)
-        except task_handoff.HistorySummaryUnavailable:
+            summary = task_handoff.summarize_history(command, info, folder, text, model, cancel, config,
+                                                     **({'same_folder': True} if same_folder else {}))
+        except (task_handoff.HistorySummaryUnavailable, task_handoff.SummaryError) as exc:
+            if isinstance(exc, task_handoff.SummaryError) and (
+                    not same_folder or exc.reason not in {'format', 'context', 'execution'}):
+                raise
             if cancel.is_set():
                 raise ValueError('인계문 정리를 취소했습니다. 기존 대화는 유지됩니다.')
             summary = task_handoff.history_excerpt(text)
@@ -335,9 +402,8 @@ def commit(app, sid, confirmation_token):
                     or note.get('summaryMethod', 'claude') != entry.get('summaryMethod', 'claude')):
                 raise ValueError('복구한 새 대화의 출처를 확인하지 못했어요.')
             return {'ok': True, 'reused': True, 'session': app.public(child)}
-        workspace_recovery.ensure_launch_available(app, parent)
+        _check_related(app, parent)
         app._check_session_capacity()
-        recovery = workspace_recovery.normalize(parent['workspaceRecovery'], parent['workspace'])
         note = task_handoff.normalize_handoff(dict(sourceTaskId=sid, sourceTitle=entry['sourceTitle'],
             summary=entry['summary'], configRoot=entry['configRoot'], source='app-history', recoveryKey=key,
             summaryMethod=entry.get('summaryMethod', 'claude')))
@@ -346,14 +412,22 @@ def commit(app, sid, confirmation_token):
                      title=app.unique_title(parent['title'][:92] + ' (복구)'), titleSource='manual', titleRevision=0,
                      created=now, updated=now, lastActivityAt=now, pinned=False, trusted=True,
                      messages=[], sessionId=None, seq=0, state='idle', events=[], requests={}, bridge=None,
-                     attachments=[], artifacts=[], lastRunId=None, modelOverride=None, handoff=note,
-                     workspaceRecovery=dict(previousWorkspace=recovery['previousWorkspace'],
-                         workspace=entry['workspace'], requiresTrust=False, nativeSessionId=None),
-                     _sessionControls={'permissionMode': 'default'})
+                     attachments=[], artifacts=[], lastRunId=None, modelOverride=None, handoff=note)
+        if 'workspaceRecovery' in parent:
+            recovery = workspace_recovery.normalize(parent['workspaceRecovery'], parent['workspace'])
+            child['workspaceRecovery'] = dict(previousWorkspace=recovery['previousWorkspace'],
+                workspace=entry['workspace'], requiresTrust=False, nativeSessionId=None)
+            child['_sessionControls'] = {'permissionMode': 'default'}
+        else:
+            child['_sessionControls'] = _ordinary_controls(parent)
         previous_preferences = app.workspace_preferences.data
         app.sessions[child_id] = child
         try:
-            app.workspace_preferences.remember_mode(child, 'default')
+            if 'permissionMode' in child['_sessionControls']:
+                app.workspace_preferences.remember_mode(child, child['_sessionControls']['permissionMode'])
+            elif parent.get('_inheritPermissionMode'):
+                child['_inheritPermissionMode'] = True
+                app.workspace_preferences.remember_mode(child, None, inherit=True)
             app.save(child_id)
         except (OSError, ValueError):
             app.sessions.pop(child_id, None)

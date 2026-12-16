@@ -88,7 +88,7 @@ expected.add('local_app/project_preview.py')
 expected.update({'local_app/web/row-drafts.js','local_app/web/result-explorer.js','local_app/web/result-explorer.css'})
 expected.update({'local_app/web/zoom-feedback.js', 'local_app/web/zoom-feedback.css'})
 expected.update({'local_app/web/input-keys.js', 'local_app/web/chat-shortcuts.js', 'local_app/web/chat-shortcuts.css'})
-expected.update({'local_app/ui_health.py','local_app/web/startup-health.js','local_app/web/startup-health.css'})
+expected.update({'local_app/ui_health.py','local_app/web/input-recovery.js','local_app/web/startup-health.js','local_app/web/startup-health.css'})
 expected.update({'local_app/native_window.py','deploy/Workspace.Desktop.cs','deploy/WebView2.lock.json',
                  'deploy/New-WorkspaceDesktop.ps1','deploy/Workspace.Version.ps1','deploy/CompanyWorkspace.Standalone.manifest',
                  'docs/WORKSPACE_0.18.0_NATIVE_WINDOW.md'})

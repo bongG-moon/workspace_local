@@ -67,6 +67,7 @@ globalThis.WorkspaceRecovery = (() => {
     const reused = handoffNote?.reused === true;
     nodes.handoffTitle.textContent = reused ? "복구한 대화 이어가기" : "기록으로 새 대화";
     nodes.handoffExplainer.textContent = reused ? "기존 대화를 그대로 열어요. 다음 요청은 직접 보내 주세요."
+      : value?.missingResume ? "원래 업무는 그대로 두고 같은 폴더에 새 대화를 만들어요. 아래 내용을 확인한 뒤 시작해 주세요."
       : "기존 업무는 보관하고 새 대화를 준비해요. 다음 요청은 직접 보내 주세요.";
     nodes.handoffClose.setAttribute("aria-label", reused ? "복구한 대화 안내 닫기" : "새 대화 준비 닫기");
     nodes.handoffSummary.setAttribute("aria-label", reused ? "복구한 대화의 시작 내용" : "새 대화에 전달할 내용");
@@ -89,6 +90,7 @@ globalThis.WorkspaceRecovery = (() => {
     if (visible) {
       nodes.noticeText.textContent = value.pendingTrust ? "업무 폴더를 다시 연결했어요. 새 위치의 신뢰를 확인해 주세요."
         : value.status === "missing" ? "업무 폴더를 찾을 수 없어요. 대화 기록은 그대로 보관되어 있습니다."
+        : value.missingResume && value.canHandoff ? "앱에 남은 대화를 요약해 같은 폴더에서 이어갈 수 있어요."
         : value.canHandoff === true ? "이전 대화를 불러오기 어렵다면, 앱에 남은 기록으로 새 대화를 시작할 수 있어요."
         : handoffBlocked ? value.handoffReason
         : value.reason || "업무 폴더에 접근할 수 없어요. 드라이브 연결과 접근 권한을 확인해 주세요.";
@@ -137,7 +139,7 @@ globalThis.WorkspaceRecovery = (() => {
     nodes.dialog.setAttribute("aria-busy", String(working || checking || reviewing));
   }
 
-  async function check() {
+  async function check(retry = true) {
     const item = context();
     if (!item) { reset(); return null; }
     const ticket = ++checkTicket;
@@ -149,6 +151,13 @@ globalThis.WorkspaceRecovery = (() => {
       if (ticket !== checkTicket || !current(item)) return null;
       if (!valid(data) || data.workspace !== item.workspace) throw Error("업무 폴더 확인 정보를 다시 불러와 주세요.");
       value = pendingTrust && data.status === "available" ? {...data,pendingTrust:true} : data;
+      // A reader can report failure just before the HTTP sender releases the task.
+      // Retry once in that short transition, never poll other tasks or the filesystem.
+      if (retry && data.pendingCleanup && data.missingResume && !data.canHandoff) {
+        setTimeout(() => {
+          if (ticket === checkTicket && current(item)) void check(false);
+        }, 450);
+      }
       if (nodes.dialog.open && !data.canRecreate && nodes.recreate.checked) { clearReview();clearTrust();nodes.recreate.checked = false;nodes.connect.checked = true; }
       return data;
     } catch (error) {
@@ -375,6 +384,9 @@ globalThis.WorkspaceRecovery = (() => {
   }
 
   return {mount,reset,selected:()=>void check(),open,openHandoff,changed:paint,
+    connectionChanged:id=>{
+      if (current(owner) && owner.id === id && (value?.missingResume || checking)) void check();
+    },
     needsRecovery:()=>current(owner)&&value?.status==="missing",
     awaitingTrust:()=>current(owner)&&value?.pendingTrust===true,
     failure:(error,id)=>{ if (["workspace_missing","resume_session_not_found","cli_recovery_failed"].includes(error?.code) && context()?.id === id) void check(); }};
