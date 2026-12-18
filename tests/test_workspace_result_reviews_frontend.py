@@ -98,6 +98,40 @@ class ResultReviewsFrontendTests(unittest.TestCase):
           selectionGeneration++;await reveal(rows.at(-1)).onclick();assert.equal(posts.length,3);
         })()""")
 
+    def test_failed_rejected_and_cancelled_navigation_resume_only_the_retained_file_controls(self):
+        self.run_case(r"""(async()=>{
+          const file={runId:'now',name:'report.html',path:'C:/task/docs/report.html',change:'created',attribution:'tool'};
+          const previews=[],posts=[],added=[];
+          poll=()=>{};preview=async path=>previews.push(path);
+          api=async()=>({...snapshot([file],[candidate]),files:[file],directory:'docs'});
+          await refreshInspector();setPanel('sources',{user:true});$('files').scrollTop=80;
+          const material=$('files').querySelector('.file'),result=$('results-list').querySelector('.result-card');
+          const gallery=$('conversation').children.find(row=>row.dataset.runId==='now');
+          const observe=$('results-list').querySelector('.observed-changes');
+          globalThis.WorkspaceAttachments={addPath:(path,context)=>added.push({path,...context})};
+          for(const route of ['fail','reject','cancel']){
+            let resolve,reject;
+            api=(path,body)=>path.startsWith('/api/session?')?new Promise((ok,no)=>{resolve=ok;reject=no;}):posts.push(body);
+            const opening=selectSession('B',{canActivate:()=>false});
+            material.onclick();button(result,'이 결과로 요청').onclick();button(gallery,'보고서 보기').onclick();
+            assert.equal(previews.length,0);assert.equal(added.length,0);
+            if(route==='fail'){reject(Error('missing'));await assert.rejects(opening,/missing/);}
+            else {if(route==='cancel')cancelPendingSessionSelection();resolve({id:'B'});assert.equal(await opening,false);}
+            assert.equal(active.id,'A');assert.equal(materialLocation.directory,'docs');
+            assert.equal($('files').scrollTop,80);assert.equal(userSelectedInspectorPanel(),'sources');
+            material.onclick();button(result,'미리보기').onclick();button(gallery,'보고서 보기').onclick();
+            assert.deepEqual(previews.splice(0),[file.path,file.path,file.path]);
+            button(result,'이 결과로 요청').onclick();
+            assert.deepEqual(added.shift(),{path:file.path,id:'A',kind:'work',generation:selectionGeneration});
+            await button(result,'기본 앱에서 열기').onclick();await button(observe,'폴더에서 보기').onclick();
+            await button(gallery,'폴더에서 보기').onclick();
+            assert.deepEqual(posts.splice(0),[{id:'A',path:file.path,action:'open'},
+              {id:'A',path:candidate.path,action:'reveal'},{id:'A',path:file.path,action:'reveal'}]);
+          }
+          selectionGeneration++;material.onclick();button(result,'미리보기').onclick();button(gallery,'보고서 보기').onclick();
+          assert.equal(previews.length,0);
+        })()""")
+
     def test_candidate_folder_opens_its_own_path_in_both_views_without_confirming(self):
         self.run_case(r"""(async()=>{
           const rows=Array.from({length:7},(_,i)=>({...candidate,id:'c-'+i,path:'C:/task/'+i+'.py',

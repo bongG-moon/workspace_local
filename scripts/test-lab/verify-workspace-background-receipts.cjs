@@ -232,6 +232,23 @@ async function run(){
   await selected(second.id);await selected(first.id);await card('still-running').waitFor({state:'attached'});
   assert.equal(await earlier.count(),0);assert.equal(await card('clipped-job').count(),0);
   checks.push('An older completion without its original message stays separate, acknowledges once when seen, retains position and expansion, and leaves the next restored view.');
+  const looseId='7'.repeat(64),looseCard=card('unassigned-error');
+  first.backgroundTasks.push(task('unassigned-error','error',null,looseId,160));
+  first.backgroundTasksRevision=++revision;await apply();
+  await looseCard.evaluate(node=>node.scrollIntoView({block:'center'}));
+  await page.waitForFunction(()=>document.querySelector('[data-background-task-id="unassigned-error"]')?.dataset.backgroundReceiptSeen==='true');
+  await page.evaluate(next=>{
+   active.lastRunId=next.runId;
+   renderMessage(next);
+   setStatus('running',null,next.runId);
+   return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+  },message('next-request','다음 요청입니다.','user'));
+  assert.equal(await looseCard.count(),0,'A seen failure followed another request');
+  assert.equal(await card('old-error').count(),1);
+  await selected(second.id);await selected(first.id);await card('still-running').waitFor({state:'attached'});
+  assert.equal(await looseCard.count(),0);
+  assert.equal(reads.flatMap(row=>row.receiptIds).filter(id=>id===looseId).length,1);
+  checks.push('An unassigned failure reads once and clears on the next request without returning on reopen or losing an anchored failure.');
   await selected(second.id);
   await page.setViewportSize({width:1240,height:740});
   const parsedId='f'.repeat(64),parseTask={...task('parse','running','parse-run',null,200),description:'70쪽 보고서 분석'};

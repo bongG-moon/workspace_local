@@ -151,6 +151,69 @@ class BackgroundTasksFrontendTests(unittest.TestCase):
           assert.equal(resets,2);assert.equal(WorkspaceBackgroundTasks.unread(active).length,1);
         """)
 
+    def test_seen_unassigned_failure_does_not_follow_the_next_request_or_reopen(self):
+        self.run_case("""
+          const receipt='a'.repeat(64),tasks=WorkspaceBackgroundTasks,conversation=$('conversation');
+          const insert=conversation.insertBefore.bind(conversation);
+          conversation.insertBefore=(node,next)=>next==null?conversation.append(node):insert(node,next);
+          active={id:'s1',state:'done',lastRunId:'one',backgroundTasks:[
+            {id:'job',runId:null,state:'error',completionReceipt:{id:receipt,seen:false}}]};
+          sessions=[active];renderSessions=()=>{};
+          const queue=[];requestAnimationFrame=fn=>queue.push(fn);
+          const paint=()=>{tasks.sync();while(queue.length)queue.shift()();};
+          const post=run=>{const message=el('article',null,'message');message.dataset.runId=run;conversation.append(message);return message;};
+          const card=()=>conversation.querySelector('.background-task-card');
+          post('one');tasks.reset(active.id);paint();
+          const firstCard=card();assert.ok(firstCard);
+          tasks.acknowledge('s1',[receipt]);paint();
+          assert.equal(card(),firstCard);assert.equal(card().dataset.backgroundReceiptSeen,'true');
+          const reply=post('one');paint();
+          assert.ok(conversation.children.includes(firstCard));
+          assert.ok(conversation.children.indexOf(firstCard)<conversation.children.indexOf(reply));
+          active.lastRunId='two';active.state='running';post('two');paint();
+          assert.ok(!card(),'seen failure remained under a new request');
+          tasks.reset();tasks.restore();paint();
+          assert.ok(!card(),'seen failure was recreated on reopen');
+          assert.equal(active.backgroundTasks.length,1);
+          active.backgroundTasks[0].completionReceipt={id:'b'.repeat(64),seen:false};paint();
+          assert.equal(card().dataset.backgroundReceiptId,'b'.repeat(64));
+          active.lastRunId='three';post('three');paint();
+          assert.equal(card().dataset.backgroundReceiptSeen,'false');
+          assert.equal(tasks.status(active),'error');
+          tasks.acknowledge('s1',['b'.repeat(64)]);paint();
+          tasks.reset();tasks.restore();paint();
+          assert.ok(!card());
+        """)
+
+    def test_detached_details_stay_open_and_historical_failures_do_not_replay(self):
+        self.run_case("""
+          const tasks=WorkspaceBackgroundTasks,conversation=$('conversation');
+          active={id:'s1',lastRunId:'one',backgroundTasks:[
+            {id:'job',state:'running'},{id:'untracked',state:'error'}]};
+          sessions=[active];renderSessions=()=>{};
+          const queue=[];requestAnimationFrame=fn=>queue.push(fn);
+          const flush=()=>{while(queue.length)queue.shift()();};
+          tasks.reset(active.id);tasks.restore();flush();
+          assert.equal(conversation.children.length,1);
+          const card=conversation.firstChild,details=card.firstChild;
+          assert.equal(card.dataset.backgroundTaskId,'job');
+          active.lastRunId='two';tasks.sync();flush();
+          assert.equal(card.dataset.state,'running');
+          const failure={id:'job',state:'error',completionReceipt:{id:'a'.repeat(64),seen:false}};
+          active.backgroundTasks=[failure];tasks.sync();flush();
+          assert.equal(card.dataset.state,'error');
+          details.open=true;tasks.acknowledge('s1',[failure.completionReceipt.id]);flush();
+          active.lastRunId='three';tasks.sync();flush();
+          assert.equal(conversation.firstChild,card);assert.equal(details.open,true);
+          details.open=false;for(const fn of details.listeners.toggle)fn();flush();
+          assert.equal(conversation.children.length,0);
+          active.backgroundTasks=[{id:'untracked',state:'running'}];tasks.sync();flush();
+          active.backgroundTasks[0].state='error';tasks.sync();flush();
+          assert.equal(conversation.firstChild.dataset.state,'error');
+          tasks.reset();tasks.restore();flush();
+          assert.equal(conversation.children.length,0);
+        """)
+
     def test_clipped_unread_summaries_stay_separate_and_stable_until_reopen(self):
         self.run_case("""
           const task=(id,state,seen=false)=>({id,runId:'old-'+id,state,completionReceipt:{id:id.repeat(64),seen}});

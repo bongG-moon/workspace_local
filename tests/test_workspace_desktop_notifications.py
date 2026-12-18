@@ -58,6 +58,18 @@ class DesktopNotificationTests(unittest.TestCase):
         self.assertNotIn('revision', stored)
         self.assertEqual({'schemaVersion', 'preferences', 'inbox', 'seen'}, set(stored))
 
+    def test_archive_projection_only_mentions_retained_owners_and_does_not_persist(self):
+        self.publish()
+        self.publish(event='second')
+        self.publish(sid=self.other)
+        previous = self.center.path.read_bytes()
+        archived = self.center.snapshot(archived={self.sid, str(uuid.uuid4())})
+        self.assertEqual([self.sid], archived['archivedSessionIds'])
+        self.assertEqual(3, archived['unreadCount'])
+        self.assertEqual([], self.center.snapshot(archived=set())['archivedSessionIds'])
+        self.assertNotIn('archivedSessionIds', self.center.snapshot())
+        self.assertEqual(previous, self.center.path.read_bytes())
+
     def test_completed_attention_and_error_use_fixed_messages_and_only_task_metadata(self):
         for kind in ('completed', 'attention', 'error'):
             row = self.publish(kind=kind)

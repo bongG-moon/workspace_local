@@ -131,6 +131,29 @@ class EventRecoveryHTTPTests(unittest.TestCase):
         for index in range(320):
             self.app.emit(self.sid, 'assistant_delta', {'messageId': 'second', 'index': 0, 'text': f'{index} '})
 
+    def test_session_returns_live_prefix_at_the_poll_cursor_only_for_current_run(self):
+        self.item.update(state='running', lastRunId='run-a')
+        self.app.emit(self.sid, 'assistant', {'text': 'earlier'})
+        self.app.emit(self.sid, 'assistant_delta', {'messageId': 'm', 'text': '앞부분'})
+        path = f'/api/session?id={self.sid}'
+        view = self.fetch(path)
+        self.assertEqual(['earlier'], [row['text'] for row in view['messages']])
+        part, = view['streams']
+        self.assertEqual(('run-a', 0, '앞부분'), (part['runId'], part['afterMessage'], part['text']))
+        self.assertNotIn('streams', self.app.public(self.item))
+        self.app.emit(self.sid, 'assistant_delta', {'messageId': 'm', 'text': ' 뒷부분'})
+        self.assertEqual([' 뒷부분'], [e['data']['text'] for e in self.events(view['seq'])['events']])
+        self.assertEqual('앞부분 뒷부분', self.fetch(path)['streams'][0]['text'])
+        self.item['lastRunId'] = 'run-b'
+        self.assertNotIn('streams', self.fetch(path))
+        self.item.update(lastRunId='run-a', state='stopped')
+        self.assertNotIn('streams', self.fetch(path))
+        self.item['state'] = 'running'
+        self.app.emit(self.sid, 'assistant', {'messageId': 'm', 'text': '앞부분 뒷부분'})
+        completed = self.fetch(path)
+        self.assertNotIn('streams', completed)
+        self.assertEqual('앞부분 뒷부분', completed['messages'][-1]['text'])
+
     def test_actual_http_gap_returns_completed_answer_and_full_partial_prefix_once(self):
         self.item['state'] = 'running'
         self.overflow()

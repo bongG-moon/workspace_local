@@ -44,17 +44,20 @@ globalThis.WorkspaceExecutionView = (() => {
     return (documents.length?documents:ordered).slice(0,6);
   }
   const codeFile = file => /\.(?:md|js|mjs|cjs|jsx|ts|tsx|py|pyi|css|scss|sql|ps1|sh|bash|bat|cmd|yaml|yml|json|jsonc|toml|xml|ini|cfg|svg|cs|java|go|rs|c|h|cpp|hpp|r|rb|php|swift|kt)$/i.test(file.path);
-  function folderButton(path, owner, generation, valid) {
+  function resume(id) {
+    if (id === sessionId) for (const gallery of galleries.values()) gallery.view.generation = selectionGeneration;
+  }
+  function folderButton(path, owner, valid) {
     const button=el("button","폴더에서 보기","text-button run-result-folder");
     button.type="button";button.disabled=!!boot.demo;button.title=path;
     button.setAttribute("aria-label",basename(path)+" 폴더에서 보기");
     button.onclick=()=>{
-      if(button.isConnected&&valid())return openFileAction("reveal",{sessionId:owner,path,generation});
+      if(button.isConnected&&valid())return openFileAction("reveal",{sessionId:owner,path,generation:selectionGeneration});
     };
     return button;
   }
-  function reviewActions(card, runId, items, legacy = false) {
-    const owner = sessionId, generation = selectionGeneration;
+  function reviewActions(card, runId, items, legacy, valid) {
+    const owner = sessionId;
     const actions = el("div",null,"run-result-actions");
     function add(file,label,open) {
       if (!file || legacy) return;
@@ -62,8 +65,9 @@ globalThis.WorkspaceExecutionView = (() => {
       button.type = "button";
       button.title = (file.name || file.path) + " · " + label;
       button.onclick = () => {
-        if (!currentFileLocation(owner,generation) || !card.isConnected) return;
-        Promise.resolve(open(file,button)).catch(err => {if (currentFileLocation(owner,generation)) toast(err.message);});
+        if (!valid()) return;
+        const generation = selectionGeneration;
+        Promise.resolve(open(file,button)).catch(err => {if (generation === selectionGeneration && valid()) toast(err.message);});
       };
       actions.append(button);
     }
@@ -77,8 +81,7 @@ globalThis.WorkspaceExecutionView = (() => {
     add(file, diffLabel,
       (file,opener)=>globalThis.WorkspaceProductivityActions?.openChanges({
         sessionId:owner,runId,path:items.length===1?file.path:undefined,opener}));
-    if(items.length===1)actions.append(folderButton(file.path,owner,generation,
-      ()=>card.isConnected&&currentFileLocation(owner,generation)));
+    if(items.length===1)actions.append(folderButton(file.path,owner,valid));
     if (actions.children.length) card.append(actions);
   }
   function observedCard(changes, {sessionId:owner=sessionId, current:valid=()=>current(), onConfirmed=()=>refreshResults(), previous} = {}) {
@@ -86,7 +89,6 @@ globalThis.WorkspaceExecutionView = (() => {
     const rows=(changes||[]).filter(file=>file.attribution==="observed"&&file.id&&file.runId);
     if(!rows.length)return null;
     if(previous){previous.updateCandidates(rows);return previous;}
-    const generation=selectionGeneration;
     const section=el("section",null,"observed-changes");
     const title=el("h3","명령 실행 중 확인된 폴더 변경");
     const note=el("p","다른 업무나 외부에서 바꾼 파일이 포함될 수 있어요. 확인한 파일만 이 업무 결과에 추가하세요.","observed-changes-note");
@@ -104,7 +106,7 @@ globalThis.WorkspaceExecutionView = (() => {
         if(!activeRow()||pendingReviews.has(key))return;
         return globalThis.WorkspaceProductivityActions?.openChanges({sessionId:owner,runId:file.runId,candidateId:file.id,path:file.path,opener:compare});
       });
-      actions.append(folderButton(file.path,owner,generation,activeRow));
+      actions.append(folderButton(file.path,owner,activeRow));
       async function decide(action){
         if(!activeRow()||pendingReviews.has(key))return;
         pendingReviews.add(key);
@@ -200,6 +202,7 @@ globalThis.WorkspaceExecutionView = (() => {
       globalThis.WorkspaceToolActivity.renderExecution(record,restoring);
       cards.get(key)?.remove();cards.delete(key);return;
     }
+    if(!canPlaceRequestEvidence(record.runId,restoring,$("conversation").children))return;
     let card = cards.get(key), wasOpen = false;
     if (card) wasOpen=card.querySelector("details")?.open===true;
     else {
@@ -238,6 +241,9 @@ globalThis.WorkspaceExecutionView = (() => {
   }
   function results(runId, files, restoring = false, observedChanges = []) {
     if(!current() || !runId)return;
+    if(!canPlaceRequestEvidence(runId,restoring,$("conversation").children)){
+      galleries.get(runId)?.card.remove();galleries.delete(runId);return;
+    }
     const items=orderFiles((files||[]).filter(file=>file.runId===runId&&file.attribution!=="observed")),
       candidates=(observedChanges||[]).filter(file=>file.runId===runId&&file.attribution==="observed"),
       signature=JSON.stringify([items.map(file=>[file.path,file.observedAt,file.change,file.attribution]),candidates]);
@@ -253,15 +259,16 @@ globalThis.WorkspaceExecutionView = (() => {
       const counts=[created && `새 파일 ${created}개`, modified && `수정한 파일 ${modified}개`,deleted&&`삭제된 파일 ${deleted}개`].filter(Boolean);
       if (counts.length) card.append(el("div",counts.join(" · "),"run-result-counts"));
     }
-    const owner=sessionId,generation=selectionGeneration,valid=()=>card.isConnected&&currentFileLocation(owner,generation);
+    const owner=sessionId,view={generation:selectionGeneration};
+    const valid=()=>card.isConnected&&galleries.get(runId)?.view===view&&currentFileLocation(owner,view.generation);
     const options={sessionId:owner,workspace:active.workspace,
-      ...(items.length>1?{fileAction:path=>folderButton(path,owner,generation,valid)}:{}),onOpenFile:(path) => {
+      ...(items.length>1?{fileAction:path=>folderButton(path,owner,valid)}:{}),onOpenFile:(path) => {
       if (!valid()) return;
       return preview(path,{changeRunId:runId});
     }};
     const primary=primaryFiles(items);
     appendResultFiles(card,primary,options);
-    if(items.length)reviewActions(card,runId,items,legacy);
+    if(items.length)reviewActions(card,runId,items,legacy,valid);
     if(items.length>primary.length){
       const detail=el("details",null,"run-results-more"),content=el("div");
       detail.append(el("summary",`전체 변경 파일 ${items.length}개 보기`),content);
@@ -277,7 +284,7 @@ globalThis.WorkspaceExecutionView = (() => {
         if(last?.nextSibling)$("conversation").insertBefore(card,last.nextSibling);else $("conversation").append(card);
       }else $("conversation").append(card);
     }
-    galleries.set(runId,{card,signature});
+    galleries.set(runId,{card,signature,view});
     while(galleries.size>8){const first=galleries.keys().next().value;galleries.get(first).card.remove();galleries.delete(first);}
     if(typeof boundConversation==="function")boundConversation(card);
   }
@@ -300,5 +307,5 @@ globalThis.WorkspaceExecutionView = (() => {
     // history save. Place it beside its own response, even without an old card.
     for(const run of retained)results(run,artifacts,true,observedChanges);
   }
-  return {reset,render,results,restore,syncResults,observedCard,orderFiles,primaryFiles,codeFile,records,syncActivityVisibility};
+  return {reset,resume,render,results,restore,syncResults,observedCard,orderFiles,primaryFiles,codeFile,records,syncActivityVisibility};
 })();

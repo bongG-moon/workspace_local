@@ -116,6 +116,16 @@ class HistoryReadWindowTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             future.result(timeout=.08)
 
+    def test_leased_session_includes_the_same_live_text_and_cursor_as_normal_read(self):
+        self.item.update(state='running', lastRunId='current')
+        self.app.emit(self.sid, 'assistant_delta', {'messageId': 'live', 'text': 'partial'})
+        normal = decoded(self.app.session_response(self.sid))
+        self.assertEqual('partial', normal['streams'][0]['text'])
+        with self.blocked_save():
+            leased = self.pool.submit(self.app.session_response, self.sid).result(timeout=1)
+        self.assertIsInstance(leased, bytes)
+        self.assertEqual(normal, decoded(leased))
+
     def test_other_loaded_session_and_ready_events_do_not_wait_for_disk(self):
         session = self.app.public(self.item)
         events = self.app.poll_events(self.sid, 0, timeout=0)

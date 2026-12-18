@@ -108,24 +108,40 @@ globalThis.WorkspaceBackgroundTasks = (() => {
     summary.append(marker,label,separator,name,time,chevron);
     const content=el("div",null,"background-task-details"),description=el("p"),updated=el("p"),explanation=el("p"),scope=el("p");content.append(description,updated,explanation,scope);detail.append(summary,content);
     const note=el("p",null,"background-task-note");card.append(detail,note);
-    return {card,detail,label,name,time,description,updated,explanation,scope,note,record};
+    const view={card,detail,label,name,time,description,updated,explanation,scope,note,record};
+    detail.addEventListener("toggle",()=>{
+      if(!detail.open&&view.detachedId&&view.detachedRun!==active?.lastRunId)sync();
+    });
+    return view;
   }
   function paint(){
     frame=null;if(!current())return;
     const conversation=$("conversation"),children=[...conversation.children].filter(node=>node!==earlier),eligible=records(active);
-    const retained=new Set();
+    const retained=new Set(),anchors=new Map();
+    for(const node of children){
+      // A file or tool card may extend a visible request, never revive one.
+      if(node.dataset.runId&&(isRequestMessage(node)||anchors.has(node.dataset.runId)&&isRequestEvidence(node)))
+        anchors.set(node.dataset.runId,node);
+    }
     for(const record of eligible){
       // Never attach an old result to the newest request. If history clipped
       // its anchor, keep an unread result accessible without reviving the run.
-      const anchors=children.filter(node=>node.dataset.runId===record.runId&&!node.classList.contains("background-task-card")&&!node.classList.contains("request-record-slot")&&!node.classList.contains("request-timing"));
-      const anchor=record.runId?anchors.at(-1):children.filter(node=>!node.classList.contains("background-task-card")).at(-1);
+      const anchor=anchors.get(record.runId);
       const clipped=record.runId&&!anchor,receipt=record.completionReceipt,key=recordKey(record);
       let view=views.get(key);
-      // Acknowledging an earlier result must not close an expanded card or
-      // move the reader. Drop seen results when this conversation is reopened.
-      if(clipped&&(!receipt||receipt.seen&&view?.earlierReceipt!==receipt.id))continue;
+      // A detached result can stay open while the user is reading it. Never
+      // replay seen results or untracked historical snapshots as new notices.
+      const detached=!anchor&&["completed","error","cancelled"].includes(record.state);
+      const resultId=receipt?.id||record.state;
+      if(clipped&&!receipt)continue;
+      if(detached&&receipt?.seen!==false){
+        if(!view||(receipt&&view.detachedId!==resultId))continue;
+        if(view.detachedId===resultId&&view.detachedRun!==active.lastRunId&&!view.detail.open)continue;
+      }
       retained.add(key);
       if(!view){view=create(record);views.set(key,view);}view.record=record;
+      if(detached&&view.detachedId!==resultId)view.detachedRun=active.lastRunId;
+      view.detachedId=detached?resultId:null;
       view.card.dataset.backgroundTaskId=record.id;view.card.dataset.runId=record.runId;view.card.dataset.state=record.state;view.card.dataset.connectionGeneration=record.connectionGeneration;
       if(record.completionReceipt){view.card.dataset.backgroundReceiptId=record.completionReceipt.id;view.card.dataset.backgroundReceiptSeen=String(record.completionReceipt.seen);}
       else{delete view.card.dataset.backgroundReceiptId;delete view.card.dataset.backgroundReceiptSeen;}
@@ -145,10 +161,14 @@ globalThis.WorkspaceBackgroundTasks = (() => {
         continue;
       }
       view.earlierReceipt=null;
+      if(!record.runId){
+        // Insert once. Later replies must not pull this card down the transcript.
+        if(!children.includes(view.card))conversation.append(view.card);
+        continue;
+      }
       // Multiple tasks in one run stay in receipt order.
       const preceding=[...views.entries()].filter(([other,item])=>other!==key&&retained.has(other)&&item.record.runId===record.runId).at(-1)?.[1].card||anchor;
-      if(!preceding)conversation.append(view.card);
-      else if(preceding.nextSibling!==view.card)conversation.insertBefore(view.card,preceding.nextSibling);
+      if(preceding.nextSibling!==view.card)conversation.insertBefore(view.card,preceding.nextSibling);
     }
     for(const [key,view]of views)if(!retained.has(key)){view.card.remove();views.delete(key);}
     if(earlier&&earlier.children.length===1){earlier.remove();earlier=null;}

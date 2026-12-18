@@ -26,6 +26,22 @@ class WorkspaceSessionSyncFrontendTests(unittest.TestCase):
           active.state='idle';currentMode='chat';renderSessionSync();assert.equal($('session-sync').hidden,false);
         })()""")
 
+    def test_import_notice_expires_on_next_run_and_late_response_cannot_restore_it(self):
+        self.run_case(r"""(async()=>{
+          active={id:'a',sessionId:'native',state:'done',lastRunId:'first',messages:[],requests:[]};
+          sessions=[{...active}];sessionSyncAvailability={owner:'a',available:true};
+          sessionSyncNotice('a','가져오기 실패',true);setStatus('done');
+          const note=$('session-sync-note');assert.equal(note.hidden,false);
+          handleEvent({type:'status',data:{state:'starting',runId:'second'}});
+          assert.equal(note.hidden,true);
+          setStatus('done');assert.equal(note.hidden,true);
+          let late;api=()=>new Promise((_,reject)=>{late=reject;});
+          sessionSyncAvailability={owner:'a',available:true};renderSessionSync();
+          const operation=syncExternalSession();active.lastRunId='third';
+          late(Error('늦은 실패'));await operation;
+          assert.equal(note.hidden,true);assert.doesNotMatch(note.textContent,/늦은 실패/);
+        })()""")
+
     def test_success_refreshes_only_current_conversation_and_keeps_input(self):
         self.run_case(r"""(async()=>{
           active={id:'a',sessionId:'native-id',state:'idle',seq:1,messages:[],requests:[]};sessionSyncAvailability={owner:'a',available:true};

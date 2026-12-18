@@ -7,6 +7,45 @@ from tests import test_workspace_frontend_state as frontend
 class EventRecoveryFrontendTests(unittest.TestCase):
     run_case = frontend.WorkspaceFrontendStateTests.run_case
 
+    def test_reselect_streaming_conversation_resumes_visible_prefix_once(self):
+        self.run_case(r'''(async()=>{
+          active={id:'B',state:'idle',messages:[]};
+          const item={id:'A',title:'A',state:'running',seq:25,lastRunId:'one',requests:[],
+            messages:[{role:'user',text:'question',runId:'one'}],
+            streams:[{messageId:'live',index:0,text:'prefix ',runId:'one',afterMessage:0}]};
+          sessions=[active,{id:'A'}];let pollStart;
+          api=async path=>{assert.equal(path,'/api/session?id=A');return item;};
+          refreshInspector=()=>{};poll=(id,after)=>{pollStart=after;};
+          assert.equal(await selectSession('A'),true);
+          assert.equal(pollStart,25);assert.equal(active.streams,undefined);
+          const node=streaming.get('live:0');assert.equal(node.dataset.streamText,'prefix ');
+          handleEvent({type:'assistant_delta',data:{messageId:'live',runId:'one',text:'suffix'}});
+          assert.equal(node.dataset.streamText,'prefix suffix');
+          handleEvent({type:'assistant',data:{messageId:'live',runId:'one',text:'prefix suffix'}});
+          assert.equal(streaming.size,0);
+          const answers=$('conversation').children.filter(n=>n.classList.contains('assistant'));
+          assert.equal(answers.length,1);assert.equal(answers[0],node);
+        })()''')
+
+    def test_queued_turn_clears_only_prior_request_error_and_not_unrelated_errors(self):
+        self.run_case(r'''(async()=>{
+          active={id:'A',state:'running',messages:[],requests:[],lastRunId:'old'};sessions=[{...active}];
+          refreshInspector=refreshSessionMeta=()=>{};
+          handleEvent({type:'error',data:{message:'old request failed'}});
+          assert.equal($('error-banner').hidden,false);
+          handleEvent({type:'background_result',data:{}});
+          assert.equal($('error-banner').hidden,false);
+          handleEvent({type:'queued_user',data:{runId:'new',requestId:'q',text:'retry'}});
+          handleEvent({type:'status',data:{runId:'new',state:'running'}});
+          assert.equal($('error-banner').hidden,true);
+          error('separate file error');
+          handleEvent({type:'result',data:{lastRunId:'new'}});
+          assert.equal($('error-banner').hidden,false);assert.equal($('error-message').textContent,'separate file error');
+          restoreConnectionError({displayError:'restored error',displayFailure:{code:'cli_initialize'}});
+          handleEvent({type:'result',data:{lastRunId:'next'}});
+          assert.equal($('error-banner').hidden,true);
+        })()''')
+
     def test_recovers_missing_completed_answer_and_stream_prefix_without_touching_draft(self):
         self.run_case(r'''(async()=>{
           active={id:'A',title:'A',state:'running',messages:[],requests:[],connection:{connected:true}};sessions=[{...active}];

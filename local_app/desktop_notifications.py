@@ -140,9 +140,17 @@ class DesktopNotifications:
             self.warning = '알림 기록을 저장하지 못했습니다. 현재 알림은 앱을 종료하기 전까지 확인할 수 있어요.'
             return False
 
-    def snapshot(self):
+    def snapshot(self, *, archived=None):
         with self._lock:
+            # Visibility belongs to the task index. Project only retained inbox
+            # owners, and never persist a flag that could outlive a restore.
+            visibility = {}
+            if archived is not None:
+                visibility['archivedSessionIds'] = sorted({
+                    row['sessionId'] for row in self.data['inbox'] if row['sessionId'] in archived
+                })
             return {'preferences': dict(self.data['preferences']), 'revision': self._revision,
+                    **visibility,
                     'inbox': deepcopy(list(reversed(self.data['inbox']))),
                     'unreadCount': sum(not row['read'] for row in self.data['inbox']),
                     'warning': self.warning,

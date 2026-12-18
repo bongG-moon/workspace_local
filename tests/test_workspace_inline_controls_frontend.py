@@ -696,6 +696,21 @@ class WorkspaceInlineControlsFrontendTests(unittest.TestCase):
           assert.equal(tab.prevented,true);assert.equal($('prompt').value,'/company:skill ');assert.equal(paths.join(','),'/api/completions');
         })()""")
 
+    def test_rejected_model_notice_clears_on_next_request_with_original_model(self):
+        self.run_case(r"""(async()=>{
+          active.lastRunId='first';
+          await $('composer-model').onclick();
+          api=async()=>{throw Error('회사 모델 변경 거절');};
+          await choose('회사 모델').onclick();WorkspaceInlineControls.close();
+          const note=$('composer-control-status');
+          assert.match(note.textContent,/회사 모델 변경 거절/);assert.equal(note.hidden,false);
+          handleEvent({type:'status',data:{state:'running',runId:'second'}});
+          assert.doesNotMatch(note.textContent,/회사 모델 변경 거절/);
+          assert.match(note.textContent,/요청이 끝나면/);assert.equal(note.dataset.error,'false');assertDraft();
+          handleEvent({type:'result',data:{lastRunId:'second'}});
+          assert.equal(note.hidden,true);assertDraft();
+        })()""")
+
     def test_model_selection_changes_only_after_ack_and_keeps_draft_and_attachment(self):
         self.run_case(r"""(async()=>{
           await $('composer-model').onclick();let reply,body;

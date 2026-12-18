@@ -55,14 +55,23 @@ globalThis.WorkspaceAttention = (() => {
     }
     notificationSettings(); if(changed)renderSessions();
   }
-  function apply(snapshot) {
+  function apply(snapshot, activeAtStart) {
     if(snapshot.extensionImport)void globalThis.WorkspaceOpenExtension?.(snapshot.extensionImport);
+    const stale=new Map();
     if(Array.isArray(snapshot.sessions)){
       const states=new Map(snapshot.sessions.filter(row=>row&&typeof row.id==="string").map(row=>[row.id,row]));let changed=false;
+      // The event stream can advance before this response arrives, even if
+      // the user has since switched tasks. Never advance the stream cursor
+      // from an attention poll: its rows do not contain transcript events.
+      for(const local of [...sessions,activeAtStart,active]){
+        const next=states.get(local?.id);
+        if(Number.isSafeInteger(next?.seq)&&Number.isSafeInteger(local.seq)&&next.seq<local.seq&&
+           local.seq>=(stale.get(local.id)?.seq??0))stale.set(local.id,local);
+      }
       for(const row of sessions){
         const next=states.get(row.id);
         if(!next)continue;
-        if(typeof next.state==="string"&&row.state!==next.state){row.state=next.state;changed=true;}
+        if(!stale.has(row.id)&&typeof next.state==="string"&&row.state!==next.state){row.state=next.state;changed=true;}
         if(typeof next.lastActivityAt==="number"&&Number.isFinite(next.lastActivityAt)&&next.lastActivityAt>0&&
           (!Number.isFinite(row.lastActivityAt)||next.lastActivityAt>row.lastActivityAt)){row.lastActivityAt=next.lastActivityAt;changed=true;}
         if(applySessionTitle(next,row))changed=true;
@@ -71,16 +80,26 @@ globalThis.WorkspaceAttention = (() => {
       }
       if(changed)renderSessions();
     }
-    globalThis.WorkspaceDesktop?.apply(snapshot.desktop,snapshot);
-    if(!globalThis.WorkspaceUpgrade?.isLocked())globalThis.WorkspaceDesktop?.follow(snapshot.navigation);
     setWindowTitle(snapshot.windowTitle);
     native = snapshot.native && typeof snapshot.native === "object" ? snapshot.native : {};
     const unique = new Set();
-    items = (Array.isArray(snapshot.items) ? snapshot.items : []).filter(item => {
+    let incoming=Array.isArray(snapshot.items)?snapshot.items:[];
+    if(stale.size){
+      // Keep already confirmed waits that still have a matching local state.
+      // A stale poll must neither resurrect closed requests nor announce them.
+      const retained=items.filter(item=>{
+        const local=stale.get(item.sessionId);
+        return local&&(item.kind==="choice"?!!local.choice:["approval","question"].includes(local.state));
+      });
+      incoming=incoming.filter(item=>!stale.has(item?.sessionId)).concat(retained);
+    }
+    items = incoming.filter(item => {
       if (!item || typeof item.id !== "string" || typeof item.sessionId !== "string" || unique.has(item.id)) return false;
       unique.add(item.id); return true;
     });
-    total = Number.isInteger(snapshot.total) && snapshot.total >= items.length ? snapshot.total : items.length;
+    total = !stale.size && Number.isInteger(snapshot.total) && snapshot.total >= items.length ? snapshot.total : items.length;
+    globalThis.WorkspaceDesktop?.apply(snapshot.desktop,{...snapshot,items,total});
+    if(!globalThis.WorkspaceUpgrade?.isLocked())globalThis.WorkspaceDesktop?.follow(snapshot.navigation);
     for (const [id, notice] of notifications) if (!unique.has(id)) { notice.close(); notifications.delete(id); }
     let seenChanged=false;
     for (const item of items) {
@@ -109,9 +128,10 @@ globalThis.WorkspaceAttention = (() => {
     if (!running || appClosed || readInFlight) return;
     clearTimeout(timer); const ticket = generation, request = {}; readInFlight = request; controller = new AbortController();
     try {
+      const activeAtStart=active;
       const snapshot = await api("/api/attention", undefined, controller.signal);
       if (!running || ticket !== generation || appClosed) return;
-      apply(snapshot); await bindIfFocused(); await globalThis.WorkspaceDesktop?.presence();
+      apply(snapshot,activeAtStart); await bindIfFocused(); await globalThis.WorkspaceDesktop?.presence();
     } catch (err) {
       if (err.name !== "AbortError" && running && ticket === generation) { settingsKey=""; if($("native-attention-message"))$("native-attention-message").textContent = "대기 알림 연결을 다시 확인하고 있어요. 업무 요청을 다시 보내지는 않습니다."; }
     } finally { if (readInFlight === request) readInFlight = null; if (running && ticket === generation && !appClosed) timer = setTimeout(refresh, 2000); }

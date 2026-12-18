@@ -36,7 +36,7 @@ globalThis.WorkspaceMessageTargets = (() => {
   }
   async function setBookmark(hit, marked) {
     if (appClosed || !hit.id || !hit.entryId || pending.has(key(hit))) return false;
-    const {id, entryId} = hit;
+    const {id, entryId} = hit, mode = currentMode;
     const button = () => articleFor(hit)?.querySelector(".answer-bookmark");
     pending.add(key(hit));
     const trigger = button();
@@ -53,6 +53,7 @@ globalThis.WorkspaceMessageTargets = (() => {
         if (entry) entry.bookmarked = marked;
         paint(button(), marked, false);
       }
+      globalThis.WorkspaceMessageSearch?.bookmarkChanged?.(saved, mode);
       return true;
     } catch (error) {
       if (!appClosed) toast(error.message || "책갈피를 변경하지 못했어요.");

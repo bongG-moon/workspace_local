@@ -100,7 +100,7 @@ async function ensureChatSession(){
 globalThis.WorkspaceModes={kind:()=>currentMode,isChat:isGeneralChat,switch:switchMode,ensureChat:ensureChatSession};
 let shutdownState = null, shutdownIssues = [], checkingShutdown = false;
 const stopStates = new Map(), stopRequests = new Map();
-let stopNoticeOwner = null;
+let stopNoticeOwner = null, requestErrorOwner = null;
 function stopState(item=active){return item?(stopStates.get(item.id)?.state??item.stopState??null):null;}
 function stopBlocked(){return stopRequests.has(active?.id)||["stopping","failed"].includes(stopState());}
 function cleanupRetryable(item=active){return item?(stopStates.get(item.id)?.cleanupRetryable??item.cleanupRetryable)===true:false;}
@@ -153,7 +153,7 @@ function renderSessionSync(){
   button.hidden=!owner||!active?.sessionId||sessionSyncAvailability?.owner!==owner||sessionSyncAvailability?.available!==true||busyStates.has(active?.state)||secondaryViewOpen()||appClosed;
   button.disabled=pending||busyStates.has(active?.state)||stopBlocked()||sending||!!choiceSubmission||modelChanging||permissionChanging||effortChanging||connectionPreparing||connectionRestarting()||!!globalThis.WorkspaceUpgrade?.isLocked();
   $("session-sync-label").textContent=pending?"확인 중…":"대화 내용 불러오기";
-  if(note.dataset.owner!==owner)note.hidden=true;
+  if(note.dataset.owner!==owner||note.dataset.runId!==(active?.lastRunId||""))note.hidden=true;
 }
 // One asynchronous check when this conversation is selected. If it is busy,
 // defer that same check until it becomes idle; do not start a polling timer.
@@ -199,16 +199,18 @@ function runPendingSessionSyncProbe(){
 }
 function sessionSyncNotice(owner,message,failed=false,kind="import"){
   if(active?.id!==owner||appClosed)return;
-  const note=$("session-sync-note");note.dataset.owner=owner;note.dataset.error=String(failed);note.dataset.kind=kind;note.textContent=message;note.hidden=false;
+  const note=$("session-sync-note");note.dataset.owner=owner;note.dataset.runId=active.lastRunId||"";
+  note.dataset.error=String(failed);note.dataset.kind=kind;note.textContent=message;note.hidden=false;
 }
 async function syncExternalSession(){
-  const owner=active?.id,ticket=selectionGeneration;
+  const owner=active?.id,ticket=selectionGeneration,run=active?.lastRunId;
+  const current=()=>active?.id===owner&&selectionGeneration===ticket&&active.lastRunId===run&&!appClosed;
   if(!owner||$("session-sync").hidden||$("session-sync").disabled)return;
   const operation=beginTaskOperation("session-sync",owner);
   $("session-sync-note").hidden=true;setStatus(active.state);
   try{
     const result=await api("/api/session/import-updates",{id:owner});
-    if(active?.id!==owner||selectionGeneration!==ticket||appClosed)return;
+    if(!current())return;
     if(result.added>0){
       if(!Number.isSafeInteger(result.session?.seq))throw Error("불러온 대화를 확인하지 못했어요. 업무를 다시 선택해 주세요.");
       if(result.session.seq>=(active.seq||0))restoreEventSnapshot(result.session,owner);
@@ -216,7 +218,7 @@ async function syncExternalSession(){
     sessionSyncAvailability=null;
     const message=result.added>0?`다른 곳에서 이어 쓴 대화 ${result.added}개를 불러왔어요.`:"새로 불러올 대화가 없어요.";
     sessionSyncNotice(owner,[message,...(result.warnings||[])].join(" "));
-  }catch(error){if(active?.id===owner&&selectionGeneration===ticket)sessionSyncNotice(owner,error.message||"대화 내용을 불러오지 못했어요. 기존 내용은 유지됩니다.",true);}
+  }catch(error){if(current())sessionSyncNotice(owner,error.message||"대화 내용을 불러오지 못했어요. 기존 내용은 유지됩니다.",true);}
   finally{endTaskOperation(operation);if(active?.id===owner&&!appClosed)setStatus(active.state);}
 }
 $("session-sync").onclick=syncExternalSession;
@@ -285,13 +287,14 @@ function confirmAction({title,message,confirmLabel="확인",cancelLabel="취소"
 }
 function restoreConnectionError(item){
   if(boot.error)error(boot.error,null,null,boot.launchDiagnostic);
-  else error(item?.displayError||"",null,item?.displayFailure?.code,item?.displayFailure?.diagnostic);
+  else error(item?.displayError||"","request",item?.displayFailure?.code,item?.displayFailure?.diagnostic);
 }
 function error(text,kind=null,code=null,diagnostic=null){
   if(["workspace_missing","resume_session_not_found","cli_recovery_failed"].includes(code))
     globalThis.WorkspaceRecovery?.failure({code},active?.id);
   else if(code)globalThis.WorkspaceRecovery?.connectionChanged?.(active?.id);
   stopNoticeOwner=kind==="stop"?active?.id:null;
+  requestErrorOwner=text&&kind==="request"&&active?{id:active.id,runId:active.lastRunId}:null;
   globalThis.WorkspaceErrorHelp?.update(text,code,active?.id,diagnostic);
   $("error-message").textContent=text||"";$("error-banner").hidden=!text||appClosed;$("recovery-actions").hidden=!text||appClosed;
   const modelIssue=["model_permission","model_not_found","model_rejected"].includes(globalThis.WorkspaceErrorHelp?.classify(text,code));
@@ -834,11 +837,34 @@ function renderBoundedMessageText(body,text,role,options={},afterRender=null){
   if(marks>600){body.replaceChildren();body.textContent=text;}else renderText(body,text,options);
   afterRender?.(text.length);return false;
 }
+// Inline evidence shares the message display budget, but cannot establish
+// that its original request is still in the visible transcript.
+function isRequestEvidence(node){
+  return node.classList.contains("tool-activity-card")||node.classList.contains("execution-card")||node.classList.contains("run-results");
+}
+function isRequestMessage(node){
+  return node.classList.contains("message")&&!isRequestEvidence(node);
+}
+function canPlaceRequestEvidence(runId,restoring,children){
+  // Live events may precede acknowledgement of the pending user message.
+  if(!restoring&&(!runId||!active?.lastRunId||runId===active.lastRunId))return true;
+  if(runId&&runId===active?.lastRunId&&(busyStates.has(active.state)||active.state==="stopping"))return true;
+  let hasMessages=false;
+  for(const node of children)if(isRequestMessage(node)){
+    if((node.dataset.runId||"")===(runId||""))return true;
+    hasMessages=true;
+  }
+  return !hasMessages; // Legacy sessions can have only tool or file evidence.
+}
 function boundConversation(keep,updateHistory=true){
   const conversation=$("conversation"),articles=[...conversation.children].filter(node=>node.classList.contains("message"));
   let total=articles.reduce((sum,node)=>sum+Number(node.dataset.messageSize||0),0),count=articles.length,removed=false;
   const over=()=>count>CONVERSATION_MESSAGE_LIMIT||total>CONVERSATION_TEXT_LIMIT;
-  const discard=node=>{total-=Number(node.dataset.messageSize||0);count--;node.remove();for(const [key,value]of streaming)if(value===node)streaming.delete(key);removed=true;};
+  const expiredRuns=new Set();
+  const discard=node=>{
+    if(isRequestMessage(node)&&node.dataset.runId)expiredRuns.add(node.dataset.runId);
+    total-=Number(node.dataset.messageSize||0);count--;node.remove();for(const [key,value]of streaming)if(value===node)streaming.delete(key);removed=true;
+  };
   // Keep ongoing text and the pending user submission while completed history
   // expires first. Approval/choice controls live outside this conversation node.
   for(const node of articles)if(over()&&node!==keep&&!node.classList.contains("streaming")&&!node.classList.contains("pending"))discard(node);
@@ -853,6 +879,11 @@ function boundConversation(keep,updateHistory=true){
   }
   if(removed&&!conversation.querySelector(".conversation-limit"))conversation.prepend(el("p","최근 대화 일부만 표시하고 있어요. 표시 범위는 최대 150개 메시지·50만 자이며 Claude 기록은 변경하지 않아요.","message-interrupted conversation-limit"));
   if(removed){
+    if(expiredRuns.size){
+      const remaining=[...conversation.children];
+      for(const node of remaining)if(isRequestMessage(node))expiredRuns.delete(node.dataset.runId);
+      for(const node of remaining)if(expiredRuns.has(node.dataset.runId)&&isRequestEvidence(node))node.remove();
+    }
     globalThis.WorkspaceRequestTiming?.prune();
     syncRequestRecords();
     globalThis.WorkspaceExecutionView?.syncActivityVisibility?.();
@@ -910,7 +941,7 @@ function appendRequestMessage(article){
 function mountRequestRecord(article){
   if(!globalThis.WorkspaceProgressView?.mountRequest)return null;
   const runId=article?.dataset.runId,conversation=$("conversation");
-  if(!runId||!article.classList.contains("message")||article.parentElement!==conversation&&article.parent!==conversation)return null;
+  if(!runId||!isRequestMessage(article)||article.parentElement!==conversation&&article.parent!==conversation)return null;
   let host=requestRecordFor(runId);
   if(!host){
     host=el("section",null,"request-record-slot");host.dataset.runId=runId;host.setAttribute("aria-label","이번 요청 기록");
@@ -921,7 +952,7 @@ function mountRequestRecord(article){
 }
 function syncRequestRecords(){
   const reading=requestReadingAnchor(),conversation=$("conversation"),requests=[],seen=new Set();
-  for(const article of [...conversation.children])if(article.classList.contains("message")&&article.dataset.runId&&!seen.has(article.dataset.runId)){
+  for(const article of [...conversation.children])if(isRequestMessage(article)&&article.dataset.runId&&!seen.has(article.dataset.runId)){
     seen.add(article.dataset.runId);const host=mountRequestRecord(article);if(host)requests.push({runId:article.dataset.runId,host});
   }
   for(const node of [...conversation.children])if(node.classList.contains("request-record-slot")&&!seen.has(node.dataset.runId))node.remove();
@@ -956,6 +987,26 @@ function renderMessage(message){
   boundConversation(article);
   if(article.dataset.runId)globalThis.WorkspaceRequestTiming?.sync(article.dataset.runId);
   return article;
+}
+function restoreConversation(snapshot,acknowledged=-1,pending=null){
+  const partials=Array.isArray(snapshot.streams)?snapshot.streams:[];
+  // Once mounted, the streaming nodes own the prefix. Don't replay it on a
+  // later restore or append it to the durable message list.
+  delete active.streams;
+  const renderPartials=index=>{
+    for(const part of partials)if(part.afterMessage===index){
+      applyDelta(part);
+      if(!part.interrupted)continue;
+      const key=streamKey(part),node=streaming.get(key);
+      if(node){
+        node.classList.remove("streaming");
+        node.append(el("small",snapshot.state==="stopped"?"중지 전까지 받은 내용":"연결 중단 전까지 받은 내용","message-interrupted"));
+        streaming.delete(key);
+      }
+    }
+  };
+  if(partials.length)renderPartials(-1);
+  restoreSavedMessages(snapshot.messages,acknowledged,pending,partials.length?renderPartials:null);
 }
 function restoreSavedMessages(messages,acknowledged=-1,pending=null,afterMessage=null){
   let characters=0,article=null;
@@ -1222,27 +1273,33 @@ function cancelPendingSessionSelection(){
   // A new-task dialog keeps the current task. Invalidate even an HTTP reply
   // that ignores abort, then resume the view suspended by selectSession.
   selectionGeneration++;request.controller.abort();setPendingSelection(null);renderSessions();
-  if(active&&!appClosed){
-    globalThis.WorkspaceResultReceipts?.resume(request.receiptView);
-    pollController=new AbortController();poll(active.id,active.seq||0,pollController.signal);
-  }
+  resumeSessionView(request);
+}
+function resumeSessionView(request){
+  if(!active||appClosed)return;
+  resumeInspector(request.interruptedPanels);
+  globalThis.WorkspaceResultReceipts?.resume(request.receiptView);
+  pollController=new AbortController();poll(active.id,active.seq||0,pollController.signal);
 }
 async function selectSession(id,{keepDraft=false,canActivate=null}={}){
   if(appClosed)return false;
-  if(hiddenSessionIds.has(id))throw new Error("업무 목록에서 삭제한 항목입니다. 기존 세션 활용하기에서 다시 불러올 수 있어요.");
+  if(hiddenSessionIds.has(id))throw new Error("목록에서 삭제한 항목입니다. 보관한 업무는 설정 > 보관한 업무에서 복원할 수 있어요.");
   if(hidingSessionIds.has(id))throw new Error("업무 목록을 정리하고 있습니다. 잠시 기다려 주세요.");
   globalThis.WorkspaceRecovery?.reset();
-  if(!keepDraft)saveDraft();const ticket=++selectionGeneration,receiptView=pendingSelection?.receiptView||globalThis.WorkspaceResultReceipts?.reset();cancelFileRefreshes();if(pollController)pollController.abort();
-  const resumeCurrent=()=>{if(ticket===selectionGeneration&&active&&!appClosed){globalThis.WorkspaceResultReceipts?.resume(receiptView);pollController=new AbortController();poll(active.id,active.seq||0,pollController.signal);}};
+  if(!keepDraft)saveDraft();
+  const ticket=++selectionGeneration,receiptView=pendingSelection?.receiptView||globalThis.WorkspaceResultReceipts?.reset();
+  const interruptedPanels=pendingSelection?.interruptedPanels||new Set(fileRefreshRequests.keys());
   pendingSelection?.controller.abort();
-  const request={id,receiptView,controller:new AbortController()};closePreview();setPendingSelection(request);renderSessions();
+  if(pollController)pollController.abort();
+  const request={id,receiptView,interruptedPanels,controller:new AbortController()};
+  closePreview();setPendingSelection(request);cancelFileRefreshes();renderSessions();
   let item;
   try{item=await api(`/api/session?id=${encodeURIComponent(id)}`,undefined,request.controller.signal);}catch(e){
-    if(ticket!==selectionGeneration)return false;setPendingSelection(null);renderSessions();resumeCurrent();globalThis.WorkspaceRecovery?.selected();throw e;
+    if(ticket!==selectionGeneration)return false;setPendingSelection(null);renderSessions();resumeSessionView(request);globalThis.WorkspaceRecovery?.selected();throw e;
   }
   if(pendingSelection===request)setPendingSelection(null);
   if(ticket!==selectionGeneration||appClosed)return false;
-  if((canActivate&&!canActivate(item))||hiddenSessionIds.has(id)||hidingSessionIds.has(id)){renderSessions();resumeCurrent();return false;}
+  if((canActivate&&!canActivate(item))||hiddenSessionIds.has(id)||hidingSessionIds.has(id)){renderSessions();resumeSessionView(request);return false;}
   const readingTop=active?.id===id?$("work-area").scrollTop:null;
   // Keep the current conversation, streaming buffers and controls intact
   // until the target is available. A removed inbox entry must not interrupt
@@ -1252,19 +1309,20 @@ async function selectSession(id,{keepDraft=false,canActivate=null}={}){
   globalThis.WorkspaceRichContent?.reset();globalThis.WorkspaceExecutionView?.reset();globalThis.WorkspaceRequestTiming?.reset();globalThis.WorkspaceToolActivity?.reset();globalThis.WorkspaceBackgroundTasks?.reset();
   globalThis.WorkspaceComposer?.contextChanged();globalThis.WorkspaceStream?.reset();globalThis.WorkspaceProductivityActions?.contextChanged();globalThis.WorkspaceWorkflow?.contextChanged();
   globalThis.WorkspaceDraftPersistence?.resume(id);
+  resetInspector();
   streaming.clear();globalThis.WorkspaceBackgroundTasks?.reconcile(item);active=item;currentMode=sessionKind(item);syncTaskOperations();modeViews[currentMode].selected=item.id;persistMode();updateModeNavigation();applyStopState(item);globalThis.WorkspaceRichContent?.reset(id);globalThis.WorkspaceExecutionView?.reset(id);globalThis.WorkspaceRequestTiming?.reset(id);globalThis.WorkspaceToolActivity?.reset(id);globalThis.WorkspaceBackgroundTasks?.reset(id);globalThis.WorkspaceProgressView?.reset(id,item.progress,item.lastRunId);if(readingTop!==null)globalThis.WorkspaceStream?.pause();started=null;restoreConnectionError(item);
   const pendingSend=taskOperations.get(id)?.get("send"),acknowledged=pendingUserMessageIndex(item,pendingSend?.pending,pendingSend);
   restoreCompactRequest(item,pendingSend,acknowledged);
   if(pendingSend){pendingSend.viewOwner=item;pendingSend.messageIndex=item.messages.length;}
   globalThis.WorkspaceProgressView?.preserveReadingPositions?.();
   $("conversation").replaceChildren();$("requests").replaceChildren();renderedQueuedRequests.clear();
-  restoreSavedMessages(active.messages,acknowledged,pendingSend?.pending);
+  restoreConversation(active,acknowledged,pendingSend?.pending);
   if(pendingSend?.pending&&acknowledged<0)$("conversation").append(pendingSend.pending);
   globalThis.WorkspaceExecutionView?.restore(active.executions,active.artifacts,active.observedChanges);globalThis.WorkspaceToolActivity?.restore(active.toolActivity,active.runActivity);globalThis.WorkspaceBackgroundTasks?.restore();globalThis.WorkspaceRequestTiming?.restore(active.messages);syncRequestRecords();(active.requests||[]).forEach(renderRequest);$("welcome").hidden=true;$("conversation").hidden=false;if(!active.handoff&&!active.messages.length&&!active.toolActivity?.length&&!pendingSend?.pending)$("conversation").append(el("p",isGeneralChat()?"대화가 준비됐어요. 질문하거나 자료를 첨부해 주세요.":"업무 공간이 준비됐어요. 자료를 선택하거나 바로 요청해 보세요.","conversation-empty"));
   if(readingTop!==null)$("work-area").scrollTop=readingTop;
-  globalThis.WorkspaceResultReceipts?.viewReady();taskHeader();startSessionSyncProbe();markViewTransition("task-view");if(!keepDraft)restoreDraft(id);globalThis.WorkspaceDraftPersistence?.viewed?.(id);renderConnection(active.connection);setStatus(active.state);renderSessions();refreshInspector();globalThis.WorkspaceStream?.changed();globalThis.WorkspaceWorkflow?.refresh();revealRequest($("requests").children[0]);globalThis.WorkspaceDesktop?.viewed();pollController=new AbortController();poll(id,active.seq||0,pollController.signal);globalThis.WorkspaceRecovery?.selected();return true;
+  globalThis.WorkspaceResultReceipts?.viewReady();taskHeader();startSessionSyncProbe();markViewTransition("task-view");if(!keepDraft)restoreDraft(id);globalThis.WorkspaceDraftPersistence?.viewed?.(id);renderConnection(active.connection);setStatus(active.state);renderSessions();refreshInspector();globalThis.WorkspaceStream?.changed();globalThis.WorkspaceWorkflow?.refresh();revealRequest($("requests").children[0]);void globalThis.WorkspaceDesktop?.presence?.();pollController=new AbortController();poll(id,active.seq||0,pollController.signal);globalThis.WorkspaceRecovery?.selected();return true;
 }
-function showHome(clear=false){if(appClosed)return;globalThis.WorkspaceRecovery?.reset();if(pendingSelection){pendingSelection.controller.abort();setPendingSelection(null);}globalThis.WorkspaceRichContent?.reset();globalThis.WorkspaceExecutionView?.reset();globalThis.WorkspaceRequestTiming?.reset();globalThis.WorkspaceToolActivity?.reset();globalThis.WorkspaceBackgroundTasks?.reset();globalThis.WorkspaceProgressView?.reset();globalThis.WorkspaceCapabilities?.close();globalThis.WorkspaceExtensions?.close();globalThis.WorkspaceComposer?.contextChanged();globalThis.WorkspaceStream?.reset();globalThis.WorkspaceProductivityActions?.contextChanged();globalThis.WorkspaceWorkflow?.contextChanged();closePreview();saveDraft();selectionGeneration++;cancelFileRefreshes();if(pollController)pollController.abort();active=null;startSessionSyncProbe();syncTaskOperations();started=null;streaming.clear();if(clear)drafts.delete(homeDraftKey());restoreDraft(homeDraftKey());globalThis.WorkspaceDraftPersistence?.viewed?.(homeDraftKey());$("welcome").hidden=false;$("conversation").hidden=true;$("requests").replaceChildren();$("files").replaceChildren();$("file-count").textContent="0";$("results-list").replaceChildren();$("result-count").textContent="0";$("empty-results").hidden=false;taskHeader();restoreConnectionError(null);setStatus("idle");renderConnection(null);renderSessions();markViewTransition("welcome");}
+function showHome(clear=false){if(appClosed)return;globalThis.WorkspaceRecovery?.reset();if(pendingSelection){pendingSelection.controller.abort();setPendingSelection(null);}globalThis.WorkspaceRichContent?.reset();globalThis.WorkspaceExecutionView?.reset();globalThis.WorkspaceRequestTiming?.reset();globalThis.WorkspaceToolActivity?.reset();globalThis.WorkspaceBackgroundTasks?.reset();globalThis.WorkspaceProgressView?.reset();globalThis.WorkspaceCapabilities?.close();globalThis.WorkspaceExtensions?.close();globalThis.WorkspaceComposer?.contextChanged();globalThis.WorkspaceStream?.reset();globalThis.WorkspaceProductivityActions?.contextChanged();globalThis.WorkspaceWorkflow?.contextChanged();closePreview();saveDraft();selectionGeneration++;cancelFileRefreshes();if(pollController)pollController.abort();active=null;startSessionSyncProbe();syncTaskOperations();started=null;streaming.clear();if(clear)drafts.delete(homeDraftKey());restoreDraft(homeDraftKey());globalThis.WorkspaceDraftPersistence?.viewed?.(homeDraftKey());$("welcome").hidden=false;$("conversation").hidden=true;$("requests").replaceChildren();$("files").replaceChildren();$("file-count").textContent="0";$("results-list").replaceChildren();$("result-count").textContent="0";$("empty-results").hidden=false;taskHeader();restoreConnectionError(null);setStatus("idle");renderConnection(null);renderSessions();markViewTransition("welcome");void globalThis.WorkspaceDesktop?.presence?.();}
 function restoreEventSnapshot(next,id){
   if(!next||next.id!==id||active?.id!==id||!Array.isArray(next.messages)||!Array.isArray(next.requests)||!Number.isSafeInteger(next.seq))throw new Error("대화 화면의 복원 정보를 확인하지 못했어요. 업무를 다시 선택해 주세요.");
   const area=$("work-area"),conversation=$("conversation"),top=area.scrollTop;
@@ -1292,14 +1350,7 @@ function restoreEventSnapshot(next,id){
   // The optional confirmation must come from this snapshot, never from
   // a property retained by Object.assign when a later reply omits it.
   restoreCompactRequest(active,pendingSend,acknowledged,next.contextCompacted===true);
-  const partials=Array.isArray(next.streams)?next.streams:[];
-  delete active.streams; // The mounted stream owns this prefix after recovery.
-  const renderPartials=index=>{for(const part of partials)if(part.afterMessage===index){
-    applyDelta(part);
-    if(part.interrupted){const key=streamKey(part),node=streaming.get(key);if(node){node.classList.remove("streaming");node.append(el("small",next.state==="stopped"?"중지 전까지 받은 내용":"연결 중단 전까지 받은 내용","message-interrupted"));streaming.delete(key);}}
-  }};
-  renderPartials(-1);
-  restoreSavedMessages(next.messages,acknowledged,pendingUser,partials.length?renderPartials:null);
+  restoreConversation(next,acknowledged,pendingUser);
   for(const node of pending)if(node!==pendingUser||acknowledged<0)conversation.append(node);
   globalThis.WorkspaceExecutionView?.restore(active.executions,active.artifacts,active.observedChanges);globalThis.WorkspaceToolActivity?.restore(active.toolActivity,active.runActivity);globalThis.WorkspaceBackgroundTasks?.restore();globalThis.WorkspaceRequestTiming?.restore(active.messages);syncRequestRecords();
   // A surviving approval is the same form, including typed answers, scope,
@@ -1411,6 +1462,12 @@ function handleEvent(event){
   if(["commands_changed","conversation_reset"].includes(event.type)&&event.data?.sessionId!==active?.sessionId)return;
   const recordReading=requestReadingAnchor();
   const d=event.data,area=$("work-area"),nearBottom=!globalThis.WorkspaceStream&&area.scrollHeight-area.scrollTop-area.clientHeight<120,sid=active?.id;let newRequest=null;
+  // Queued and scheduled turns bypass sendRequest(). Only retire a request
+  // banner; stop failures and unrelated settings errors have their own owners.
+  if(requestErrorOwner&&requestErrorOwner.id===sid){
+    const started=event.type==="queued_user"||event.type==="status"&&["starting","running"].includes(d.state);
+    if((started&&d.runId&&d.runId!==requestErrorOwner.runId)||event.type==="result")error("");
+  }
   if(event.type==="conversation_reset"||(event.type==="result"&&d.contextCompacted===true)){
     active.contextNoticeShown=active.contextCriticalNoticeShown=false;
     globalThis.WorkspaceProductivityActions?.resetContextNotices?.();
@@ -1509,7 +1566,7 @@ function handleEvent(event){
   if(event.type==="execution")globalThis.WorkspaceExecutionView?.render(d);
   if(event.type==="tool_activity"){ $("conversation").querySelector(".conversation-empty")?.remove();globalThis.WorkspaceToolActivity?.render(d); }
   if(event.type==="result"){if(d.lastRunId)active.lastRunId=d.lastRunId;if(d.branch)active.branch=d.branch;if(d.sessionId)active.sessionId=d.sessionId;active.verification=d.verification||(["needs-review","unverified"].includes(active.verification?.state)?active.verification:{state:"unverified",message:"요청은 끝났지만 결과 검증 상태는 확인하지 못했습니다."});setStatus(stopState()==="stopped"?"stopped":"done");refreshInspector(true);if(d.budgetWarning)toast(d.budgetWarning);refreshSessionMeta();}if(event.type==="artifacts")refreshResults(true);
-  if(event.type==="error"){globalThis.WorkspaceStream?.flush();error(d.message,null,d.code,d.diagnostic);active.choice=null;setStatus("error");if("resumeSessionId" in d)active.sessionId=d.resumeSessionId;$("requests").replaceChildren();for(const node of streaming.values()){finishInterruptedBody(node.querySelector(".message-body"),node.dataset.streamText);node.classList.remove("streaming");node.append(el("small","연결 중단 전까지 받은 내용","message-interrupted"));}streaming.clear();refreshInspector();}if(event.type==="notice")toast(d.message);
+  if(event.type==="error"){globalThis.WorkspaceStream?.flush();error(d.message,"request",d.code,d.diagnostic);active.choice=null;setStatus("error");if("resumeSessionId" in d)active.sessionId=d.resumeSessionId;$("requests").replaceChildren();for(const node of streaming.values()){finishInterruptedBody(node.querySelector(".message-body"),node.dataset.streamText);node.classList.remove("streaming");node.append(el("small","연결 중단 전까지 받은 내용","message-interrupted"));}streaming.clear();refreshInspector();}if(event.type==="notice")toast(d.message);
   if(d.runTiming)globalThis.WorkspaceRequestTiming?.render(d.runTiming);
   syncRequestRecordLayout();globalThis.WorkspaceRequestTiming?.sync();restoreRequestReadingAnchor(recordReading);
   if(Object.prototype.hasOwnProperty.call(d,"resultReceipt"))globalThis.WorkspaceResultReceipts?.completed(d.resultReceipt);
@@ -1575,13 +1632,53 @@ function setPanel(panel, {user = false} = {}) {
 }
 function updateFileRefreshButton(){
   const button=$("refresh-files"),busy=fileRefreshRequests.size>0;
-  button.disabled=!active||appClosed||busy;button.setAttribute("aria-busy",String(busy));
+  button.disabled=!active||appClosed||!!pendingSelection||busy;button.setAttribute("aria-busy",String(busy));
   button.title=busy?"자료와 결과를 새로고침하고 있어요":"자료와 결과 새로고침";
 }
 function cancelFileRefreshes(){for(const request of fileRefreshRequests.values())request.controller.abort();fileRefreshRequests.clear();updateFileRefreshButton();}
+function resetInspector(){
+  const files=$("files"),results=$("results-list");
+  files.materialView=results.resultView=null;
+  delete results.dataset.sessionId;delete results.dataset.runId;
+  files.replaceChildren();results.replaceChildren();
+  files.scrollTop=results.scrollTop=0;
+  $("file-count").textContent=$("result-count").textContent="0";
+  $("empty-results").hidden=true;
+  inspectorSelection=null;
+  materialLocation={id:null,generation:-1,directory:""};
+}
+function resumeInspector(interrupted){
+  // Only the retained controls advance to the new selection. HTTP requests
+  // keep their original generation and cannot publish a late snapshot.
+  const files=$("files"),results=$("results-list");
+  if(files.materialView?.id===active.id)files.materialView.generation=selectionGeneration;
+  if(results.dataset.sessionId===active.id&&results.resultView)results.resultView.generation=selectionGeneration;
+  if(materialLocation.id===active.id)materialLocation.generation=selectionGeneration;
+  if(inspectorSelection?.id===active.id)inspectorSelection.generation=selectionGeneration;
+  globalThis.WorkspaceExecutionView?.resume?.(active.id);
+  updateFileRefreshButton();
+  if(interrupted?.has("files"))refreshFiles();
+  if(interrupted?.has("results"))refreshResults();
+}
+function inspectorNotice(kind,failed=false){
+  const sources=kind==="files",list=sources?$("files"):$("results-list");
+  if(sources?list.materialView:list.resultView)return;
+  const subject=sources?"자료를":"결과를";
+  const note=el("div",subject+(failed?" 불러오지 못했어요. ":" 불러오고 있어요…"),sources?"material-list-note":"result-observation");
+  note.setAttribute("role","status");
+  if(failed){
+    const retry=el("button","다시 시도","text-button"),owner=active.id;
+    retry.type="button";
+    retry.onclick=()=>{if(list.firstChild===note&&active?.id===owner)return sources?refreshFiles():refreshResults();};
+    note.append(retry);
+  }
+  if(!sources)$("empty-results").hidden=true;
+  list.replaceChildren(note);
+}
 // One active request per panel; selection generations also cover A -> B -> A.
 function beginFileRefresh(kind){
-  if(!active||appClosed)return null;
+  if(!active||appClosed||pendingSelection)return null;
+  inspectorNotice(kind);
   fileRefreshRequests.get(kind)?.controller.abort();
   const request={id:active.id,generation:selectionGeneration,controller:new AbortController()};
   fileRefreshRequests.set(kind,request);updateFileRefreshButton();return request;
@@ -1617,7 +1714,7 @@ async function refreshFiles(directory){
       files.materialView={id,generation,location,entries:new Map()};files.scrollTop=0;
     }
     const view=files.materialView,entries=new Map();
-    const valid=()=>currentFileLocation(id,generation)&&files.materialView===view&&materialLocation.directory===location;
+    const valid=()=>currentFileLocation(id,view.generation)&&files.materialView===view&&materialLocation.directory===location;
     $("file-count").textContent=result.files.length;
     if(location){
       if(!view.nav){
@@ -1649,6 +1746,10 @@ async function refreshFiles(directory){
     if(e.name!=="AbortError"&&currentFileRefresh("files",request)){
       globalThis.WorkspaceRecovery?.failure(e,id);toast(e.message);
       if(selected){materialLocation.directory="";return refreshFiles("");}
+      if($("files").materialView?.location){
+        $("files").materialView=null;$("file-count").textContent="0";
+      }
+      inspectorNotice("files",true);
     }
   }finally{finishFileRefresh("files",request);}
 }
@@ -1667,6 +1768,7 @@ async function refreshResults(reveal=false){
     }
     list.dataset.sessionId=id;list.dataset.runId=run;
     const view=list.resultView, keep=new Set(), next=[];
+    const current=()=>currentFileLocation(id,view.generation)&&list.resultView===view;
     function reuse(key,build){
       keep.add(key);
       if(!view.nodes.has(key))view.nodes.set(key,build());
@@ -1681,10 +1783,10 @@ async function refreshResults(reveal=false){
       const deleted=file.change==="deleted";
       const changeBadge=el("span",deleted?"삭제된 파일":file.change==="created"?"새로 확인한 파일":"변경된 파일","result-change file-change-badge");changeBadge.dataset.change=file.change;
       kind.setAttribute("aria-hidden","true");heading.append(kind,el("strong",name,"result-file-name"));meta.append(changeBadge,el("span",when(file.observedAt),"result-meta"));card.append(heading,meta);card.title=file.path;if(!deleted)globalThis.WorkspaceAttachments?.makeDraggable(card,file.path,id);
-      const actions=el("div",null,"result-actions"),open=el("button","미리보기","quiet-button"),external=el("button","기본 앱에서 열기","text-button"),folder=el("button","폴더에서 보기","text-button"),follow=el("button","이 결과로 요청","text-button"),context={sessionId:id,path:file.path,generation:request.generation};
-      const valid=()=>currentFileLocation(id,request.generation)&&list.resultView===view&&card.isConnected;
-      open.onclick=()=>{if(valid())preview(file.path,{opener:open,changeRunId:file.runId}).catch(e=>{if(valid())error(e.message);});};external.onclick=()=>{if(valid())return openFileAction("open",context);};folder.onclick=()=>{if(valid())return openFileAction("reveal",context);};external.disabled=folder.disabled=!!boot.demo;external.hidden=!/\.(?:md|txt|csv|tsv|html?|pdf|pptx|docx|xlsx?|png|jpe?g|webp|zip)$/i.test(file.path);folder.hidden=false;
-      follow.onclick=()=>{if(!valid())return;const added=globalThis.WorkspaceAttachments?.addPath(file.path,{id,generation:request.generation,kind:"work"});if(added==="added"||added==="duplicate")$("prompt").focus();if(added==="added")toast("요청할 자료에 추가했어요. 원하는 수정 내용을 입력하세요.");};
+      const actions=el("div",null,"result-actions"),open=el("button","미리보기","quiet-button"),external=el("button","기본 앱에서 열기","text-button"),folder=el("button","폴더에서 보기","text-button"),follow=el("button","이 결과로 요청","text-button"),context=()=>({sessionId:id,path:file.path,generation:view.generation});
+      const valid=()=>current()&&card.isConnected;
+      open.onclick=()=>{if(valid())preview(file.path,{opener:open,changeRunId:file.runId}).catch(e=>{if(valid())error(e.message);});};external.onclick=()=>{if(valid())return openFileAction("open",context());};folder.onclick=()=>{if(valid())return openFileAction("reveal",context());};external.disabled=folder.disabled=!!boot.demo;external.hidden=!/\.(?:md|txt|csv|tsv|html?|pdf|pptx|docx|xlsx?|png|jpe?g|webp|zip)$/i.test(file.path);folder.hidden=false;
+      follow.onclick=()=>{if(!valid())return;const added=globalThis.WorkspaceAttachments?.addPath(file.path,{id,generation:view.generation,kind:"work"});if(added==="added"||added==="duplicate")$("prompt").focus();if(added==="added")toast("요청할 자료에 추가했어요. 원하는 수정 내용을 입력하세요.");};
       if(!deleted)actions.append(open);
       if(["tool","confirmed"].includes(file.attribution)&&file.runId){
         const compare=el("button","변경 내용 보기","text-button");compare.type="button";
@@ -1707,19 +1809,19 @@ async function refreshResults(reveal=false){
     if(items.some(file=>!["tool","confirmed"].includes(file.attribution)))next.push(reuse("legacy",()=>el("p","이전 버전에서 폴더 전체를 비교한 기록이에요. 같은 폴더의 다른 업무에서 바꾼 파일도 있을 수 있어요.","result-observation")));
     if(observed.length&&globalThis.WorkspaceExecutionView?.observedCard){
       const section=WorkspaceExecutionView.observedCard(observed,{sessionId:id,previous:view.nodes.get("observed"),
-        current:()=>currentFileLocation(id,request.generation)&&list.resultView===view});
+        current});
       if(section){keep.add("observed");view.nodes.set("observed",section);next.push(section);}
     }
     if(result.observation?.limited||result.observation?.errors)next.push(reuse("limited",()=>{
       const note=el("div",null,"result-observation"),browse=el("button","자료에서 폴더 확인","text-button");
-      browse.type="button";browse.onclick=()=>{if(currentFileLocation(id,request.generation)){setPanel("sources");refreshFiles("");}};
+      browse.type="button";browse.onclick=()=>{if(current()){setPanel("sources");refreshFiles("");}};
       note.append(el("p","일부 하위 폴더나 파일은 확인하지 못했어요. 자료에서 폴더를 열어 확인할 수 있어요."),browse);return note;
     }));
     if(result.availability?.limited||result.availability?.errors)next.push(reuse("availability",()=>el("p","일부 파일의 현재 상태를 확인하지 못했어요. 잠시 후 새로고침해 주세요.","result-observation")));
     reconcileRows(list,next);
     for(const key of view.nodes.keys())if(!keep.has(key))view.nodes.delete(key);
     if(reveal&&items.length&&!userSelectedInspectorPanel()&&!globalThis.WorkspaceResultExplorer?.isOpen())setPanel("results");
-  }catch(e){if(e.name!=="AbortError"&&currentFileRefresh("results",request))toast(e.message);}finally{finishFileRefresh("results",request);}
+  }catch(e){if(e.name!=="AbortError"&&currentFileRefresh("results",request)){inspectorNotice("results",true);toast(e.message);}}finally{finishFileRefresh("results",request);}
 }
 let previewRequest = null;
 let htmlPreviewRender = null;
@@ -2157,7 +2259,7 @@ async function sendRequest(text,files,draftText){
       }
     }else if(active?.id===sid&&selectionGeneration===ticket&&!appClosed){
       if (globalThis.WorkspaceRowDrafts?.showStale?.(e,sid)) saveDraft();
-      else if(e.code==="connection_replacement_cancelled")toast(e.message);else error(e.message,null,e.code,e.diagnostic);
+      else if(e.code==="connection_replacement_cancelled")toast(e.message);else error(e.message,"request",e.code,e.diagnostic);
     }
   }finally{endTaskOperation(operation);if(active?.id===sid){setStatus(active.state);renderAttachments();}}
 }

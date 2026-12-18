@@ -130,6 +130,52 @@ class FileRefreshFrontendTests(unittest.TestCase):
           assert.equal($('refresh-files').disabled,false);
         })()""")
 
+    def test_committed_switch_clears_both_panels_before_slow_failed_load_and_supports_retry(self):
+        self.run_case(r"""(async()=>{
+          poll=()=>{};startSessionSyncProbe=()=>{};
+          api=async()=>snapshot('old.txt');await refreshInspector();
+          const calls=[],other={...active,id:'B',title:'B',workspace:'C:/task/B'};
+          api=(path,body,signal)=>new Promise((resolve,reject)=>calls.push({path,signal,resolve,reject}));
+          const opening=selectSession('B');
+          assert.equal($('files').firstChild.title,'C:/task/A/old.txt');
+          assert.equal($('refresh-files').disabled,true);
+          calls[0].resolve(other);assert.ok(await opening);
+          const panels=[$('files'),$('results-list')];
+          for(const panel of panels)assert.match(panel.firstChild.textContent,/불러오고/);
+          assert.equal($('file-count').textContent,'0');assert.equal($('result-count').textContent,'0');
+          assert.equal($('empty-results').hidden,true);assert.equal($('files').materialView,null);
+          assert.equal($('results-list').resultView,null);assert.equal($('results-list').dataset.sessionId,undefined);
+          calls[1].reject(Error('files unavailable'));await Promise.resolve();
+          const retry=$('files').querySelector('button');assert.equal(retry.textContent,'다시 시도');
+          const reload=retry.onclick();assert.equal(calls[3].path,'/api/files?id=B');
+          calls[3].resolve({files:[{path:'C:/task/B/new.txt',name:'new.txt'}]});await reload;
+          calls[2].reject(Error('results unavailable'));await Promise.resolve();
+          const results=$('results-list').querySelector('button').onclick();
+          assert.equal(calls[4].path,'/api/results?id=B');calls[4].resolve(snapshot(''));await results;
+          assert.equal($('files').firstChild.title,'C:/task/B/new.txt');assert.equal($('empty-results').hidden,false);
+          assert.equal($('refresh-files').disabled,false);retry.onclick();assert.equal(calls.length,5);
+        })()""")
+
+    def test_interrupted_reads_restart_after_cancel_without_accepting_superseded_replies(self):
+        self.run_case(r"""(async()=>{
+          poll=()=>{};const calls=[];
+          api=(path,body,signal)=>new Promise(resolve=>calls.push({path,signal,resolve}));
+          const first=refreshFiles('docs'),second=refreshResults();
+          const opening=selectSession('B'),newer=selectSession('C');
+          await refreshInspector();assert.equal(calls.length,4);
+          cancelPendingSessionSelection();
+          assert.ok(calls.slice(0,4).every(call=>call.signal.aborted));
+          assert.equal(calls[4].path,'/api/files?id=A&directory=docs');
+          assert.equal(calls[5].path,'/api/results?id=A');
+          calls[4].resolve(snapshot('current.txt'));calls[5].resolve(snapshot('current.txt'));
+          calls[0].resolve(snapshot('stale.txt'));calls[1].resolve(snapshot('stale.txt'));
+          calls[2].resolve({id:'B'});calls[3].resolve({id:'C'});
+          await Promise.all([first,second,opening,newer]);
+          assert.equal(active.id,'A');assert.equal(fileRefreshRequests.size,0);
+          assert.equal($('files').querySelector('.file').title,'C:/task/A/current.txt');
+          assert.equal($('results-list').firstChild.title,'C:/task/A/current.txt');
+        })()""")
+
     def test_newer_same_task_snapshot_wins_even_if_aborted_reply_resolves(self):
         self.run_case(r"""(async()=>{
           const pending=[],galleries=[];let warnings=[];

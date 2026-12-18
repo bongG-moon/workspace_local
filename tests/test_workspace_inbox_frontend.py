@@ -250,10 +250,82 @@ class WorkspaceInboxFrontendTests(unittest.TestCase):
     def test_exact_receipt_identity_never_reuses_old_read_state_for_new_request(self):
         self.run_case(r"""(()=>{
           const data=snapshot([receipt('old','B','attention',true)]);
-          WorkspaceDesktop.apply(data,{items:[{...pending('new'),notificationId:'new-receipt'}]});WorkspaceDesktop.open('attention');
+          const waiting={items:[{...pending('new'),notificationId:'new-receipt'}]};
+          WorkspaceDesktop.apply(data,waiting);WorkspaceDesktop.open('attention');
+          assert.equal(cards().length,1);assert.doesNotMatch(flatText(cards()[0]),/읽음|읽지 않음/);
+          assert.equal($('desktop-count').textContent,'0');assert.equal(cards()[0].children.length,1);
+          WorkspaceDesktop.apply(snapshot([receipt('new-receipt'),...data.inbox]),waiting);
           assert.equal(cards().length,1);assert.match(flatText(cards()[0]),/읽지 않음/);
-          assert.equal($('desktop-count').textContent,'1');assert.equal(cards()[0].children.length,1);
+          assert.equal($('desktop-count').textContent,'1');assert.equal(cards()[0].children.length,2);
           assert.equal(calls.length,0);
+        })()""")
+
+    def test_evicted_receipt_keeps_approval_without_a_permanent_unread_badge(self):
+        self.run_case(r"""(async()=>{
+          const waiting={items:[{...pending(),notificationId:'evicted'}]};
+          WorkspaceDesktop.apply(snapshot([receipt('evicted','B','attention',true)]),waiting);
+          const rows=Array.from({length:50},(_,i)=>receipt('n-'+i,'A','completed',true));
+          WorkspaceDesktop.apply(snapshot(rows),waiting);WorkspaceDesktop.open('unread');
+          assert.equal(cards().length,0);assert.equal($('desktop-count').textContent,'0');
+          assert.equal($('desktop-read').disabled,true);assert.equal($('desktop-open').classList.contains('has-pending'),true);
+          filter('attention').onclick();assert.equal(cards().length,1);
+          assert.match(flatText(cards()[0]),/승인 대기/);assert.doesNotMatch(flatText(cards()[0]),/읽음|읽지 않음/);
+          assert.equal(cards()[0].children.length,1);assert.equal(calls.length,0);
+          const mixed={items:[...waiting.items,{...pending('two'),notificationId:'remaining'}]};
+          WorkspaceDesktop.apply(snapshot([receipt('remaining'),...rows.slice(0,49)]),mixed);
+          assert.equal($('desktop-count').textContent,'1');assert.match(flatText(cards()[0]),/2건/);
+          api=async(path,body)=>{calls.push(body);return {desktop:snapshot([receipt('remaining','B','attention',true)])};};
+          await cards()[0].children[1].onclick();assert.deepEqual(calls,[{action:'read',notificationId:'remaining'}]);
+          assert.equal($('desktop-count').textContent,'0');assert.match(flatText(cards()[0]),/2건/);
+        })()""")
+
+    def test_archived_inbox_and_native_clicks_explain_manual_restore_without_open_or_read(self):
+        self.run_case(r"""(async()=>{
+          const data=snapshot([receipt('archived','B','completed')]),messages=[];
+          let selected=0;selectSession=async()=>{selected++;return true;};toast=value=>messages.push(value);
+          WorkspaceDesktop.apply({...data,archivedSessionIds:['B']},{items:[]});WorkspaceDesktop.open('unread');
+          const button=cards()[0].children[0];
+          assert.match(flatText(button),/보관한 업무/);assert.match(button.attributes['aria-label'],/설정 > 보관한 업무/);
+          assert.doesNotMatch(button.attributes['aria-label'],/업무 열기|기존 세션/);
+          await button.onclick();await WorkspaceDesktop.follow({id:'native',sessionId:'B'});
+          await WorkspaceDesktop.follow({id:'native',sessionId:'B'});
+          assert.equal(messages.length,2);assert.ok(messages.every(value=>value.includes('설정 > 보관한 업무')));
+          assert.equal($('desktop-dialog').open,true);assert.equal($('desktop-count').textContent,'1');
+          assert.equal(selected,0);assert.equal(calls.length,0);
+          WorkspaceDesktop.apply({...data,archivedSessionIds:[]},{items:[]});
+          const live=cards()[0].children[0];assert.match(live.attributes['aria-label'],/업무 열기/);
+          hiddenSessionIds.add('B');await live.onclick();
+          assert.equal(selected,0);assert.equal(calls.length,0);assert.match(messages[2],/보관한 업무/);
+        })()""")
+
+    def test_selection_and_home_update_presence_without_waiting_for_attention_poll(self):
+        self.run_case(r"""(async()=>{
+          visibleView();active.workspace='C:/fixture/A';sessions[1].workspace='C:/fixture/B';
+          let now=1000;Date.now=()=>now;
+          api=async(path,body)=>{
+            if(path==='/api/notifications'){calls.push(body);return {};}
+            if(path==='/api/session?id=B')return {...sessions[1],seq:3,messages:[],requests:[],artifacts:[],attachments:[]};
+            return new Promise(()=>{});
+          };
+          await WorkspaceDesktop.presence();assert.equal(await selectSession('B'),true);await flush();
+          assert.deepEqual(calls,[{action:'view',id:'A',visible:true},{action:'view',id:'B',visible:true}]);
+          await WorkspaceDesktop.presence();assert.equal(calls.length,2);
+          now+=2000;await WorkspaceDesktop.presence();assert.deepEqual(calls[2],calls[1]);
+          showHome();await flush();assert.deepEqual(calls[3],{action:'view',id:null,visible:false});
+        })()""")
+
+    def test_inflight_presence_serializes_changes_and_only_sends_latest_view(self):
+        self.run_case(r"""(async()=>{
+          visibleView();let release;
+          api=(path,body)=>{calls.push(body);return new Promise(resolve=>release=resolve);};
+          const first=WorkspaceDesktop.presence();await flush();assert.equal(calls.length,1);
+          active.id='B';WorkspaceDesktop.presence();active.id='C';WorkspaceDesktop.presence();
+          await flush();assert.equal(calls.length,1);release({});await flush();
+          assert.equal(calls.length,2);assert.deepEqual(calls[1],{action:'view',id:'C',visible:true});
+          release({});await first;await WorkspaceDesktop.presence();assert.equal(calls.length,2);
+          document.hasFocus=()=>false;api=async(path,body)=>{calls.push(body);throw Error('offline');};
+          await WorkspaceDesktop.presence();await WorkspaceDesktop.presence();assert.equal(calls.length,4);
+          assert.equal(calls[2].visible,false);assert.equal(calls[3].visible,false);
         })()""")
 
     def test_group_read_marks_only_exact_active_receipts_in_one_batch(self):

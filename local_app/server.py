@@ -27,7 +27,7 @@ from .claude_inventory import ClaudeInventory
 from .context_usage import models_match, normalize_snapshot as context_snapshot, usage_snapshot
 from .claude_shell import CHOICES as SHELL_CHOICES, ShellPreference, checked_paths, installed_shell, selected_command
 from .history import HistoryStore, current_compaction, MAX_ARTIFACTS, MAX_SESSIONS, MAX_STORED_SESSIONS, last_activity_at, normalize_result_receipt, normalize_run_timing, retain_run_timings, safe
-from .event_recovery import needs_recovery, reset_display, snapshot_recovery, track_display_event, trim_events
+from .event_recovery import display_streams, needs_recovery, reset_display, snapshot_recovery, track_display_event, trim_events
 from .workspace_preferences import WorkspacePreferences
 from . import workspace_recovery
 from .build_identity import BUILD_ID
@@ -913,13 +913,15 @@ class LocalApp:
     def session_response(self, sid):
         with self._history_read_access(sid) as leased:
             if not leased:
-                return self._public(self.get(sid))
+                return self._public_snapshot(self.get(sid), include_streams=True)
             item = self._leased_session(sid)
             progress = self.progress_logs.cached_metadata(sid) if item is not None else None
             if progress is not None and self._history_reads.touch(sid):
-                return json.dumps(self._public_snapshot(item, progress=progress), ensure_ascii=False).encode('utf-8')
+                return json.dumps(self._public_snapshot(item, progress=progress, include_streams=True),
+                                  ensure_ascii=False).encode('utf-8')
         # Cold/unloaded views retain the original hydration, LRU and storage path.
-        return self.public(self.get(sid))
+        with self.lock:
+            return self._public_snapshot(self.get(sid), include_streams=True)
 
     def poll_events(self, sid, after, *, timeout=20, wait_for_disconnect=None, _encoded=False):
         deadline = time.monotonic() + timeout
@@ -1362,7 +1364,7 @@ class LocalApp:
                 'backgroundTasksLimited': state['limited'],
                 'backgroundTasksMetadataOnly': metadata_only, 'backgroundUnread': counts}
 
-    def _public_snapshot(self, item, *, progress=None):
+    def _public_snapshot(self, item, *, progress=None, include_streams=False):
         # Project an already-hydrated item. Unlike public(), this does not touch
         # the conversation LRU. Leased reads supply cached progress metadata so
         # this projection never enters a disk path or waits for app.lock.
@@ -1399,6 +1401,14 @@ class LocalApp:
                             and (item.get('runActivity') or {}).get('runId') == item.get('lastRunId') else None),
             "requests": list(item.get("requests", {}).values())}
         result['messages'] = self.message_library.public_messages(item['id'], item['messages'])
+        # The view resumes polling after this exact seq. Return the unfinished
+        # prefix under the same read lock/lease, never in metadata or history.
+        if (include_streams and item.get('_displayStreams')
+                and item.get('state') in {'starting', 'running', 'approval', 'question', 'stopping'}):
+            streams = [part for part in display_streams(item)
+                       if not part['runId'] or part['runId'] == item.get('lastRunId')]
+            if streams:
+                result['streams'] = streams
         connection = dict(item['connection']) if isinstance(item.get('connection'), dict) else None
         bridge = item.get('bridge')
         result['stopState'] = self.stop_state(item)
@@ -1641,7 +1651,8 @@ class LocalApp:
                                   **self._work_title_metadata(row)} for row in visible],
                     'pendingHistoryCount': sum(bool(item.get('_historyMetadataPending')) for item in visible),
                     'native': self.notifier.native_state, 'windowTitle': self.notifier.window_title,
-                    'windowTheme': self.notifier.theme_state, 'desktop': {**self.desktop.snapshot(),
+                    'windowTheme': self.notifier.theme_state, 'desktop': {
+                        **self.desktop.snapshot(archived=self.session_visibility.hidden if self.sessions else ()),
                         'nativeAvailable': bool((self._desktop_window and self._desktop_window.notification_available)
                                                 or (self.tray and self.tray.available))},
                     'navigation': self._navigation,
@@ -5712,7 +5723,7 @@ class Handler(BaseHTTPRequestHandler):
                     app._viewed_until = time.monotonic() + 6
             else:
                 raise ValueError('알림 동작을 확인해 주세요.')
-            return self.reply({'ok': True, 'desktop': app.desktop.snapshot()})
+            return self.reply({'ok': True, 'desktop': app.desktop.snapshot(archived=app.session_visibility.hidden)})
         if route == '/api/attention/bind':
             # Never accept a client-provided HWND, PID, title, or auth token as
             # native window identity. bind() examines the current OS window.

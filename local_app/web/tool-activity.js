@@ -54,8 +54,9 @@ globalThis.WorkspaceToolActivity = (() => {
     if($("status-text"))$("status-text").title="";
   }
   function placementFor(record,restoring){
-    const run=runKey(record),messages=[...$("conversation").children].filter(node=>
+    const children=[...$("conversation").children],run=runKey(record),messages=children.filter(node=>
       (node.classList.contains("user")||node.classList.contains("assistant"))&&(run==="legacy"?!node.dataset.runId:node.dataset.runId===run));
+    if(!messages.length&&!canPlaceRequestEvidence(record.runId,restoring,children))return null;
     const replies=messages.filter(node=>node.classList.contains("assistant")),time=stamp(record.startedAt);
     let anchor=null,before=null,uncertain=false;
     if(restoring&&(!time||replies.some(node=>!stamp(messageInfo.get(node)?.createdAt)))){
@@ -309,8 +310,10 @@ globalThis.WorkspaceToolActivity = (() => {
     // Only a live terminal transition can supply a local fallback end time.
     if(!pending(record)&&!restoring&&(!old||pending(old)||old.state!==record.state))record.observedFinishedAt=old?.observedFinishedAt||Date.now()/1000;
     records.set(id,record);
-    if(!assignments.has(id))assignments.set(id,placementFor(record,restoring));
-    if(!restoring&&active.state==="running"&&!ignoredRuns.has(runKey(record))&&(!liveRun||liveRun===runKey(record)))liveRun=runKey(record);
+    // Unplaced history remains available to the all-records reader. A later
+    // event can retry placement if its real message has since arrived.
+    if(!assignments.get(id))assignments.set(id,placementFor(record,restoring));
+    if(!restoring&&assignments.get(id)&&active.state==="running"&&!ignoredRuns.has(runKey(record))&&(!liveRun||liveRun===runKey(record)))liveRun=runKey(record);
     if(!restoring&&liveRun===runKey(record))reportedLabel="";
     const changed=new Set([runKey(record)]);
     while(records.size>LIMIT){

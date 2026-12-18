@@ -82,7 +82,7 @@ globalThis.WorkspaceInlineControls = (() => {
   }
   function status(text, isError=false, source=context()) {
     if (!same(source)) return;
-    notice = {...source,text,isError,restore:!!controlRestoreState(),pendingPermission:source.kind==="permission"&&active?.connection?.permissionModeChangePending===true}; render();
+    notice = {...source,text,isError,runId:active?.lastRunId,restore:!!controlRestoreState(),pendingPermission:source.kind==="permission"&&active?.connection?.permissionModeChangePending===true}; render();
   }
   function selectedOption(kind,value) {
     const info=active?.connection||{};
@@ -125,6 +125,9 @@ globalThis.WorkspaceInlineControls = (() => {
       const selected=selectedOption(view.kind,button.dataset.runtimeValue||null);
       button.setAttribute("aria-pressed",String(selected));button.children[button.children.length-1].textContent=selected?"✓":"";
     }
+    // A one-off selection result describes the previous turn. Permission and
+    // restoration warnings stay until the connection confirms their resolution.
+    if(same(notice)&&!notice.restore&&!notice.pendingPermission&&notice.runId!==active?.lastRunId)notice=null;
     if(same(notice)&&notice.restore&&!controlRestoreState())notice=null;
     if(same(notice)&&notice.pendingPermission&&info.permissionModeChangePending!==true)notice=null;
     const node = $("composer-control-status"), visibleNotice = same(notice) ? notice : null;

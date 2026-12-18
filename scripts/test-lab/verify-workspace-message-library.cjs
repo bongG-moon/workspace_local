@@ -135,6 +135,9 @@ async function run(){
   const taskList=page.locator('#all-sessions');
   await taskList.locator('.all-session[aria-current="page"]').waitFor();
   await shot('05-tasks',dialog);
+  // The shared tooltip temporarily clears a hovered row's native title.
+  // Keep the pointer off the list while checking the full path in each title.
+  await page.mouse.move(0,0);
   for(const viewport of [{width:390,height:410},{width:1440,height:906}]){
     await page.setViewportSize(viewport);
     const layout=await taskList.evaluate(list=>{
@@ -160,6 +163,23 @@ async function run(){
   assert.equal(await page.inputValue('#prompt'),'이전 답변 관련 메모');
   checks.push('Bookmark list and same-task question jump retain the current edit');
   await page.fill(sidebar,'');
+  for(const marked of [false,true]){
+    let release;
+    const gate=new Promise(resolve=>{release=resolve});
+    const saving=page.waitForRequest(request=>request.url().endsWith('/api/bookmark'));
+    await page.route('**/api/bookmark',async route=>{await gate;await route.continue()},{times:1});
+    try{
+      await first.hover();await button.click();await saving;
+      await page.click(sidebar);await page.click('#message-search-all');await page.click('#message-scope-bookmarks');
+      await page.waitForFunction(()=>document.querySelector('#message-search-list').getAttribute('aria-busy')==='false');
+      assert.equal(await page.locator(hit).count(),marked?0:1);
+    }finally{release()}
+    await page.waitForFunction(marked=>document.querySelector('#message-search-list').getAttribute('aria-busy')==='false' &&
+      document.querySelectorAll('.message-search-hit').length===(marked?1:0),marked);
+    assert.equal(await button.getAttribute('aria-pressed'),String(marked));
+    await close();
+  }
+  checks.push('Opening bookmarks during a slow transcript save reflects both removal and addition without reopening');
   await choose('report');
   await page.locator('#background-jump').waitFor();
   await page.fill('#prompt','발표 자료 초안도 정리해 줘.');

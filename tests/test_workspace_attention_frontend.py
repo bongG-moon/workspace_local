@@ -125,6 +125,46 @@ class WorkspaceAttentionFrontendTests(unittest.TestCase):
           assert.notEqual($('attention-count').textContent,'1');
         })()""")
 
+    def test_late_approval_does_not_replace_completion_or_drop_other_tasks_and_metadata(self):
+        self.run_case(r"""(async()=>{
+          Object.assign(active,{state:'approval',seq:7,messages:[],artifacts:[],requests:[]});
+          sessions[0]={...active};renderSessions();
+          const notices=[],desktop=[];
+          globalThis.Notification=class {static permission='granted';constructor(title,options){notices.push(options.tag);}close(){}};
+          await $('notifications-toggle').onclick();
+          globalThis.WorkspaceDesktop={apply:(_,state)=>desktop.push(state),follow(){},presence(){}};
+          let release;api=path=>path==='/api/attention'?new Promise(resolve=>release=resolve):new Promise(()=>{});
+          WorkspaceAttention.start();
+          handleEvent({type:'request_closed',data:{id:'req',state:'running'},seq:8});active.seq=8;
+          handleEvent({type:'result',data:{lastRunId:'run1'},seq:9});active.seq=9;
+          const late={...pending,id:'old',sessionId:'A',title:'업무 A'};
+          release({...attention([late,pending]),sessions:[
+            {id:'A',state:'approval',seq:7,title:'새 제목',titleRevision:2},
+            {id:'B',state:'approval',seq:4}]});await flush();
+          assert.equal(active.state,'done');assert.equal(sessions[0].state,'done');assert.equal(active.seq,9);
+          assert.equal(sessions[0].title,'새 제목');assert.equal(sessions[1].state,'approval');
+          assert.equal(WorkspaceAttention.countFor('A'),0);assert.equal(WorkspaceAttention.countFor('B'),1);
+          assert.deepEqual(notices,[pending.id]);assert.equal($('attention-count').textContent,'1');
+          assert.equal(desktop[0].total,1);assert.deepEqual(desktop[0].items,[pending]);
+          api=async()=>({...attention([{...late,id:'new'}]),sessions:[{id:'A',state:'approval',seq:10}]});
+          await WorkspaceAttention.refresh();assert.equal(WorkspaceAttention.countFor('A'),1);
+          assert.equal(sessions[0].state,'approval');assert.equal(active.seq,9);assert.equal(active.state,'done');
+          assert.deepEqual(notices,[pending.id,'new']);WorkspaceAttention.stop();
+        })()""")
+
+    def test_switch_during_attention_read_preserves_old_tasks_newer_closed_state(self):
+        self.run_case(r"""(async()=>{
+          Object.assign(active,{state:'approval',seq:7});sessions[0]={...active};
+          const initial={...pending,sessionId:'A'};
+          api=async()=>({...attention([initial]),sessions:[{id:'A',state:'approval',seq:7}]});
+          WorkspaceAttention.start();await flush();assert.equal(WorkspaceAttention.countFor('A'),1);
+          let release;api=()=>new Promise(resolve=>release=resolve);const refresh=WorkspaceAttention.refresh();
+          active.seq=8;setStatus('running');active={...sessions[1],seq:3};
+          release({...attention([initial]),sessions:[{id:'A',state:'approval',seq:7}]});await refresh;
+          assert.equal(WorkspaceAttention.countFor('A'),0);assert.equal($('attention-open').hidden,true);
+          assert.equal(sessions[0].state,'running');assert.equal(active.id,'B');WorkspaceAttention.stop();
+        })()""")
+
     def test_unchanged_poll_does_not_rebuild_sidebar_or_write_seen_cache(self):
         self.run_case(r"""(async()=>{
           let rebuilds=0,writes=0;renderSessions=()=>rebuilds++;sessionStorage.setItem=()=>writes++;

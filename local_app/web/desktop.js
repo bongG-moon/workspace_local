@@ -5,12 +5,15 @@ globalThis.WorkspaceDesktop = (() => {
   let snapshot={preferences:{enabled:true,completed:true,attention:true,errors:true},inbox:[],unreadCount:0};
   let waiting=[], waitingKnown=false, changing=false, reading=null, navigation=null, following=null, navigationRetry=0, filter="all", page=0;
   const readQueue=new Set();let readCurrent=new Set(), readFeedback=false, readRetry=0, observedViews=new Map(), failedNavigation=null;
+  let presenceInFlight=null, nextPresence=null, lastPresence=null;
   let dataKey="", settingsKey="", listKey="", rows=[], returnFocus=null;
   const PAGE_SIZE=30, labels={completed:"작업 완료",attention:"응답 필요",error:"확인 필요"};
   const backgroundLabels={completed:"백그라운드 작업 완료",error:"백그라운드 작업 실패",cancelled:"백그라운드 작업 중단"};
   const filters=[["all","전체"],["unread","읽지 않음"],["attention","응답 필요"],["completed","완료"],["error","확인 필요"]];
   const dialog=$("desktop-dialog"), list=$("desktop-items"), tabs=$("desktop-filters"), tabButtons=new Map();
-  const matches=(row,scope)=>scope==="all" || (scope==="unread"?!row.read:scope==="attention"?row.pending>0:row.kind===scope);
+  const matches=(row,scope)=>scope==="all" || (scope==="unread"?row.read===false:scope==="attention"?row.pending>0:row.kind===scope);
+  const archived=id=>hiddenSessionIds.has(id)||snapshot.archivedSessionIds?.includes(id)===true;
+  const archiveHelp="보관한 업무입니다. 설정 > 보관한 업무에서 목록으로 복원할 수 있어요.";
   const text=(node,value)=>{if(node&&node.textContent!==String(value))node.textContent=String(value);};
   function mergeRows(){
     const groups=new Map(), latest=new Map(), result=[], receipts=new Map((snapshot.inbox||[]).map(item=>[item.id,item]));
@@ -36,11 +39,14 @@ globalThis.WorkspaceDesktop = (() => {
       const kinds=group.kinds, retained=[...group.receipts].map(id=>receipts.get(id)).filter(Boolean);
       // Exact receipt IDs keep a previous read request from hiding a later request.
       const current=group.receipts.size?retained:(latest.has(sessionId)?[latest.get(sessionId)]:[]);
-      const receipt=current[0], read=group.receipts.size?retained.length===group.ids.size&&retained.every(item=>item.read):receipt?.read===true;
+      // The bounded inbox can evict a receipt while its request is still
+      // pending. A missing receipt carries no read state and cannot be read.
+      const receipt=current[0], readIds=current.filter(item=>!item.read).map(item=>item.id);
+      const read=readIds.length?false:current.length===(group.receipts.size?group.ids.size:1)?true:null;
       const status=kinds.size>1?"승인·답변 대기":kinds.has("approval")?"승인 대기":kinds.has("question")?"답변 대기":"선택 대기";
       pending.push({...(receipt||{}),id:"pending:"+sessionId,sessionId,title:group.title,kind:"attention",
         summary:group.summary||receipt?.summary||"",
-        read,readIds:current.filter(item=>!item.read).map(item=>item.id),pending:group.ids.size,status:status+(group.ids.size>1?` ${group.ids.size}건`:""),receipt:!!receipt});
+        read,readIds,pending:group.ids.size,status:status+(group.ids.size>1?` ${group.ids.size}건`:""),receipt:!!receipt});
     }
     return [...pending,...result];
   }
@@ -53,7 +59,7 @@ globalThis.WorkspaceDesktop = (() => {
     text($("desktop-message"),snapshot.warning||(deliveryHelp+(snapshot.deliveryNote||"")));
   }
   function renderHeader(){
-    const unread=rows.filter(row=>!row.read).length, pending=rows.reduce((sum,row)=>sum+row.pending,0);
+    const unread=rows.filter(row=>row.read===false).length, pending=rows.reduce((sum,row)=>sum+row.pending,0);
     text($("desktop-count"),unread);$("desktop-count").hidden=!unread;
     $("desktop-open").setAttribute("aria-label",`통합 알림함 · 읽지 않은 알림 ${unread}개 · 응답이 필요한 요청 ${pending}개`);
     $("desktop-open").classList.toggle("has-pending",pending>0);
@@ -98,6 +104,7 @@ globalThis.WorkspaceDesktop = (() => {
   }
   async function openRow(row){
     if(appClosed)return;
+    if(archived(row.sessionId)){toast(archiveHelp);return;}
     const pendingNow=waiting.some(item=>item.sessionId===row.sessionId);
     if(row.pending&&!pendingNow){toast("이 요청은 더 이상 응답을 기다리지 않아요. 알림 목록을 갱신했어요.");listKey="";renderList();return;}
     try{
@@ -123,15 +130,18 @@ globalThis.WorkspaceDesktop = (() => {
     list.replaceChildren();
     const shown=visible.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE);
     for(const row of shown){
-      const card=el("article",null,"desktop-item"+(row.read?"":" unread")+(row.pending?" needs-response":""));
+      const isArchived=archived(row.sessionId),readLabel=row.read===null?"":row.read?"읽음":"읽지 않음";
+      const card=el("article",null,"desktop-item"+(row.read===false?" unread":"")+(row.pending?" needs-response":""));
       const button=el("button",null,"inbox-task");button.type="button";button.dataset.inboxKey="open:"+row.id;focusTargets.set(button.dataset.inboxKey,button);
       const meta=el("span",null,"inbox-item-meta"), status=el("span",row.status,"inbox-state");
-      meta.append(status,el("span",row.read?"읽음":"읽지 않음","inbox-read-state"));
+      meta.append(status);
+      if(isArchived)meta.append(el("span","보관한 업무","inbox-state"));
+      if(readLabel)meta.append(el("span",readLabel,"inbox-read-state"));
       button.append(el("strong",row.title||"업무"));
       if(row.summary)button.append(el("span",row.summary,"inbox-request-summary"));
       button.append(meta);
       if(row.createdAt)button.append(el("time",new Date(row.createdAt*1000).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}),"inbox-time"));
-      button.setAttribute("aria-label",`${row.title||"업무"}${row.summary?` · ${row.summary}`:""} · ${row.status} · ${row.read?"읽음":"읽지 않음"} · 업무 열기`);
+      button.setAttribute("aria-label",[row.title||"업무",row.summary,row.status,readLabel,isArchived?archiveHelp:"업무 열기"].filter(Boolean).join(", "));
       button.onclick=()=>openRow(row);card.append(button);
       if(row.readIds.length){
         const read=el("button","읽음","text-button inbox-read");read.type="button";read.disabled=!!reading||appClosed;
@@ -169,7 +179,7 @@ globalThis.WorkspaceDesktop = (() => {
         .map(row=>[row.id,{seq:row.seq,ids:grouped.get(row.id)}]));
     }
     if(attention&&Array.isArray(attention.items)){waiting=attention.items;waitingKnown=true;}
-    const key=JSON.stringify([snapshot.inbox,waiting,waitingKnown]);
+    const key=JSON.stringify([snapshot.inbox,snapshot.archivedSessionIds,waiting,waitingKnown]);
     if(key!==dataKey){dataKey=key;rows=mergeRows();renderHeader();}
     renderSettings();renderList();viewed();
   }
@@ -186,6 +196,7 @@ globalThis.WorkspaceDesktop = (() => {
     if(failedNavigation?.id===value.id&&failedNavigation.generation!==selectionGeneration){consume();return;}
     following=value.id;
     try{
+      if(archived(value.sessionId)){consume();toast(archiveHelp);return;}
       const selected=await selectSession(value.sessionId);
       if(following!==value.id)return;
       // false is a superseding selection/home action, not a network failure.
@@ -198,7 +209,28 @@ globalThis.WorkspaceDesktop = (() => {
     }}
     finally{if(following===value.id)following=null;}
   }
-  async function presence(){if(appClosed)return;viewed();try{await api("/api/notifications",{action:"view",id:active?.id||null,visible:viewVisible()});}catch(_){}}
+  function presence(){
+    if(appClosed)return;
+    viewed();
+    // Serialize view changes so a late POST cannot put the previous task back
+    // in the foreground. Only the latest selection matters during a slow POST.
+    nextPresence={action:"view",id:active?.id||null,visible:viewVisible()};
+    if(presenceInFlight)return presenceInFlight;
+    presenceInFlight=Promise.resolve().then(async()=>{
+      try{
+        while(nextPresence&&!appClosed){
+          const view=nextPresence,now=Date.now();nextPresence=null;
+          // Coalesce overlapping selection/focus/poll signals. The regular
+          // two-second attention loop still renews the six-second lease.
+          if(lastPresence?.id===view.id&&lastPresence.visible===view.visible&&
+             now>=lastPresence.at&&now-lastPresence.at<1500)continue;
+          try{await api("/api/notifications",view);lastPresence={...view,at:now};}
+          catch(_){lastPresence=null;}
+        }
+      }finally{presenceInFlight=null;}
+    });
+    return presenceInFlight;
+  }
   function open(scope="all"){
     if(appClosed)return;
     filter=filters.some(row=>row[0]===scope)?scope:"all";page=0;listKey="";returnFocus=document.activeElement;
@@ -224,9 +256,10 @@ globalThis.WorkspaceDesktop = (() => {
   $("desktop-open").onclick=()=>open();$("desktop-close").onclick=()=>close();$("desktop-read").onclick=()=>markRead();
   $("desktop-toggle").onclick=()=>configure({enabled:!snapshot.preferences.enabled});
   for(const key of ["completed","attention","errors"])$("desktop-"+key).onchange=()=>configure({[key]:$("desktop-"+key).checked});
-  globalThis.addEventListener?.("focus",viewed);
-  document.addEventListener("visibilitychange",viewed);
-  document.addEventListener("close",viewed,true);
+  globalThis.addEventListener?.("focus",presence);
+  globalThis.addEventListener?.("blur",presence);
+  document.addEventListener("visibilitychange",presence);
+  document.addEventListener("close",presence,true);
   return {apply,follow,presence,viewed,open,close,
     confirmShutdown:confirmationId=>confirmShutdownChallenge(confirmationId),
     shutdownAfterConfirmation:confirmationId=>shutdownAfterNativeConfirmation(confirmationId)};

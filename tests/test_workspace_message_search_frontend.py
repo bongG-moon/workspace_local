@@ -23,6 +23,7 @@ get('tasks-dialog').id='tasks-dialog';
 get('tasks-dialog').append(get('task-search'),get('all-sessions'),get('tasks-empty'));
 get('.message-search-wrap').append(get('session-search'));
 vm.runInContext(fs.readFileSync(process.argv[4],'utf8'),context,{filename:'message-search.js'});
+vm.runInContext(fs.readFileSync(process.argv[5],'utf8'),context,{filename:'message-targets.js'});
 const scenario=process.argv[3];
 """)
 
@@ -48,7 +49,7 @@ class WorkspaceMessageSearchFrontendTests(unittest.TestCase):
     def run_case(self, script):
         result = subprocess.run(
             [NODE, "-", str(WEB / "app.js"), SETUP + "(async()=>{" + script + "})()",
-             str(WEB / "message-search.js")],
+             str(WEB / "message-search.js"), str(WEB / "message-targets.js")],
             input=HARNESS, text=True, encoding="utf-8", capture_output=True, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
@@ -130,17 +131,69 @@ class WorkspaceMessageSearchFrontendTests(unittest.TestCase):
           assert.deepEqual(calls[0].body,{kind:'work',query:''});
           calls[0].resolve({items:[{...hit,missing:true,bookmarked:true}]});await flush();
           assert.match(flatText(list),/보관 범위/);assert.ok(list.querySelector('.message-search-hit').disabled);
-          let ok=false;
-          globalThis.setMessageBookmark=async(row,state)=>{
-            assert.equal(row.entryId,'123');assert.equal(state,false);return ok;
-          };
-          await list.querySelector('.remove-message-bookmark').click();
+          const failed=list.querySelector('.remove-message-bookmark').click();
+          assert.deepEqual(calls[1].body,{id:'A',entryId:'123',bookmarked:false});
+          calls[1].reject(Error('저장 실패'));await failed;
           assert.equal(list.children.length,1);
-          ok=true;await list.querySelector('.remove-message-bookmark').click();
+          const saved=list.querySelector('.remove-message-bookmark').click();
+          calls[2].resolve(calls[2].body);await saved;
           assert.equal(list.children.length,0);
-          write(input,'점검');assert.equal(calls.length,1);enter(input);
-          assert.equal(calls[1].body.query,'점검');
-          $('message-scope-sessions').click();assert.ok(calls[1].signal.aborted);
+          write(input,'점검');assert.equal(calls.length,3);enter(input);
+          assert.equal(calls[3].body.query,'점검');
+          $('message-scope-sessions').click();assert.ok(calls[3].signal.aborted);
           assert.equal(input.value,'검토');assert.equal($('all-sessions').hidden,false);
           assert.equal($('all-sessions').children.length,1);
+        """)
+
+    def test_transcript_unmark_updates_open_page_and_filters_a_late_page_reply(self):
+        self.run_case(r"""
+          const other={...hit,id:'another',title:'다른 업무'};
+          const save=setMessageBookmark(hit,false);
+          $('message-search-all').click();$('message-scope-bookmarks').click();
+          calls[1].resolve({items:[hit,other],cursor:'next'});await flush();
+          const retained=list.children[1];list.scrollTop=36;
+          calls[0].resolve(calls[0].body);assert.ok(await save);
+          assert.equal(list.children.length,1);assert.equal(list.firstChild,retained);assert.equal(list.scrollTop,36);
+          assert.equal($('message-search-next').hidden,false);assert.equal(calls.length,2);
+          const late=setMessageBookmark(other,false);
+          $('message-search-next').click();assert.equal(calls[3].body.cursor,'next');
+          calls[2].resolve(calls[2].body);assert.ok(await late);
+          calls[3].resolve({items:[other]});await flush();
+          assert.equal(list.children.length,0);assert.equal($('message-search-prev').hidden,false);
+        """)
+
+    def test_transcript_mark_refreshes_only_the_submitted_filter_and_preserves_scroll(self):
+        self.run_case(r"""
+          const other={...hit,entryId:'another',title:'다른 답변'};
+          const save=setMessageBookmark(hit,true);
+          $('message-search-all').click();$('message-scope-bookmarks').click();
+          write(input,'점검');enter(input);
+          calls[2].resolve({items:[other]});await flush();
+          const retained=list.firstChild;list.scrollTop=42;dialog.scrollTop=12;
+          calls[0].resolve(calls[0].body);assert.ok(await save);
+          assert.deepEqual(calls[3].body,{kind:'work',query:'점검'});
+          calls[3].resolve({items:[hit,other]});await flush();
+          assert.equal(list.children[1],retained);assert.equal(input.value,'점검');
+          assert.equal(list.scrollTop,42);assert.equal(dialog.scrollTop,12);
+          const pending=setMessageBookmark(other,true);
+          write(input,'아직 입력 중');calls[4].resolve(calls[4].body);await pending;
+          assert.equal(calls.length,5);assert.equal(input.value,'아직 입력 중');
+          assert.equal($('message-search-submit').hidden,false);
+        """)
+
+    def test_mark_during_load_supersedes_stale_snapshot_without_interrupting_later_pages(self):
+        self.run_case(r"""
+          const save=setMessageBookmark(hit,true);
+          $('message-search-all').click();$('message-scope-bookmarks').click();
+          calls[0].resolve(calls[0].body);assert.ok(await save);
+          assert.ok(calls[1].signal.aborted);
+          calls[2].resolve({items:[hit],cursor:'second',pageCursor:'first'});await flush();
+          calls[1].resolve({items:[]});await flush();assert.equal(list.children.length,1);
+          $('message-search-next').click();
+          calls[3].resolve({items:[hit]});await flush();
+          const later=setMessageBookmark({...hit,entryId:'later'},true);
+          calls[4].resolve(calls[4].body);await later;
+          assert.equal(calls.length,5);assert.equal($('message-search-prev').hidden,false);
+          $('message-search-prev').click();assert.equal(calls[5].body.cursor,null);
+          dialog.close();calls[5].resolve({items:[hit]});await flush();assert.equal(list.children.length,0);
         """)

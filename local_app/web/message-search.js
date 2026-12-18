@@ -42,11 +42,13 @@ globalThis.WorkspaceMessageSearch = (() => {
   input.after(scopes, panel);
 
   let scope = "sessions", mode = "", request = null, savedQuery = "";
-  let cursors = [null], index = 0, following = null;
+  let cursors = [null], index = 0, following = null, bookmarkQuery = null;
+  const bookmarkKey = hit => JSON.stringify([hit.id, hit.entryId]);
   const showingResults = () => scope !== "sessions";
   function clearPage() {
-    request?.abort();
+    request?.controller.abort();
     request = null;
+    bookmarkQuery = null;
     list.replaceChildren();
     list.setAttribute("aria-busy", "false");
     status.textContent = "";
@@ -147,6 +149,7 @@ globalThis.WorkspaceMessageSearch = (() => {
       };
     }
     if (scope === "bookmarks") {
+      row.bookmarkKey = bookmarkKey(hit);
       const remove = button("", null, "icon-button remove-message-bookmark");
       remove.append(materialIcon("bookmark"));
       remove.setAttribute("aria-label", title + " 책갈피 해제");
@@ -154,15 +157,8 @@ globalThis.WorkspaceMessageSearch = (() => {
       remove.onclick = async () => {
         if (remove.disabled || !dialog.open || appClosed || currentMode !== mode) return;
         remove.disabled = true;
-        try {
-          if (!await setMessageBookmark(hit, false) || !row.isConnected || !dialog.open) return;
-          const focus = row.nextElementSibling || row.previousElementSibling;
-          row.remove();
-          if (!list.children.length) status.textContent = "이 페이지에 남은 책갈피가 없어요.";
-          if (document.activeElement === document.body || document.activeElement === remove) {
-            (focus?.querySelector("button") || input).focus();
-          }
-        } finally { remove.disabled = false; }
+        try { await setMessageBookmark(hit, false); }
+        finally { remove.disabled = false; }
       };
       row.append(remove);
     }
@@ -180,7 +176,32 @@ globalThis.WorkspaceMessageSearch = (() => {
     } else status.textContent = "찾을 단어나 문장을 입력해 주세요.";
   }
 
-  async function load(page = null) {
+  function bookmarkChanged(saved, kind) {
+    if (!dialog.open || appClosed || scope !== "bookmarks" || kind !== mode || mode !== currentMode ||
+        bookmarkQuery !== input.value.trim()) return;
+    if (!saved.bookmarked) {
+      const key = bookmarkKey(saved);
+      // The list may have been read before the change, even when it arrives later.
+      request?.removed.add(key);
+      const row = [...list.children].find(node => node.bookmarkKey === key);
+      if (!row) return;
+      const focus = row.nextElementSibling || row.previousElementSibling;
+      const focused = document.activeElement === document.body || row.contains?.(document.activeElement);
+      row.remove();
+      if (!list.children.length && !request) status.textContent = "이 페이지에 남은 책갈피가 없어요.";
+      if (focused) (focus?.querySelector("button") || input).focus({preventScroll:true});
+      return;
+    }
+    // A new bookmark sorts first and won't be in an existing server cursor.
+    // Keep later pages in place and start a fresh scan on return to page one.
+    cursors[0] = null;
+    if ((request?.page ?? index) !== 0) return;
+    request?.controller.abort();
+    request = null;
+    void load(null, true);
+  }
+
+  async function load(page = null, preservePosition = false) {
     if (!dialog.open || !showingResults() || appClosed || request) return;
     const query = input.value.trim(), book = scope === "bookmarks";
     if (!query && !book) return promptSearch();
@@ -189,18 +210,19 @@ globalThis.WorkspaceMessageSearch = (() => {
       status.textContent = "검색어를 160자 이내로 줄여 주세요.";
       return;
     }
-    const controller = new AbortController();
-    request = controller;
-    const current = () => request === controller && dialog.open && !appClosed && currentMode === mode;
     const body = {kind: mode, query};
     if (page !== null) body.cursor = page > index ? following : cursors[page];
     else page = 0;
+    if (book) bookmarkQuery = query;
+    const pending = {controller:new AbortController(), page, removed:new Set()};
+    request = pending;
+    const current = () => request === pending && dialog.open && !appClosed && currentMode === mode;
     list.setAttribute("aria-busy", "true");
     status.textContent = book ? "책갈피를 불러오고 있어요…" : "저장된 대화를 찾고 있어요…";
     submit.hidden = true;
     prev.disabled = next.disabled = true;
     try {
-      const result = await api(book ? "/api/bookmarks" : "/api/message-search", body, controller.signal);
+      const result = await api(book ? "/api/bookmarks" : "/api/message-search", body, pending.controller.signal);
       if (!current()) return;
       // Only keep the current page's snippets and opaque continuation positions.
       cursors[page] = result.pageCursor || body.cursor || null;
@@ -210,17 +232,21 @@ globalThis.WorkspaceMessageSearch = (() => {
       prev.hidden = index === 0;
       next.hidden = !following;
       pages.hidden = prev.hidden && next.hidden;
-      list.replaceChildren(...result.items.map(hit => hitRow(hit, query)));
-      dialog.scrollTop = list.scrollTop = 0;
+      const items = book ? result.items.filter(hit => !pending.removed.has(bookmarkKey(hit))) : result.items;
+      const old = preservePosition ? new Map([...list.children].map(row => [row.bookmarkKey, row])) : null;
+      const top = list.scrollTop, dialogTop = dialog.scrollTop;
+      reconcileRows(list, items.map(hit => old?.get(bookmarkKey(hit)) || hitRow(hit, query)));
+      list.scrollTop = preservePosition ? top : 0;
+      dialog.scrollTop = preservePosition ? dialogTop : 0;
       status.textContent = result.skipped ? "일부 대화를 읽지 못해 검색 결과에서 제외했어요." :
-        result.items.length ? "" : following ? "여기까지 일치하는 내용이 없어요." :
+        items.length ? "" : following ? "여기까지 일치하는 내용이 없어요." :
         index ? "이후 일치하는 내용이 없어요." : book && !query ? "아직 책갈피를 지정한 답변이 없어요." : "검색 결과가 없어요.";
     } catch (error) {
       if (!current()) return;
       status.textContent = error.message || "목록을 불러오지 못했어요.";
       if (pages.hidden) { submit.textContent = "다시 찾기"; submit.hidden = false; }
     } finally {
-      if (request === controller) {
+      if (request === pending) {
         request = null;
         list.setAttribute("aria-busy", "false");
         prev.disabled = next.disabled = false;
@@ -270,5 +296,5 @@ globalThis.WorkspaceMessageSearch = (() => {
   $("tasks-open").addEventListener("click", reset, true);
   reset();
   sync();
-  return {sync, showingResults};
+  return {sync, showingResults, bookmarkChanged};
 })();
