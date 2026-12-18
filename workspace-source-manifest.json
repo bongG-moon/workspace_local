@@ -22,7 +22,7 @@
     },
     {
       "path": "Check-Workspace.ps1",
-      "sha256": "444fc2740e3e999982bd33368d17d419763a3c232bf63fbbf823ae24fb526f04",
+      "sha256": "c4ec800d893f1dc79fc3f718afe309f277460119169de0544ce43e59242c02df",
       "size": 10783
     },
     {
@@ -37,8 +37,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "4eb91371bd37a7d4345303ce029dd4e29a1d175325a3881efc4e88b63c443a89",
-      "size": 51194
+      "sha256": "862d3747d8a0565d8d93de9327501e87786c460928a9937e0c9adec1ad335cb4",
+      "size": 50694
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -77,7 +77,7 @@
     },
     {
       "path": "deploy/CompanyWorkspace.Startup.ps1",
-      "sha256": "f4bbd9d3680ebce4f5a506fbbd13fb30c9892878acb9addb8dff09617d4f0af9",
+      "sha256": "5e75d15e3f1e25af2e5ab02684bd95fda308ce5f4ec7ba9b477894b50c05f251",
       "size": 31007
     },
     {
@@ -112,7 +112,7 @@
     },
     {
       "path": "deploy/Start-CompanyWorkspace.ps1",
-      "sha256": "1ddc6c79c96c083156c78d7806991019fc566f893baf787a4b673a06ed61d375",
+      "sha256": "542dca1d1f6b3a29a4e2bbeeb3e3e2377d7ebcbe141bc65741dbe4d34e69633b",
       "size": 50589
     },
     {
@@ -182,8 +182,8 @@
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "72f9d4b125a4ce3d2dfaeea5ccfd3f878c090dff4b39a776f2aa649d42ac527a",
-      "size": 125215
+      "sha256": "16f913fea121f66dc96e85af22ded136aa660030669ff6291de1318004d57028",
+      "size": 123559
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -404,6 +404,11 @@
       "path": "docs/RELEASE_NOTES_0.23.53.md",
       "sha256": "412531a46e27769ad13507e5f7c3aa967435b82a74ee780b0af34e9719874e75",
       "size": 2865
+    },
+    {
+      "path": "docs/RELEASE_NOTES_0.23.54.md",
+      "sha256": "eb86275b0ecf8609ac13cce6b7cf49685dfa036c05fed6d0fb9d90e9a5deeb37",
+      "size": 1509
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1642,7 +1647,7 @@
     },
     {
       "path": "local_app/server.py",
-      "sha256": "d06ad1b0999a1702ae7d704c142bb5b1f38615a8c5c5470caf2d19edabc1e398",
+      "sha256": "7b30190da8a495d0afd4f6e44865cf9c7691e1a83c8b08873aa0303bf5e05325",
       "size": 374586
     },
     {
@@ -2642,37 +2647,37 @@
     },
     {
       "path": "scripts/test-lab/field-freeze/Build.ps1",
-      "sha256": "631e60347d8453ff89884b6c4713f83c6a53239c55cfb53901194b90188c1432",
+      "sha256": "0d6b3856bddb6c69f0b7173e5601a127f5e19728dbe3e27213cd2f384479875d",
       "size": 4514
     },
     {
       "path": "scripts/test-lab/field-freeze/DialogCheck.cs",
-      "sha256": "95c05fb2c756fe76333e469feecc44d5aa2548f7d16860a9708a1d1230ce6f1a",
+      "sha256": "54dbb0be3545029ab8de4a498f5d9a947c07502e8350275f56a1165ebcccecd8",
       "size": 8872
     },
     {
       "path": "scripts/test-lab/field-freeze/HistoryCheck.cs",
-      "sha256": "f5fcd784e240b86b5e9160fef3eb0c82713f0e1fa4565c4926f696e89e790175",
+      "sha256": "92a8be0c3f7907555af4e706b08a1ea7c8068601b9ec985af73b6ee2bcae1ec9",
       "size": 10233
     },
     {
       "path": "scripts/test-lab/field-freeze/LocalApp.cs",
-      "sha256": "c6bef8298afbd609f18998269b02fc2beb46d81940ebc9353e336ba704a0a2f5",
+      "sha256": "86018d6308b621878c135ec4ab2f27c3d87d8252771134ac89e200319c8b6592",
       "size": 9514
     },
     {
       "path": "scripts/test-lab/field-freeze/Program.cs",
-      "sha256": "faa02d69edb7dc5fbff4b280980eb003a7e3114621272d491132341d5bf20058",
+      "sha256": "f4ec0332030a8a1d1214dba907a91757782c6983a8167d29627a5fef5a14d3ef",
       "size": 8530
     },
     {
       "path": "scripts/test-lab/field-freeze/Recovery.cs",
-      "sha256": "2b6a62e0594d4d7f6dbcbdd11f3d9f29b550a8fc446831337840a961c0ff8019",
+      "sha256": "7e6ac11aa2aa48a0998725d686cfcb65cab7ba67ed43eaa0c18d94a89668e33d",
       "size": 3298
     },
     {
       "path": "scripts/test-lab/field-freeze/Report.cs",
-      "sha256": "87bbe906f8900814ba9626f542ebc184935efa12534c55f2e91770d0eec28c04",
+      "sha256": "680b313ac27bea3721fbab46a54f1d27b71816bc870e89a8a7ce9d8d0d8ab57d",
       "size": 7983
     },
     {
@@ -2682,7 +2687,7 @@
     },
     {
       "path": "scripts/test-lab/field-freeze/Trials.cs",
-      "sha256": "4b6f22397a1857cfef8621f841cbdde4d7d2a2bbbf48b2e79496b499f876beb6",
+      "sha256": "bbb38b16ba7389c6ed5cbc90957e5ec06d9d3ca68813b0c51f91b3bd05f0251d",
       "size": 8994
     },
     {
@@ -4117,7 +4122,7 @@
     },
     {
       "path": "tests/test_workspace_freeze_diagnostic.py",
-      "sha256": "2cd36775198e9a0f79c4ed435b7c58a706e2656dc2e8ba9d63fbeb6ddfde2ab0",
+      "sha256": "f866891dfd650a75d9cebd04aea904a2317307940a7cde9d8e233ac83bf4f981",
       "size": 10260
     },
     {
@@ -5217,5 +5222,5 @@
     }
   ],
   "schema": 1,
-  "version": "0.23.53"
+  "version": "0.23.54"
 }

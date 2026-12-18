@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 $report = [ordered]@{
     diagnosticVersion = 'ws33-59'
-    targetSource = 'workspace-0.23.53'
+    targetSource = 'workspace-0.23.54'
     status = 'checking'
     sourceMatches = $false
     files = [ordered]@{}
@@ -26,8 +26,8 @@ $report = [ordered]@{
     notTested = @('original_vbs_process', 'original_profile_startup', 'original_launch_failure', 'primary_token_duplication', 'restricted_token_creation', 'child_process_launch', 'claude_or_python')
 }
 $expected = [ordered]@{
-    'deploy/Start-CompanyWorkspace.ps1' = 'e5b113df8bdc966504d81eb4a2401d94a1b757c5949a621048e992b28996611f'
-    'deploy/CompanyWorkspace.Startup.ps1' = '4d918df781fa26ffd194324fec2ffc2f9242d56feb975a3cf7a7e00fe08675ae'
+    'deploy/Start-CompanyWorkspace.ps1' = 'c324dd8c253181190a8ae2f743e20867ffb9ba6ae23a1c5e279c2e666b20a8e0'
+    'deploy/CompanyWorkspace.Startup.ps1' = '443bc6111e09fc94345cb2065805fdac542cceaf84e584e6deb2789deb9b2f78'
     'deploy/CompanyWorkspace.NormalToken.cs' = 'e16198c7f9b4c62155e18810d8136f9331dbe54d3a82ab9d9301a3c2e332bb2c'
     'deploy/CompanyAgent.UserContext.ps1' = 'a687f50745c3b4e4917fee050be001fa50f7406f7036cc189e21b05de60a8f5f'
 }

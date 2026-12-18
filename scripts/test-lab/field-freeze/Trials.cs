@@ -11,7 +11,7 @@ using Row = System.Collections.Generic.Dictionary<string,object>;
 
 internal sealed class Trials
 {
-    const string Payload="AX-Workspace-0.23.53.exe";
+    const string Payload="AX-Workspace-0.23.54.exe";
     readonly string ticket="AXF-"+Guid.NewGuid().ToString("N").Substring(0,20);
     readonly Action<int,string> progress;
     internal readonly StringBuilder Log=new StringBuilder();

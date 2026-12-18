@@ -105,7 +105,7 @@ internal sealed class Report
         progress(94,"기존 창 상태를 다시 확인하고 결과를 정리합니다");
         try{CheckAgain();}catch{RecoveryTarget=null;}
         var text=new StringBuilder();
-        text.AppendLine("AX Workspace  |  멈춤 진단  0.23.53  /  1.2");
+        text.AppendLine("AX Workspace  |  멈춤 진단  0.23.54  /  1.2");
         text.AppendLine(started.ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture)+" (PC 현지 시각)   소요 "+clock.ElapsedMilliseconds/1000+"초");
         text.AppendLine().AppendLine("[요약]");
         text.AppendLine("진단기     "+role+" | 체험 실행은 현재 권한을 그대로 사용하고 앱에서 검증합니다.");
@@ -126,7 +126,7 @@ internal sealed class Report
         text.AppendLine("접근성 호출과 지정한 체험 창에 보낸 메시지는 물리 입력과 다릅니다. 미확인은 고장 판정이 아닙니다.");
         text.AppendLine().AppendLine("[운영 앱 관측]").AppendLine(live.ToString().TrimEnd());
         text.AppendLine().AppendLine("[시스템과 운영 앱 기록]").AppendLine(history);
-        text.AppendLine().AppendLine("[독립 실행 비교  |  AX Workspace 0.23.53  |  매번 빈 프로필]");
+        text.AppendLine().AppendLine("[독립 실행 비교  |  AX Workspace 0.23.54  |  매번 빈 프로필]");
         text.AppendLine(trials.Log.ToString().TrimEnd());
         text.AppendLine().AppendLine("점검 끝");
         return text.ToString();

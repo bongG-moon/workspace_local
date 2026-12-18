@@ -57,7 +57,7 @@ class Harness {
             Require((string)type.GetField("Digest",fields).GetValue(null)==args[3]);
             var files=(Dictionary<string,string>)type.GetField("Files",fields).GetValue(null);
             Require(files.Count==9 && files[@"local_app\server.py"]==args[4]);
-            using(var zip=asm.GetManifestResourceStream("AX-Workspace-0.23.53.exe"))
+            using(var zip=asm.GetManifestResourceStream("AX-Workspace-0.23.54.exe"))
             using(var sha=SHA256.Create())Require(BitConverter.ToString(sha.ComputeHash(zip)).Replace("-","")==args[3]);
             return;
         }
@@ -114,7 +114,7 @@ class FreezeDiagnostic(unittest.TestCase):
         manifest = cls.path / 'fixture.tsv'
         manifest.write_bytes(''.join(rows).encode())
         cs = cls.path / 'Wait.cs'
-        cs.write_text('[assembly:System.Reflection.AssemblyFileVersion("0.23.53.0")]'
+        cs.write_text('[assembly:System.Reflection.AssemblyFileVersion("0.23.54.0")]'
                       'class Wait {static void Main(){System.Console.ReadLine();}}', encoding='ascii')
         run(CSC, '/nologo', '/out:' + str(cls.host), '/resource:' + str(manifest) + ',WorkspacePayload.manifest.tsv', cs)
 
@@ -158,7 +158,7 @@ class FreezeDiagnostic(unittest.TestCase):
                         else:
                             same = case != 'changed' or len(requests) <= 2
                             body = {'application': 'company-workspace',
-                                    'workspaceVersion': '0.23.52' if case == 'old' else '0.23.53',
+                                    'workspaceVersion': '0.23.53' if case == 'old' else '0.23.54',
                                     'demo': case == 'demo', 'launchId': launch if same else '0'*32,
                                     'hostPid': host.pid + (case == 'foreign')}
                         self.send_response(200)
@@ -173,7 +173,7 @@ class FreezeDiagnostic(unittest.TestCase):
                     try:
                         port = listener.server_port
                         record = {'port': port, 'pid': os.getpid(), 'url': f'http://127.0.0.1:{port}/#token={token}'}
-                        ready = {'version': '0.23.53', 'serverPid': os.getpid(), 'hostPid': host.pid, 'hwnd': 212,
+                        ready = {'version': '0.23.54', 'serverPid': os.getpid(), 'hostPid': host.pid, 'hwnd': 212,
                                  'event': 'ready', 'module': 'native', 'launchId': launch, 'at': time.time()}
                         (self.path / 'runtime.json').write_text(json.dumps(record))
                         (self.path / 'ui-diagnostics.json').write_text(json.dumps({'events': [ready]}))
