@@ -2152,7 +2152,7 @@ async function submit({steer=false}={}){
     else toast("설정 화면을 불러오지 못했어요. 작성한 명령은 유지됩니다.");
     return;
   }
-  if(!isGeneralChat()&&/^\/(?:model|effort|permissions)(?:\s|$)/u.test($("prompt").value.trim())){
+  if(!isGeneralChat()&&/^\/(?:model|effort|permissions)(?:\s|$)/iu.test($("prompt").value.trim())){
     if(globalThis.WorkspaceInlineControls)await WorkspaceInlineControls.handleCommand($("prompt").value);
     else toast("Effort 선택 화면을 불러오지 못했어요. 앱을 다시 열어 주세요. 요청은 전송하지 않았습니다.");
     return;
@@ -2416,11 +2416,14 @@ function commandReferenceRows(){
   const connection=active?.connection;
   const reported=connection?.connected&&connection.reported?.commands===true&&Array.isArray(connection.slashCommands)
     ? new Set(connection.slashCommands.map(row=>typeof row==="string"?row:row?.name)) : new Set();
-  const claude=(name,label,tip)=>({name,label,tip,type:reported.has(name)||reported.has("/"+name)?"Claude":"안내"});
+  // These built-ins still go through the normal send path on older connections
+  // that omit their command list. Never label a submitted command as help only.
+  const claude=(name,label,tip)=>reported.has(name)||reported.has("/"+name)
+    ? {name,label,tip,type:"Claude"}
+    : {name,label,tip:"보내면 Claude에 전달됩니다. 현재 연결에서 지원 여부를 아직 확인하지 못했어요.\n"+tip,type:"확인 전"};
   const app=(name,label,tip)=>({name,label,tip,type:"앱"});
   return [
-    ...extras.filter(row=>row.name==="btw"||row.name==="tasks"),
-    {name:"branch",label:"업무 분기",type:"안내",tip:"상단 ‘업무 분기’에서 ‘대화 그대로 분기 (Branch)’를 선택하면 마지막 답변까지 이어받아요. 이전 답변 옆 ‘여기서 분기’는 해당 답변까지만 가져와요. 핵심만 필요하면 상단에서 ‘요약으로 분기 (Handoff)’를 선택하세요."},
+    ...extras.filter(row=>["btw","tasks","branch"].includes(row.name)),
     app("skills","스킬 관리","/skills 또는 /skill로 설치한 스킬을 확인하고 켜거나 끌 수 있어요."),
     app("plugin","플러그인 관리","설치된 플러그인을 확인하고 적용 범위를 선택해요."),
     app("mcp","MCP 연결 확인","연결된 서버와 도구를 확인해요. 로그인이 필요한 서버는 원본 Claude Code에서 인증하세요."),
@@ -2429,10 +2432,13 @@ function commandReferenceRows(){
     app("model","모델 선택","현재 연결에서 제공하는 모델을 선택합니다. 사용 권한은 계정에 따라 달라요."),
     app("effort","사고 수준 선택","모델이 지원하는 사고 수준을 선택해요. /effort high처럼 값을 함께 입력할 수도 있습니다."),
     app("permissions","승인 모드 선택","도구 실행에 적용할 승인 방식을 선택해요. 지원되는 모드는 연결에 따라 달라요."),
-    claude("usage","계정 사용량 확인","계정에서 제공하는 사용량과 한도를 확인합니다. 현재 대화의 컨텍스트 사용량은 /context로 확인하세요."),
+    claude("usage","Claude 사용량 확인","Claude가 제공하는 사용량, 비용과 실행 시간 등을 확인합니다. 계정 한도는 표시되지 않을 수 있어요. 대화의 컨텍스트 사용량은 /context로 확인하세요."),
     claude("clear","대화 컨텍스트 초기화","기존 대화의 맥락을 비우고 시작합니다. 이전 내용을 유지하려면 먼저 새 업무를 만드세요."),
-    ...extras.filter(row=>row.name!=="btw"&&row.name!=="tasks")
+    ...extras.filter(row=>!["btw","tasks","branch"].includes(row.name))
   ];
+}
+function findCommandReference(name){
+  return commandReferenceRows().find(row=>row.name===(name==="skill"?"skills":name));
 }
 function refreshCommandReference(){
   if(referenceTab!=="commands"||!$("shortcuts-dialog").open)return;
@@ -2451,6 +2457,7 @@ function refreshCommandReference(){
     if(details.dataset.type===type)continue;
     details.dataset.type=type;
     details.querySelector("small").textContent=type;
+    details.querySelector("p").textContent=tip;
     details.dataset.search=normalizeReference("/"+name+" "+label+" "+type+" "+tip);
     changed=true;
   }
@@ -2494,7 +2501,7 @@ function selectReferenceTab(tab,focus=false){
     $(key+"-panel").hidden=$(key+"-note").hidden=!selected;
   }
   $("shortcuts-description").textContent=commands?"항목을 펼치면 실행하지 않고 사용법을 확인할 수 있어요.":"채팅 입력과 화면 이동에 사용하는 키를 확인하세요.";
-  $("commands-note").textContent=isGeneralChat()?"명령어는 업무 채팅에서 사용하세요. 일반 대화에서도 /ax-help로 이 목록을 열 수 있어요.":"‘앱’은 AX Workspace 기능, ‘Claude’는 현재 연결에서 확인된 명령이에요. ‘안내’는 사용법만 참고하세요.";
+  $("commands-note").textContent=isGeneralChat()?"명령어는 업무 채팅에서 사용하세요. 일반 대화에서도 /ax-help로 이 목록을 열 수 있어요.":"‘앱’은 화면에서 열리고 ‘안내’는 사용법만 보여 줍니다. ‘Claude’와 ‘확인 전’은 Claude에 전달되며, ‘확인 전’은 지원 여부가 확인되지 않은 명령입니다.";
   search.value=referenceSearch[tab];
   search.placeholder=commands?"명령어나 기능으로 검색":"키 이름이나 기능으로 검색";
   search.setAttribute("aria-label",commands?"명령어 검색":"단축키 검색");

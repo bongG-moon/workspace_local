@@ -92,6 +92,18 @@ class WorkspaceInlineControlsFrontendTests(unittest.TestCase):
           assert.equal(attachments[0],'C:/fixture/A/report.csv');
         })()""")
 
+    def test_company_model_suffix_and_mixed_case_controls_stay_local(self):
+        self.run_case(r"""(async()=>{
+          const calls=[];api=async(path,body)=>{calls.push({path,body});return {ok:true,model:body.model,modelOverride:body.model,connection:{...connection(),model:body.model}};};
+          $('prompt').value='/MODEL HCP-Big-Latest[1m]';await submit();
+          assert.deepEqual(calls.map(c=>c.path),['/api/model']);
+          assert.equal(calls[0].body.model,'HCP-Big-Latest[1m]');
+          for(const command of ['/Effort','/PERMISSIONS','/model bad[x]','/model '+'x'.repeat(161)]){
+            $('prompt').value=command;await submit();
+            assert.equal(calls.length,1);
+          }
+        })()""")
+
     def test_setting_commands_do_not_enqueue_while_running(self):
         self.run_case(r"""(async()=>{
           active.state='running';active.connection.capabilities.setPermissionModeWhileRunning=true;

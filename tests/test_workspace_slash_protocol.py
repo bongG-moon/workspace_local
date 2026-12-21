@@ -37,6 +37,143 @@ class SlashProtocolTests(unittest.TestCase):
     def by_kind(self, kind):
         return [data for event, data in self.events if event == kind]
 
+    def start_turn(self, prompt):
+        if self.bridge._turn_epoch == 0:
+            self.bridge.busy = False
+        with patch('local_app.bridge.threading.Thread'):
+            self.bridge.send(prompt)
+        self.bridge._turn_submitted = True
+
+    def test_stdout_only_reports_wait_for_the_current_successful_result(self):
+        text = '## Context Usage\n\n**Model:** Example\n\n**Tokens:** 16.7k / 220k (8%)'
+        envelope = '<local-command-stdout>' + text + '</local-command-stdout>'
+        for command, content in [('/context', envelope), ('/usage', [{'type': 'text', 'text': envelope}])]:
+            with self.subTest(command=command):
+                self.events.clear()
+                self.start_turn(command)
+                self.frame('user', uuid=str(uuid.uuid4()), message={'content': content})
+                self.assertFalse(self.by_kind('assistant'))
+                self.frame('result', subtype='success', result='')
+                self.assertEqual([text], [row['text'] for row in self.by_kind('assistant')])
+                self.assertNotIn('_nativeUuid', self.by_kind('assistant')[0])
+                self.assertIsNone(self.bridge._pending_command_stdout)
+                if command == '/context':
+                    self.assertEqual(16700, self.by_kind('result')[0]['contextUsage']['usedTokens'])
+
+    def test_stdout_never_duplicates_or_replaces_real_output(self):
+        for assistant, result in (('actual', ''), ('', 'actual'), ('actual', 'actual')):
+            self.events.clear()
+            self.start_turn('/usage')
+            self.frame('user', message={'content': '<local-command-stdout>fallback</local-command-stdout>'})
+            if assistant:
+                self.assistant(assistant)
+            self.frame('result', subtype='success', result=result)
+            self.assertEqual(['actual'], [row['text'] for row in self.by_kind('assistant')])
+
+    def test_stdout_ignores_untrusted_replayed_and_ambiguous_content(self):
+        envelope = '<local-command-stdout>not a reply</local-command-stdout>'
+        self.start_turn('/usage')
+        for content in ('free text', 'prefix ' + envelope, envelope + envelope, envelope + 'suffix',
+                        envelope.replace('not a reply', 'x' * 65536),
+                        [{'type': 'text', 'text': envelope}, {'type': 'tool_result', 'tool_use_id': 'sub'}]):
+            self.frame('user', message={'content': content})
+        for fields in ({'isReplay': True}, {'parent_tool_use_id': 'sub'}, {'session_id': None},
+                       {'local_command_run': {'command': 'context'}}, {'tool_use_result': {}},
+                       {'session_id': str(uuid.uuid4())}, {'uuid': self.bridge._turn_message_uuid}):
+            self.frame('user', message={'content': envelope}, **fields)
+        with patch.object(self.bridge, '_has_unresolved_background_reply', return_value=True):
+            self.frame('user', message={'content': envelope})
+        self.frame('result', subtype='success', result='')
+        self.assertFalse(self.by_kind('assistant'))
+        self.start_turn('/usage')
+        self.frame('user', message={'content': envelope}, origin={'kind': 'task-notification'})
+        self.frame('result', subtype='success', result='', origin={'kind': 'task-notification'})
+        self.frame('result', subtype='success', result='')
+        self.assertFalse(self.by_kind('assistant'))
+        for prompt in ('normal question', '/context something', '/usage-custom', '/unknown', '/clear',
+                       '/compact ' + envelope):
+            self.start_turn(prompt)
+            self.frame('user', message={'content': envelope})
+            self.frame('result', subtype='success', result='')
+        self.assertFalse(self.by_kind('assistant'))
+
+    def test_late_background_origin_discards_unconfirmed_stdout(self):
+        self.start_turn('/usage')
+        self.frame('user', message={'content': '<local-command-stdout>unbound</local-command-stdout>'})
+        self.frame('result', subtype='success', result='', origin={'kind': 'task-notification'})
+        self.frame('result', subtype='success', result='')
+        self.assertFalse(self.by_kind('assistant'))
+        self.assertTrue(self.by_kind('result'))
+
+    def test_failed_command_stdout_cannot_leak_to_the_next_turn(self):
+        self.start_turn('/usage')
+        self.frame('user', message={'content': '<local-command-stdout>old</local-command-stdout>'})
+        self.frame('result', is_error=True, subtype='error_during_execution', result='')
+        self.start_turn('/usage')
+        self.frame('result', subtype='success', result='')
+        self.assertFalse(self.by_kind('assistant'))
+
+    def test_stdout_ignored_for_unsubmitted_stopped_or_streamed_turns(self):
+        envelope = {'content': '<local-command-stdout>fallback</local-command-stdout>'}
+        self.start_turn('/context')
+        self.bridge._turn_submitted = False
+        self.frame('user', message=envelope)
+        self.bridge._turn_submitted = True
+        self.bridge.stopping = True
+        self.frame('user', message=envelope)
+        self.bridge.stopping = False
+        self.frame('result', subtype='success', result='')
+        self.start_turn('/usage')
+        self.frame('user', message=envelope)
+        self.frame('stream_event', event={'type': 'message_start', 'message': {'id': 'm1'}})
+        self.frame('stream_event', event={'type': 'content_block_delta', 'index': 0,
+                   'delta': {'type': 'text_delta', 'text': 'live'}})
+        self.frame('result', subtype='success', result='')
+        self.assertFalse(self.by_kind('assistant'))
+
+    def test_compact_after_resume_ignores_only_explicit_synthetic_prior_reports(self):
+        self.start_turn('/compact')
+        self.frame('system', subtype='compact_boundary', compact_metadata={'trigger': 'manual'})
+        for name, model, source in [('usage', '<synthetic>', 'old'), ('context', '<synthetic>', 'old'),
+                                    ('goal', '<synthetic>', 'old'), ('recap', '<synthetic>', 'old'),
+                                    ('compact', '<synthetic>', 'old'), ('usage', 'real', 'old'),
+                                    ('context', '<synthetic>', 'different')]:
+            self.frame('assistant', uuid=str(uuid.uuid4()), local_command_run={'command': name, 'args': ''},
+                       local_command_source='<local-command-stdout>' + source + '\n\n</local-command-stdout>',
+                       message={'id': str(uuid.uuid4()), 'model': model,
+                                'content': [{'type': 'text', 'text': 'old'}]})
+        self.frame('result', subtype='success', result='')
+        self.assertEqual(3, len(self.by_kind('assistant')))
+        self.assertTrue(self.by_kind('result')[-1]['contextCompacted'])
+
+    def test_compact_replay_requires_previous_report_uuid_text_and_manual_boundary(self):
+        # 2.1.306 re-emits the previous local report without isReplay, using
+        # a fresh message.id but the exact same native transcript UUID.
+        def report(row, text):
+            self.frame('assistant', uuid=row, message={'id': str(uuid.uuid4()),
+                       'content': [{'type': 'text', 'text': text}]})
+
+        for command in ('/usage', '/context'):
+            self.events.clear()
+            row = str(uuid.uuid4())
+            self.start_turn(command)
+            report(row, 'old report')
+            self.frame('result', subtype='success', result='old report')
+            self.start_turn('/compact keep key points')
+            self.frame('system', subtype='compact_boundary', compact_metadata={'trigger': 'manual'})
+            report(row, 'old report')
+            report(row, 'changed')
+            report(str(uuid.uuid4()), 'old report')
+            self.frame('result', subtype='success', result='')
+            self.assertEqual(['old report', 'changed', 'old report'],
+                             [r['text'] for r in self.by_kind('assistant')])
+            self.assertTrue(self.by_kind('result')[-1]['contextCompacted'])
+            self.start_turn('/compact')
+            report(row, 'old report')
+            self.frame('result', subtype='success', result='')
+            self.assertEqual(4, len(self.by_kind('assistant')))
+            self.assertNotIn('contextCompacted', self.by_kind('result')[-1])
+
     def test_context_result_trailing_newlines_do_not_duplicate_exact_assistant_output(self):
         text = '## Context Usage\n\n| Category | Tokens |\n| System prompt | 57 |'
         self.assistant(text)

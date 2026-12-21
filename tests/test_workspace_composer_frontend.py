@@ -145,6 +145,30 @@ class WorkspaceComposerFrontendTests(unittest.TestCase):
           assert.equal(send.prevented,true);assert.equal(sends,1);
         })()""")
 
+    def test_complete_mcp_invokes_once_but_tab_partial_and_other_choices_only_insert(self):
+        self.run_case(r"""(async()=>{
+          const opened=[];
+          globalThis.WorkspaceCustomizations={handleCommand:async text=>opened.push(text)};
+          let offline=false;
+          api=async(path)=>{
+            assert.equal(path,'/api/completions');
+            if(offline)throw new Error("offline");
+            return {items:['mcp-skills','mcp'].map(name=>({id:name,invocation:'/'+name,supported:true}))};
+          };
+          const key=key=>$('prompt').onkeydown(enter({key}));
+          type('/mcp');await WorkspaceComposer.refresh();
+          assert.match($('composer-suggestion-note').textContent,/Enter 실행/);
+          key('Enter');assert.deepEqual(opened,['/mcp']);
+          type('/mcp');await WorkspaceComposer.refresh();key('Tab');
+          assert.equal($('prompt').value,'/mcp ');
+          type('/mcp');await WorkspaceComposer.refresh();key('ArrowDown');key('Enter');
+          assert.equal($('prompt').value,'/mcp-skills ');
+          type('/mc');await WorkspaceComposer.refresh();key('Enter');
+          assert.equal($('prompt').value,'/mcp-skills ');assert.equal(opened.length,1);
+          offline=true;type('/MCP');await WorkspaceComposer.refresh();key('Enter');
+          assert.deepEqual(opened,['/mcp','/MCP']);
+        })()""")
+
     def test_empty_completion_results_do_not_swallow_plain_enter(self):
         self.run_case(r"""(async()=>{
           let sends=0;submit=async()=>sends++;api=async()=>({items:[]});

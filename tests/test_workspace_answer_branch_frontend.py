@@ -58,7 +58,10 @@ class AnswerBranchFrontendTests(unittest.TestCase):
           WorkspaceRequestTiming.render(timing('three',1000));
           WorkspaceRequestTiming.sync();
           assert.equal(actions().length,2);
-          assert.match(flatText(actions()[1]),/여기서 분기/);
+          assert.equal(flatText(actions()[1]),'');
+          assert.equal(actions()[1].querySelector('use').getAttribute('href'),'#i-branch');
+          assert.equal(actions()[1].getAttribute('aria-label'),'여기서 분기');
+          assert.equal(actions()[1].getAttribute('aria-haspopup'),'dialog');
           assert.ok(!actions()[1].title);
           renderMessage(user('cmd','/context'));
           renderMessage(answer('cmd','report'));

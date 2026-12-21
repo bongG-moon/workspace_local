@@ -78,6 +78,7 @@ const ctx={console,Intl,testAssert:assert,Date:{now:()=>vm.runInContext('now',ct
 function read(name){return fs.readFileSync(path.join(root,'local_app','web',name),'utf8');}
 // Use the real completion and inline-control key handlers, with the rest of
 // their networking/rendering intentionally excluded from this input boundary.
+ctx.readyCommand=()=>false; // The shortcut fixture only opens partial completions.
 const composer=read('composer.js');let start=composer.indexOf('  function keydown(event)');let end=composer.indexOf('  $("composer-connect").onmousedown',start);
 assert.ok(start>=0&&end>start,'Cannot locate shipped completion key handler');
 vm.runInContext(`globalThis.WorkspaceComposer=(()=>{let composing=false,dismissed=false,selected=0;const box={get hidden(){return !completionOpen;}};const rows=[{},{}];function close(){completionOpen=false;}function choose(){completionSelected++;close();input.value='/selected ';input.setSelectionRange(input.value.length);}function activeOption(){} input.addEventListener('compositionstart',()=>{composing=true;});input.addEventListener('compositionend',()=>{composing=false;});${composer.slice(start,end)}return {keydown,close,refresh(){},beforeSubmit(){return true;}};})();`,ctx);

@@ -406,7 +406,7 @@ globalThis.WorkspaceWorkflow = (() => {
     const text=composerText(),files=[...attachments];if(!text.trim())return $("prompt").focus();
     if(globalThis.WorkspaceBookmarkReferences?.canSend()===false)return;
     const draftText=composerText(true);
-    if (/^\/effort(?:\s|$)/u.test(text.trim())) return toast("현재 요청이 끝난 뒤 Effort를 변경해 주세요. 입력은 그대로 유지합니다.");
+    if (/^\/effort(?:\s|$)/iu.test(text.trim())) return toast("현재 요청이 끝난 뒤 Effort를 변경해 주세요. 입력은 그대로 유지합니다.");
     if(globalThis.WorkspaceComposer?.beforeSubmit()===false)return;
     if(action==="steer"&&snapshot?.steer?.supported!==true)return toast("현재 연결에서 바로 반영을 지원하지 않습니다. 보내기를 누르면 대기 목록에 추가됩니다.");
     const context=capture(),result=await mutate({action,text:text.trim(),attachments:files},context);
@@ -505,7 +505,7 @@ globalThis.WorkspaceWorkflow = (() => {
   async function saveEditor(event) {
     event.preventDefault();const context=editor;if(!context||!current(context)||mutations.has(context.id))return;
     const text=$("request-editor-text").value.trim();if(!text)return $("request-editor-text").focus();
-    if(/^\/effort(?:\s|$)/u.test(text)){$("request-editor-error").textContent="현재 요청이 끝난 뒤 Effort를 변경해 주세요. 입력은 그대로 유지합니다.";return;}
+    if(/^\/effort(?:\s|$)/iu.test(text)){$("request-editor-error").textContent="현재 요청이 끝난 뒤 Effort를 변경해 주세요. 입력은 그대로 유지합니다.";return;}
     if(globalThis.WorkspaceChatTools?.localCommand?.(text) || /^\/(?:skills?|plugin|mcp|model|permissions)(?:\s|$)/i.test(text)){
       $("request-editor-error").textContent="이 명령은 대기하거나 예약할 수 없어요. 업무 입력창에서 직접 확인해 주세요.";
       return;

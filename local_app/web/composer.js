@@ -52,9 +52,19 @@ globalThis.WorkspaceComposer = (() => {
     $("composer-connect").hidden = true; $("composer-native").hidden = true;
   }
   function activeOption() {
+    if(current?.kind==="slash" && rows.length)
+      $("composer-suggestion-note").textContent=(readyCommand()
+        ? "Enter 실행 / Tab 이름만 입력 / ↑ ↓ 다른 후보 선택 / Esc 닫기"
+        : current.selectionHint);
     for (const [index, node] of [...list.children].entries()) node.setAttribute("aria-selected", String(index === selected));
     const node = list.children[selected];
     input.setAttribute("aria-activedescendant", node?.id || ""); node?.scrollIntoView?.({block:"nearest"});
+  }
+  // Match only an explicitly typed, complete guide command. Selecting a partial
+  // name, a different candidate, a skill or an inline token still just inserts it.
+  function readyCommand(){
+    return current?.direct && rows[selected]?.supported &&
+      rows[selected].invocation.toLowerCase()==="/"+current.direct;
   }
   function render(response = {}) {
     list.replaceChildren(); box.hidden = false; input.setAttribute("aria-expanded", "true");
@@ -74,6 +84,7 @@ globalThis.WorkspaceComposer = (() => {
         ? current?.kind === "file" ? "파일 목록을 일부만 확인했어요. 자료 추가에서 필요한 파일을 직접 선택할 수 있어요." : "스킬·빠른 요청 목록을 충분히 확인하지 못했어요. 스킬 등록 위치와 연결 상태를 확인해 주세요."
         : current?.kind === "file" ? "일치하는 파일이 없어요. 자료 추가로 다른 위치의 파일도 선택할 수 있어요."
         : current?.query ? "일치하는 빠른 요청이 없어요. 스킬이 현재 업무 폴더나 공통 스킬 위치에 등록되었는지 확인해 주세요." : "사용자 호출 가능한 스킬·빠른 요청 목록이 비어 있어요. 스킬 등록 위치와 공개 설정을 확인해 주세요."));
+    current.selectionHint=$("composer-suggestion-note").textContent;
     const ticket = generation;
     rows.forEach((row, index) => {
       const button = el("button", null, "composer-suggestion" + (row.supported === false ? " unavailable" : ""));
@@ -116,9 +127,7 @@ globalThis.WorkspaceComposer = (() => {
         if (request.kind === "file" ? typeof row.path !== "string" : typeof row.invocation !== "string") return false;
         seen.add(row.id); return true;
       }).map(row => ({...row, supported:request.kind === "file" ? row.supported !== false : row.supported === true}));
-      if(request.kind==="slash" && request.start===0 && globalThis.WorkspaceChatTools){
-        rows=WorkspaceChatTools.suggest(request.query,rows);
-      }
+      if(request.kind==="slash" && request.start===0)rows=commandChoices(request,rows);
       render({...response,limited:response.limited === true || (Array.isArray(response.items) && response.items.length > 40)});
       if (request.kind === "slash" && response.connectRequired === true && active?.trusted
           && !(request.start===0 && globalThis.WorkspaceChatTools?.isLocal?.(request.query))
@@ -127,10 +136,23 @@ globalThis.WorkspaceComposer = (() => {
       }
     } catch (err) {
       if (err.name === "AbortError" || ticket !== generation || !same(request)) return;
-      rows = request.kind==="slash" && request.start===0 && globalThis.WorkspaceChatTools
-        ? WorkspaceChatTools.suggest(request.query,[]) : [];
+      rows = request.kind==="slash" && request.start===0 ? commandChoices(request,[]) : [];
       render({message:err.message});
     }
+  }
+  function commandChoices(request,items){
+    const choices=globalThis.WorkspaceChatTools?.suggest(request.query,items)??items;
+    const name=request.query.toLowerCase();
+    if(!name||request.cursor!==request.value.length||!active)return choices;
+    const reference=findCommandReference(name);
+    if(!reference)return choices;
+    request.direct=name;
+    // Even if the lookup failed, /mcp must never complete to /mcp-skills.
+    const exact=choices.findIndex(row=>row.invocation.toLowerCase()==="/"+name);
+    if(exact>0)choices.unshift(...choices.splice(exact,1));
+    if(exact<0)choices.unshift({id:"guide-"+name,label:"/"+name,invocation:"/"+name,
+      description:reference.label,supported:true,source:"ax",axKind:reference.type});
+    return choices.slice(0,40);
   }
   function schedule() {
     globalThis.WorkspaceInlineControls?.close();
@@ -172,6 +194,10 @@ globalThis.WorkspaceComposer = (() => {
         || (event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && ["n","p"].includes(controlKey))) {
       const next = event.key === "ArrowDown" || controlKey === "n";
       event.preventDefault(); selected = (selected + (next ? 1 : rows.length - 1)) % rows.length; activeOption(); return true;
+    }
+    if (event.key==="Enter" && plain && readyCommand() && same(current)) {
+      close();
+      return false; // Let submit() apply the normal guards and route exactly once.
     }
     if (["Enter","Tab"].includes(event.key) && plain) { event.preventDefault(); choose(selected); return true; }
     return false;

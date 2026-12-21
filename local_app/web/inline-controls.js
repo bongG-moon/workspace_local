@@ -313,14 +313,15 @@ globalThis.WorkspaceInlineControls = (() => {
     }
   }
   async function handleCommand(text) {
-    const match = text.trim().match(/^\/(effort|model|permissions)(?:\s+([\s\S]*))?$/u);
+    const match = text.trim().match(/^\/(effort|model|permissions)(?:\s+([\s\S]*))?$/iu);
     if (!match) return false;
-    const kind = match[1] === "permissions" ? "permission" : match[1];
+    const name = match[1].toLowerCase();
+    const kind = name === "permissions" ? "permission" : name;
     const value = (match[2] || "").trim();
     if (kind === "permission" && value) {
       status("/permissions로 승인 모드를 선택해 주세요.",true); return true;
     }
-    if (kind === "model" && value && (!/^[\w.:-]+$/u.test(value) || value.length > 200)) {
+    if (kind === "model" && value && (!/^[\w.:-]+(?:\[\d+[kKmM]\])?$/u.test(value) || value.length > 160)) {
       status("/model 다음에는 모델 이름 하나를 입력해 주세요.",true); return true;
     }
     if (kind === "effort" && value && !["low","medium","high","xhigh","max","auto"].includes(value)) {

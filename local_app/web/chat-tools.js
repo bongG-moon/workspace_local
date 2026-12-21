@@ -24,7 +24,7 @@ globalThis.WorkspaceChatTools = (() => {
   launcher.append(status);
   const labels = {
     "ax-help":"업무 채팅에서 쓸 수 있는 기능", btw:"빠른 질문으로 따로 묻기",
-    tasks:"실행 중인 백그라운드 작업 모아보기", recap:"현재 업무를 한 줄로 요약",
+    tasks:"실행 중인 백그라운드 작업 모아보기", branch:"업무 분기", recap:"현재 업무를 한 줄로 요약",
     export:"화면의 질문과 답변을 확인하고 복사", memory:"적용된 지침 파일 확인",
     goal:"조건을 만족할 때까지 작업", loop:"일정 간격으로 요청 반복", verify:"개발한 앱의 실행 검증",
     ultracode:"복잡한 작업을 나눠 처리하는 설정", "add-dir":"추가 작업 폴더 권한 안내",
@@ -36,6 +36,7 @@ globalThis.WorkspaceChatTools = (() => {
     "ax-help":"명령어와 단축키를 검색하고 사용법을 확인합니다. 목록에서 명령을 펼쳐도 실행되지 않아요.",
     btw:"업무와 별도로 글로만 답해요. 파일은 읽거나 만들 수 없어요. 창을 닫아도 같은 업무에서 답변을 다시 볼 수 있어요.",
     tasks:"/tasks로 이 앱의 실행 중인 백그라운드 작업을 확인하세요. ‘요청 보기’는 원래 업무로 이동합니다. 개별 중지는 지원되는 작업에만 표시됩니다.",
+    branch:"/branch로 상단 ‘업무 분기’와 같은 선택 창을 엽니다. ‘요약으로 분기 (Handoff)’는 핵심 내용만, ‘대화 그대로 분기 (Branch)’는 마지막 답변까지 이어받아요. 특정 답변까지만 가져오려면 답변에 마우스를 올리고 책갈피 옆 ‘여기서 분기’ 아이콘을 누르세요.",
     recap:"/recap으로 현재 세션의 한 줄 요약을 요청합니다. 지원 여부를 확인할 수 없으면 최근 답변을 발췌해 보여 드립니다.",
     export:"/export로 이 업무 화면에 남은 최근 메시지 150개에서 질문과 답변을 확인하고 복사할 수 있어요. 첨부와 도구 기록은 제외합니다.",
     memory:"Claude가 답변할 때 참고하는 작업 규칙과 작성 방식이 담긴 파일입니다. 상단 컨텍스트 사용량에서 ‘적용 지침’을 펼치면 현재 연결이 알려 준 파일을 확인할 수 있어요. 여기서 파일을 수정하지는 않습니다.",
@@ -45,7 +46,7 @@ globalThis.WorkspaceChatTools = (() => {
     ultracode:"Ultracode는 여러 단계의 작업을 나눠 처리하는 Claude 설정입니다. Effort와 별개이고 모델과 조직 정책에 따라 달라집니다. 지원 환경의 원본 Claude Code에서 /effort를 열어 설정하세요. 여기서는 설정을 바꾸지 않습니다.",
     "add-dir":"폴더 추가는 파일 수정 권한까지 넓힐 수 있어요. 필요한 문서만 참고할 때는 ‘자료 추가’를 사용하세요. 별도 업무라면 원하는 폴더로 새 업무를 만들고 신뢰 범위를 확인하세요. 폴더 권한은 변경하지 않았습니다.",
     diff:"/diff로 최근 요청의 변경 파일을 확인하세요. 폴더에서 감지한 변경에는 다른 프로그램에서 수정한 파일도 포함될 수 있어요. 변경 전 기록이 있는 텍스트 파일은 내용을 비교할 수 있습니다.",
-    rewind:"답변 옆 ‘여기서 분기’를 누르면 그 답변까지의 대화 기록을 이어받아 새 업무를 시작해요. 파일과 외부 처리 결과는 되돌리지 않습니다. 공유 폴더의 파일은 현재 상태로 유지됩니다.",
+    rewind:"답변에 마우스를 올리고 책갈피 옆 ‘여기서 분기’ 아이콘을 누르면 그 답변까지의 대화 기록으로 새 업무를 시작해요. 파일과 외부 처리 결과는 되돌리지 않습니다.",
     invisible:"/invisible 뒤에 확인할 문장을 붙여 넣으세요. 방향 제어 문자와 일부 폭 없는 문자를 이 화면에서만 검사합니다. 한글과 이모지를 포함한 원문은 수정하지 않습니다.",
     "mcp-skills":"기존 MCP 연결은 /mcp, 설치한 스킬은 /skills에서 확인하세요. MCP 서버가 직접 제공하는 스킬은 현재 AX의 Claude 실행 방식에서 사용할 수 없습니다.",
     "earlier-results":"백그라운드 작업이 추가로 답변한 경우 원래 업무의 요청 기록과 후속 답변을 확인하세요. /tasks로 실행 중인 작업을 찾을 수 있습니다. earlier_results는 일괄 JSON 출력용 항목입니다."
@@ -268,7 +269,7 @@ globalThis.WorkspaceChatTools = (() => {
   }
   function commandType(name){
     if(native.has(name)&&reported(name))return "Claude";
-    return ["ax-help","btw","tasks","export","memory","diff","invisible","recap"].includes(name)?"앱":"안내";
+    return ["ax-help","btw","tasks","branch","export","memory","diff","invisible","recap"].includes(name)?"앱":"안내";
   }
   function commandReference(){
     return Object.entries(labels).map(([name,label])=>({name,label,type:commandType(name),tip:tips[name]||""}));
@@ -277,10 +278,14 @@ globalThis.WorkspaceChatTools = (() => {
     close();
     openShortcutReference("commands");
   }
-  function localAnswer(name,arg) {
+  function localAnswer(name,arg,reference) {
     const help=arg==="--help";
-    let text=tips[name]||"",copy=false;
-    if(!help&&name==="memory"){
+    let text=tips[name]||reference?.tip||"",copy=false;
+    if(!help&&name==="clear"){
+      text="아직 초기화할 대화가 없어요. 첫 요청부터 새 대화로 시작합니다.";
+    }else if(!help&&name==="branch"&&!arg){
+      text=(busyStates.has(active.state)?"진행 중인 요청이 끝나면 업무를 분기할 수 있어요.":"분기할 수 있는 대화 기록이 있는 업무에서 다시 시도해 주세요.")+"\n\n"+text;
+    }else if(!help&&name==="memory"){
       const names=globalThis.WorkspaceProductivityActions?.instructionNames?.()||[];
       text=(names.length?"현재 적용 지침\n"+names.join("\n"):"현재 연결에서 적용 지침 목록을 확인하지 못했어요.")+"\n\n"+tips.memory;
     }else if(!help&&name==="diff"){
@@ -308,7 +313,7 @@ globalThis.WorkspaceChatTools = (() => {
         (m.index+1)+"번째   U+"+m[0].codePointAt(0).toString(16).padStart(4,"0").toUpperCase()).join("\n")+
         (matches.length>16?"\n처음 16개 위치만 표시합니다.":""):"검사 대상인 숨은 문자가 없습니다.";
     }
-    const v=begin("/"+name+"   "+labels[name],true);
+    const v=begin("/"+name+"   "+(labels[name]||reference.label),true);
     if(native.has(name))pane.append(el("p",reported(name)?"현재 업무에서 지원하는 명령입니다.":"현재 연결에서 실행 지원을 확인하지 못해 로컬 안내를 표시합니다.","ax-aside-hint"));
     if(copy)pane.append(el("p","최근 메시지 150개 이내의 질문과 답변입니다. 파일을 저장하거나 전송하지 않았습니다.","ax-aside-hint"));
     const body=el("div",text,"ax-aside-text");body.setAttribute("role","status");pane.append(body);
@@ -327,7 +332,16 @@ globalThis.WorkspaceChatTools = (() => {
     const match=/^\/([a-z][a-z-]*)(?:\s+([\s\S]*))?$/i.exec(raw.trim());
     if(!match)return null;
     const name=match[1].toLowerCase(),arg=match[2]||"";
-    if(!Object.hasOwn(labels,name))return null;
+    if(!Object.hasOwn(labels,name)){
+      // A first-turn reset can arrive before the CLI supplies a session ID.
+      // Do not relax identity checks or claim that a reset was acknowledged.
+      if(name==="clear"&&!arg&&active?.state==="idle"&&!active.sessionId&&!active.connection?.sessionId&&
+          !active.branch&&!active.handoff&&!active.lastRunId&&!active.messages?.length&&!active.pendingRunId)
+        return {name,arg,reference:findCommandReference(name)};
+      // In particular, /clear --help must not reset the current conversation.
+      const reference=arg==="--help"&&findCommandReference(name);
+      return reference?{name,arg,reference}:null;
+    }
     // CLI-discovered actions retain the existing send, trust, approval and queue paths.
     if(native.has(name)&&reported(name)&&arg!=="--help")return null;
     return {name,arg};
@@ -336,11 +350,18 @@ globalThis.WorkspaceChatTools = (() => {
     if(view && !view.side)close();
     if(appClosed||pendingSelection)return false;
     const command=localCommand(raw);
-    if(!command||((!active||isGeneralChat())&&command.name!=="ax-help"))return false;
+    if(!command||(isGeneralChat()&&command.name!=="ax-help"))return false;
     const {name,arg}=command;
     if(name==="ax-help"){
       if(prompt.value===raw && (!arg||arg==="--help"))editDraft("");
       helpList();
+      return true;
+    }
+    if(!active){toast("먼저 명령을 사용할 업무를 선택해 주세요.");return true;}
+    if(name==="branch"&&!arg&&globalThis.WorkspaceProductivityActions?.canOpenBranch?.()){
+      close();
+      if(prompt.value===raw)editDraft("");
+      WorkspaceProductivityActions.openBranch();
       return true;
     }
     if(name==="btw"&&arg!=="--help"){
@@ -349,7 +370,7 @@ globalThis.WorkspaceChatTools = (() => {
     }
     if(name==="tasks"&&!arg&&globalThis.WorkspaceBackgroundTasks?.openOverview){
       close();globalThis.WorkspaceComposer?.close();WorkspaceBackgroundTasks.openOverview();
-    }else localAnswer(name,arg);
+    }else localAnswer(name,arg,command.reference);
     if(prompt.value===raw && (!arg||arg==="--help")){
       const focus=pane.contains(document.activeElement)?document.activeElement:null;
       editDraft("");focus?.focus({preventScroll:true});

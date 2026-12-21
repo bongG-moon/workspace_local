@@ -31,6 +31,107 @@ async function checkBranchMemory(page){
     console.log(JSON.stringify({branchPreviewAfterGC:samples,deltaBytes:samples.at(-1).heapBytes-samples[0].heapBytes}));
   }finally{await cdp.detach();}
 }
+// Type every name shown in the left-hand reference. No system CLI or user
+// session is touched. Outgoing commands stop at the mocked HTTP boundary.
+async function checkCommandReference(browser){
+  const f=await fixture(browser),{page,rows,calls}=f,[a]=rows,runId='1'.repeat(32);
+  const native=['context','usage','clear','recap','goal','loop','verify','compact'];
+  const help=['ultracode','add-dir','rewind','mcp-skills','earlier-results'];
+  const local=['btw','tasks','branch','skills','plugin','mcp','model','effort','permissions',
+    'ax-help','export','memory','diff','invisible'];
+  const sent=[];
+  try{
+    page.setDefaultTimeout(4000);
+    Object.assign(a,{sessionId:'12345678-1234-1234-1234-123456789123',state:'done',lastRunId:runId,
+      connection:{connected:true,reported:{commands:true},slashCommands:native,capabilities:{setEffort:true}},
+      messages:[{role:'user',runId,text:'질문'},{role:'assistant',runId,text:'테스트 답변'}]});
+    await page.route('**/api/session/workspace-status?*',r=>r.fulfill({json:{workspace:a.workspace,status:'available'}}));
+    await page.route('**/api/session/side-question',r=>r.fulfill({json:{id:a.id,sources:[]}}));
+    await page.route('**/api/customizations?*',r=>r.fulfill({json:{scope:'local',revision:'fixture',skills:[],plugins:[]}}));
+    await page.route('**/api/capabilities?*',r=>r.fulfill({json:{runtime:{state:'live',groups:{
+      mcp:{reported:true,items:[{name:'fixture-mcp',status:'connected'}]},tools:{reported:true,items:[]}}},
+      installed:{state:'discovered',skills:[]},warnings:[]}}));
+    await page.route('**/api/completions',r=>{
+      const {query}=r.request().postDataJSON();
+      const items=query==='mcp'?[]:[{id:query,label:'/'+query,invocation:'/'+query,supported:true,source:'runtime'}];
+      return r.fulfill({json:{items}});
+    });
+    await page.route('**/api/send',r=>{
+      sent.push(r.request().postDataJSON().text);
+      return r.fulfill({json:{ok:true}});
+    });
+    await page.reload();
+    await page.evaluate(id=>selectSession(id),a.id);
+    const p=page.locator('#prompt'),list=page.locator('#commands-list details');
+    await page.locator('#shortcuts-open').click();
+    const entries=await list.evaluateAll(nodes=>nodes.map(n=>[n.dataset.command,n.dataset.type]));
+    assert.deepEqual(entries.sort(),[...local.map(n=>[n,'앱']),...help.map(n=>[n,'안내']),...native.map(n=>[n,'Claude'])].sort());
+    await page.locator('#shortcuts-close').click();
+    const aside=page.locator('#ax-chat-tools');
+    const checkText=async name=>{
+      const text=aside.locator('.ax-aside-text');
+      await text.waitFor();
+      assert.ok((await text.innerText()).trim(),name);
+      assert.ok((await aside.locator('h3').innerText()).startsWith('/'+name+' '),name);
+      await page.keyboard.press('Escape');
+      await aside.waitFor({state:'hidden'});
+    };
+    // Help-only requests must not change runtime settings or reset a session.
+    // Use the same submit path even when a connection supports these commands.
+    const referenceNames=entries.map(([name])=>name).filter(name=>name!=='ax-help');
+    for(const name of [...referenceNames,'skill']){
+      await p.fill('/'+name+' --help');
+      await p.press('Enter');
+      await checkText(name);
+    }
+    assert.deepEqual(sent,[]);
+    for(const name of [...local,'skill',...help,...native]){
+      try{
+        await p.fill('/'+name);
+        await page.locator('#composer-suggestions .composer-suggestion').first().waitFor();
+        await p.press('Enter');
+        const dialog={branch:'branch-dialog',tasks:'background-overview','ax-help':'shortcuts-dialog'}[name];
+        const tab={mcp:'mcp',skill:'skills',skills:'skills',plugin:'plugins'}[name];
+        if(dialog){
+          await page.locator('#'+dialog+'[open]').waitFor();
+          await page.keyboard.press('Escape');
+          await page.locator('#'+dialog).waitFor({state:'hidden'});
+        }else if(tab){
+          await page.locator('#customizations-dialog[open] #customizations-'+tab+'[aria-pressed=true]').waitFor();
+          if(name==='mcp')await page.getByText('fixture-mcp',{exact:true}).first().waitFor();
+          await page.locator('#customizations-close').click();
+        }else if(['model','effort','permissions'].includes(name)){
+          await page.locator('#composer-controls-panel #runtime-panel-title').waitFor();
+          await page.locator('#runtime-panel-close').click();
+        }else if(name==='btw'){
+          await aside.locator('#ax-aside-source').waitFor();
+          await page.keyboard.press('Escape');
+          await aside.waitFor({state:'hidden'});
+        }else if(native.includes(name)){
+          await page.waitForFunction(()=>!sending&&!document.getElementById('prompt').value);
+          assert.deepEqual(sent,native.slice(0,native.indexOf(name)+1).map(n=>'/'+n));
+        }else await checkText(name);
+      }catch(e){throw Error('Failed /'+name+' '+e.message);}
+    }
+    // There is no CLI in this fixture to finish /compact. Exercise the
+    // unreported/empty state on an independent, untouched task.
+    await page.evaluate(id=>selectSession(id),rows[1].id);
+    for(const name of ['goal','loop','verify','recap']){
+      await p.fill('/'+name);
+      await p.press('Enter');
+      if(name==='recap')assert.match(await aside.innerText(),/최근 답변 발췌|아직 발췌할/);
+      await checkText(name);
+    }
+    for(const name of ['branch','clear']){
+      await p.fill('/'+name);
+      await p.press('Enter');
+      await checkText(name);
+    }
+    assert.deepEqual(sent,native.map(n=>'/'+n));
+    assert.equal(calls.filter(c=>['/api/session/branch','/api/session/continue','/api/stop'].includes(c.path)).length,0);
+    console.log(JSON.stringify({commandReference:{app:local.length,help:help.length,claude:sent,alias:'/skill'}}));
+  }finally{await f.finish();}
+}
 async function run(browser){
   const f=await fixture(browser),{page,rows,calls}=f,[a,b]=rows;
   const shot=async name=>{if(out){fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,name+'.png'),animations:'disabled'});}};
@@ -166,7 +267,8 @@ async function run(browser){
     await reference.locator('details[data-command="branch"] summary').click();
     assert.match(await reference.innerText(),/업무 분기/);
     assert.match(await reference.innerText(),/여기서 분기/);
-    assert.equal(await page.evaluate(()=>WorkspaceChatTools.handle('/branch')),false);
+    assert.equal(await reference.locator('details[data-command="branch"]').getAttribute('data-type'),'앱');
+    assert.equal(await page.locator('#branch-dialog').isVisible(),false);
     await search.fill('/loop');
     await reference.locator('details[data-command="loop"] summary').click();
     assert.match(await reference.innerText(),/10m/);
@@ -184,11 +286,26 @@ async function run(browser){
     await page.keyboard.press('Escape');
     await reference.waitFor({state:'hidden'});
     const branch=page.locator('.answer-branch-action');
-    assert.equal((await branch.innerText()).trim(),'여기서 분기');
+    const label=branch.locator('..'),bookmark=label.locator('.answer-bookmark');
+    assert.equal(await branch.textContent(),'');
+    assert.equal(await branch.getAttribute('aria-label'),'여기서 분기');
+    assert.equal(await branch.locator('svg use').getAttribute('href'),'#i-branch');
+    const checkAnswerIcons=async visible=>{
+      for(const icon of [bookmark,branch]){
+        const style=await icon.evaluate(el=>{
+          const {opacity,pointerEvents}=getComputedStyle(el);
+          return [opacity,pointerEvents];
+        });
+        assert.deepEqual(style,visible?['1','auto']:['0','none']);
+      }
+    };
     const top=page.locator('#branch-open'),menu=page.locator('#branch-dialog');
     assert.equal((await top.innerText()).trim(),'업무 분기');
     await page.mouse.move(5,5);
+    await checkAnswerIcons(false);
     await shot('branch-controls');
+    await label.hover();
+    await checkAnswerIcons(true);
     if(out){
       const frame=await page.locator('.topbar').boundingBox(),last=await branch.boundingBox();
       await page.screenshot({path:path.join(out,'branch-locations.png'),animations:'disabled',clip:{
@@ -212,8 +329,8 @@ async function run(browser){
     assert.equal(branches.length,0);
     assert.equal(calls.filter(c=>['/api/session/branch','/api/session/continue'].includes(c.path)).length,0);
     assert.equal(await p.inputValue(),'기존 초안');
-    await crop(branch.locator('..'),'branch-label');
-    const bookmark=branch.locator('..').locator('.answer-bookmark');
+    await label.hover();
+    await crop(label,'branch-label');
     const tooltip=page.locator('#session-tooltip');
     const hoverHint=async (control,kind,name)=>{
       await control.hover();
@@ -237,9 +354,11 @@ async function run(browser){
     await page.keyboard.press('Escape');
     await tooltip.waitFor({state:'hidden'});
     await page.mouse.move(5,5);
+    await checkAnswerIcons(false);
     await bookmark.focus();
     await page.keyboard.press('Tab');
     await page.locator('#session-tooltip[data-kind="branch"]:visible').waitFor();
+    await checkAnswerIcons(true);
     assert.equal(await branch.evaluate(n=>document.activeElement===n),true);
     assert.equal(branches.length,0);
     await branch.click();
@@ -254,6 +373,7 @@ async function run(browser){
     await shot('branch');
     await review.getByText('취소',{exact:true}).click();
     await review.waitFor({state:'detached'});
+    await label.hover();
     await branch.click();
     await review.waitFor();
     assert.match(await review.innerText(),/최대 5,000자/);
@@ -368,6 +488,7 @@ async function run(browser){
       return route.fulfill({json:{ok:true,session:child}});
     });
     await select(a.id);
+    await label.hover();
     await branch.click();
     await review.waitFor();
     assert.ok(await review.evaluate(n=>n.getBoundingClientRect().top>=0&&n.scrollWidth<=n.clientWidth+1));
@@ -419,5 +540,5 @@ async function run(browser){
 }
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.WORKSPACE_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
-  try{await run(browser);}finally{await browser.close();}
+  try{await checkCommandReference(browser);await run(browser);}finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

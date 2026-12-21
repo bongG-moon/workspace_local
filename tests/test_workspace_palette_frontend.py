@@ -191,16 +191,18 @@ class WorkspacePaletteFrontendTests(unittest.TestCase):
             assert.equal(row(name).dataset.type,"앱");assert.equal(row(name).tagName,"DETAILS");
             assert.equal(row(name).querySelector("summary").onclick,undefined);
           }
-          assert.equal(row('loop').dataset.type,"안내");assert.equal(row('usage').dataset.type,"안내");
+          assert.equal(row('loop').dataset.type,"안내");assert.equal(row('usage').dataset.type,"확인 전");
+          assert.match(row('usage').querySelector("p").textContent,/보내면 Claude에 전달/);
           assert.equal(row('context').dataset.type,"Claude");assert.equal(row('compact').dataset.type,"Claude");
           const original=row("context");original.open=true;
           handleEvent({type:"commands_changed",data:{sessionId:"other",slashCommands:["usage"]}});
-          assert.equal(row('usage').dataset.type,"안내");
+          assert.equal(row('usage').dataset.type,"확인 전");
           handleEvent({type:"commands_changed",data:{sessionId:"S",slashCommands:["usage"]}});
-          assert.equal(row('usage').dataset.type,"Claude");assert.equal(row('context').dataset.type,"안내");
+          assert.equal(row('usage').dataset.type,"Claude");assert.equal(row('context').dataset.type,"확인 전");
+          assert.doesNotMatch(row('usage').querySelector("p").textContent,/보내면 Claude에 전달/);
           assert.equal(row("context"),original);assert.equal(original.open,true);
           active.connection.connected=false;refreshCommandReference();
-          assert.equal(row('usage').dataset.type,"안내");
+          assert.equal(row('usage').dataset.type,"확인 전");
           $("shortcuts-close").onclick();assert.equal(list.children.length,0);
           assert.equal(document.activeElement,$("shortcuts-open"));assert.equal(active.state,"running");
           assert.equal($("prompt").value,"아직 보내지 않은 초안");assert.deepEqual(attachments,["report.csv"]);

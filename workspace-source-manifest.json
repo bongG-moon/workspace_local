@@ -37,8 +37,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "daeebf682308f47e1ce22be3e0e5e24f2fe9127d7e540fb0783db8935d376dbb",
-      "size": 50712
+      "sha256": "99b903250ba948d1ea161879024454cd3c44a2d8d86b3ea6b3b179947864cee8",
+      "size": 50748
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -177,13 +177,13 @@
     },
     {
       "path": "deploy/workspace-previous-notes.json",
-      "sha256": "37485fdf494e3e4878aca7be4702ba72dc32007debf68e809a01735221dd61c9",
-      "size": 117
+      "sha256": "5eca7fe22045cda4d315272e0381f991ab00d34d47f9e47c9b21fe563816bec1",
+      "size": 189
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "7828eaae22496225f3a243286275769cb88a1705b78a0efa1aca145b85305f14",
-      "size": 123038
+      "sha256": "541f768b95ad5dc513917e26d0b64ee2d108cdce60e9700994db4c3c43c4156e",
+      "size": 123404
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -417,8 +417,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.55.md",
-      "sha256": "24d0d42215741e942c6dfa2dc5dce6afe60c8019ca61f8faf8494369cee01159",
-      "size": 2699
+      "sha256": "ebfce3fb9488d15d9d9a4ca319880e707e646c04b0f044283f9d741ffa3c9a6d",
+      "size": 3063
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1142,8 +1142,8 @@
     },
     {
       "path": "docs/WORKSPACE_USER_GUIDE.html",
-      "sha256": "aa77687b227da92633b5f412a3cbcc1ecaf05a418b392e07d21216274bdec7ae",
-      "size": 165795
+      "sha256": "d35d59475d32e9df4509860cc472b965f130fcfaccba208533245f22cd443228",
+      "size": 166665
     },
     {
       "path": "docs/WORKSPACE_VERSION_MANAGEMENT.md",
@@ -1367,8 +1367,8 @@
     },
     {
       "path": "local_app/bridge.py",
-      "sha256": "b098c1b83680db27a2a8a6371828f0aea4c999175d4cb67ca607fcd2d18b1fa6",
-      "size": 207510
+      "sha256": "36b53d516e7c5a8e6e2cb3689fa425661794d88fc11c79cc8837f5c0470b86e7",
+      "size": 213350
     },
     {
       "path": "local_app/build_identity.py",
@@ -1752,13 +1752,13 @@
     },
     {
       "path": "local_app/web/answer-branch.css",
-      "sha256": "2856f0898c916f2fa96066e583e9ecb307646ffd928563bd5cf372c055c6fae5",
-      "size": 2286
+      "sha256": "2274f86e0a4ba22cbe1dac23c34dd677544f167d58fe3350f7c8da2ea82cec4c",
+      "size": 1668
     },
     {
       "path": "local_app/web/answer-branch.js",
-      "sha256": "8de470c2a9dd7805739595b0956ecbda6911ed6e23eaa499de3a4c1b0e85ac4e",
-      "size": 8708
+      "sha256": "fc8184dcb919c0db3b39c4f8962fc7d685ce7e5987fdcc995c27000a112297d1",
+      "size": 8737
     },
     {
       "path": "local_app/web/app-icon-192.png",
@@ -1792,8 +1792,8 @@
     },
     {
       "path": "local_app/web/app.js",
-      "sha256": "68608f0fd160b8e0a5dfb520f4416ee8d8344069dc399219d9ecda68e4b9e086",
-      "size": 285787
+      "sha256": "08964ca7da5e1b78d19c32bfb7df69f6aad50567202f02564db312310a3a9c6f",
+      "size": 286072
     },
     {
       "path": "local_app/web/appearance.css",
@@ -1892,8 +1892,8 @@
     },
     {
       "path": "local_app/web/chat-tools.js",
-      "sha256": "df5f12f9d9aa8a2f5f7306640a165322e6ac68a5043398696d74806e98ea0207",
-      "size": 24252
+      "sha256": "451490e5be60ccc986a290cde07dd9d604cc63449404d822e11f5010c7d943c8",
+      "size": 26017
     },
     {
       "path": "local_app/web/companion.js",
@@ -1902,8 +1902,8 @@
     },
     {
       "path": "local_app/web/composer.js",
-      "sha256": "4d3ca4a5f8f1c4754c7377e024378e735da9623e67c7df60b115c4b561d2859c",
-      "size": 17954
+      "sha256": "04ae8066487a8841e0288c31cdda2b713cd38371abd1c6c5aa1a115eeac21a0d",
+      "size": 19414
     },
     {
       "path": "local_app/web/conversation-nav.css",
@@ -1997,13 +1997,13 @@
     },
     {
       "path": "local_app/web/index.html",
-      "sha256": "e82f55efa16faf174d17e58f7717cb052051c275654f30a77054b142e0b5baaf",
-      "size": 138549
+      "sha256": "aba6e04df6adcdf8430c46644ad75aae8c1f5005ef8c08ca8ce6121d11b15220",
+      "size": 138609
     },
     {
       "path": "local_app/web/inline-controls.js",
-      "sha256": "90b434d762ca1ec1bafa40d506c371220a49767b93cdee65957384e72264e1fd",
-      "size": 29925
+      "sha256": "9e62deb8eb1840b2c2c550ce936581df5bd69b22a4f19013e270b691401be595",
+      "size": 29978
     },
     {
       "path": "local_app/web/input-compatibility.css",
@@ -2052,8 +2052,8 @@
     },
     {
       "path": "local_app/web/message-targets.css",
-      "sha256": "813d2068826900c19a691375921b1388e2cfa30e27521c350aecf0439eaea189",
-      "size": 1624
+      "sha256": "26d661cadf8b50ede2f6fca32238cb04e6e51d0a5d01f6c2ea663736e00d4907",
+      "size": 1927
     },
     {
       "path": "local_app/web/message-targets.js",
@@ -2217,8 +2217,8 @@
     },
     {
       "path": "local_app/web/workflow.js",
-      "sha256": "56144d268865cd5abfdb201da2d4a97f0ca11c1b14183a5c76793c0729d3b75e",
-      "size": 51132
+      "sha256": "2d7a81ad21795754667da03ceac3652d53158dc7c12e557b77526c224b5af9ce",
+      "size": 51134
     },
     {
       "path": "local_app/web/workspace-recovery.css",
@@ -3172,8 +3172,8 @@
     },
     {
       "path": "scripts/test-lab/verify-workspace-chat-tools.cjs",
-      "sha256": "12ae6de83e9ebfac7d2488a9ac086cd1ef05e65cbe0b6c3f374bc81cf34dfbc9",
-      "size": 26265
+      "sha256": "f0f3cb0adc303474b5114da71bd0072246360e5001de6225873b33f7238fb89f",
+      "size": 32961
     },
     {
       "path": "scripts/test-lab/verify-workspace-click-intervals.cjs",
@@ -3582,8 +3582,8 @@
     },
     {
       "path": "tests/test_workspace_answer_branch_frontend.py",
-      "sha256": "9f1b12886c2e589d7a9e554611ea74eab02aca20f78bdbc410f3d9759207b9e3",
-      "size": 8833
+      "sha256": "cb80a79f81b8eeca3e055b4065ff8d471de293ab2a7c4fee004d0f1df24946ea",
+      "size": 9070
     },
     {
       "path": "tests/test_workspace_app_update_routes.py",
@@ -3812,8 +3812,8 @@
     },
     {
       "path": "tests/test_workspace_chat_shortcuts.py",
-      "sha256": "214c702173033887d036ccd695355ab372249a8bda61e5a40ccd48614c11bde8",
-      "size": 35550
+      "sha256": "72d596e61383012581bd65ef061d8a313a2f34480def2b54ba30c829b4536265",
+      "size": 35634
     },
     {
       "path": "tests/test_workspace_choices_hooks.py",
@@ -3902,8 +3902,8 @@
     },
     {
       "path": "tests/test_workspace_composer_frontend.py",
-      "sha256": "bf2b2601c6d3c37697ab28d7e9de3c337b87540b2965a7db1ab8c01d75042187",
-      "size": 35388
+      "sha256": "f81cc3e4a99ae0b2fabfa672f4707309a1fc9bfb488f3879538a0c7b58d55ce4",
+      "size": 36755
     },
     {
       "path": "tests/test_workspace_connection_check.py",
@@ -4267,8 +4267,8 @@
     },
     {
       "path": "tests/test_workspace_inline_controls_frontend.py",
-      "sha256": "dc86859b6aedd67a364748f4e83f37eb2b40e60af445e8dcbfa982d16c509fe1",
-      "size": 83611
+      "sha256": "b332a63e8dae771fd69ffc7b814662b1eb46242800ff4c83aa4e06447395298b",
+      "size": 84348
     },
     {
       "path": "tests/test_workspace_input_compatibility.py",
@@ -4467,8 +4467,8 @@
     },
     {
       "path": "tests/test_workspace_palette_frontend.py",
-      "sha256": "960abc5526d0e0471c65dfc62b69957f4447e389064d037c44b8c66f0fb8548a",
-      "size": 26013
+      "sha256": "b66d27b4128f6d848e8a64fe9907e38384fd9dd6f7e615acc14f5fd7c48340eb",
+      "size": 26232
     },
     {
       "path": "tests/test_workspace_parallel_dispatch.py",
@@ -4997,8 +4997,8 @@
     },
     {
       "path": "tests/test_workspace_slash_protocol.py",
-      "sha256": "d5047ab33b970082df38fc9c71c31a4773a0a75219ef4e08d2f389524f54dc4c",
-      "size": 17013
+      "sha256": "8ca4bb77ee37ee1ea27a1b00b1d9fc655b8efc5c0e620de6387785c598ed2107",
+      "size": 25327
     },
     {
       "path": "tests/test_workspace_standalone_bootstrap.py",

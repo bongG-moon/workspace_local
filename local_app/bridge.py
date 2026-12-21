@@ -160,6 +160,29 @@ def _text_fingerprint(text):
     return hashlib.sha256(text.encode('utf-8', errors='replace')).digest()
 
 
+def _single_text(content):
+    if isinstance(content, list) and len(content) == 1:
+        block = content[0]
+        if isinstance(block, dict) and block.get('type') == 'text':
+            content = block.get('text')
+    return content if isinstance(content, str) else ''
+
+
+def _command_stdout(content):
+    """Only accept a complete CLI output envelope, never mixed user/tool text."""
+    text = _single_text(content)
+    if len(text) > 65536:
+        return None
+    text = text.strip()
+    start, end = '<local-command-stdout>', '</local-command-stdout>'
+    if not text.startswith(start) or not text.endswith(end):
+        return None
+    body = text[len(start):-len(end)]
+    if '<local-command-' in body or '</local-command-' in body or not body.strip():
+        return None
+    return body
+
+
 def _diagnostic_text(*details):
     """Read bounded error fields only. Never stringify full frames, headers or config."""
     fields = []
@@ -806,6 +829,9 @@ class ClaudeSession:
         self._context_sample = None
         self._context_request = None
         self._context_command = False
+        self._local_command = None
+        self._pending_command_stdout = None
+        self._last_command_report = None
         self._resume_summary_planned = False
         self._context_summary_enabled = runtime_profile == 'work' and supports_summary(info.get('version'))
         self._context_version_pending = runtime_profile == 'work'
@@ -1745,8 +1771,18 @@ class ClaudeSession:
             self.turn_model = None
             self._context_sample = None
             self._context_request = None
-            self._context_command = (self.runtime_profile == 'work' and isinstance(prompt, str)
-                                     and prompt.strip().casefold() == '/context')
+            self._local_command = None
+            if self.runtime_profile == 'work' and isinstance(prompt, str):
+                command = prompt.strip().casefold()
+                if command in {'/context', '/usage', '/recap', '/goal', '/loop', '/verify', '/compact'}:
+                    self._local_command = command
+                elif ('<local-command-' not in command
+                      and (with_args := re.match(r'^/(compact|goal|loop|verify)\s', command))):
+                    self._local_command = '/' + with_args[1]
+            if self._local_command != '/compact':
+                self._last_command_report = None
+            self._pending_command_stdout = None
+            self._context_command = self._local_command == '/context'
             self._context_auto_turn = (self.runtime_profile == 'work'
                                        and not (isinstance(prompt, str) and prompt.lstrip().startswith('/')))
             self._compact_boundary = None
@@ -2044,7 +2080,7 @@ class ClaudeSession:
             if text:
                 self.emit("assistant_delta", {"messageId": key[0], "index": index, "text": text})
 
-    def _assistant_text(self, text: str, message_id=None, index=0, native_uuid=None):
+    def _assistant_text(self, text: str, message_id=None, index=0, native_uuid=None, *, local_report=False):
         if not isinstance(text, str) or not text:
             return
         if not isinstance(message_id, str) or not 0 < len(message_id) <= 200:
@@ -2089,6 +2125,8 @@ class ClaudeSession:
             from .session_import import session_uuid
             try:
                 frame['_nativeUuid'] = session_uuid(native_uuid)
+                if local_report:
+                    self._last_command_report = (self.session_id, frame['_nativeUuid'], digest)
             except ValueError:
                 pass
         self.emit("assistant", frame)
@@ -2408,6 +2446,10 @@ class ClaudeSession:
                 pending_background = pending.run_id != getattr(self, '_tool_activity_run_id', None) or not self.busy
                 pending_run = None if pending_background else pending.run_id
             truncated = self._flush_native_reply(background=pending_background, run_id=pending_run)
+            if pending_background:
+                # A late result can be the first frame that identifies a
+                # task notification. Discard unconfirmed local output too.
+                self._pending_command_stdout = None
             if pending is not None and pending_background and not self._native_reply_linked:
                 self._native_reply_background, self._native_reply_run = True, pending_run
             if truncated and isinstance(data.get('result'), str):
@@ -2592,6 +2634,28 @@ class ClaudeSession:
                 return
         background_scope = self._native_reply_background or (
             self._pending_native_reply is not None and not self._native_reply_linked)
+        if (kind == 'assistant' and self._local_command == '/compact'
+                and self._compact_boundary == (self.session_id, self._turn_epoch, False)
+                and self.busy and self._turn_submitted is True and not self.stopping
+                and not background_scope and not data.get('parent_tool_use_id') and not data.get('error')
+                and self.session_id == data.get('session_id')):
+            # Claude Code 2.1.306 can replay the previous local report with
+            # a new message.id after manual compaction. Match the native row
+            # and its exact text, never a similar-looking fresh reply.
+            message = data.get('message')
+            body = _single_text(message.get('content')) if isinstance(message, dict) else ''
+            if (body and self._last_command_report
+                    and self._last_command_report[:2] == (self.session_id, data.get('uuid'))
+                    and _text_fingerprint(body) == self._last_command_report[2]):
+                return
+            # A resumed connection may have no earlier UUID in memory. The
+            # CLI still identifies the synthetic report's original command.
+            run = data.get('local_command_run')
+            if (isinstance(run, dict) and run.get('command') in ('context', 'usage', 'goal', 'recap')
+                    and body.strip()
+                    and message.get('model') == '<synthetic>'
+                    and (_command_stdout(data.get('local_command_source')) or '').strip() == body.strip()):
+                return
         if not data.get('parent_tool_use_id'):
             event = data.get('event')
             request = data.get('request')
@@ -2738,6 +2802,7 @@ class ClaudeSession:
                 self._context_sample = None
                 self._context_request = None
                 self._context_command = False
+                self._local_command = self._pending_command_stdout = self._last_command_report = None
                 self._context_auto_turn = False
                 self._compact_boundary = None
                 if self.stopping and self._stop_attempt is not None:
@@ -2949,7 +3014,12 @@ class ClaudeSession:
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "text" and not parent:
-                    self._assistant_text(block.get("text", ""), message.get("id"), index, data.get('uuid'))
+                    local_report = (self._local_command in {'/context', '/usage'} and len(blocks) == 1
+                                    and self.session_id and data.get('session_id') == self.session_id
+                                    and self.busy and self._turn_submitted is True and not self.stopping
+                                    and not background_scope and not data.get('isReplay') and not data.get('error'))
+                    self._assistant_text(block.get("text", ""), message.get("id"), index, data.get('uuid'),
+                                         local_report=local_report)
                 elif block.get("type") == "tool_use":
                     if self.busy and self._turn_submitted is True and not self.stopping and not data.get('isReplay'):
                         self._background_tasks.request(block, getattr(self, '_tool_activity_run_id', None), parent=parent)
@@ -2984,6 +3054,20 @@ class ClaudeSession:
             parent = data.get('parent_tool_use_id')
             message = data.get('message')
             blocks = message.get('content', []) if isinstance(message, dict) else []
+            command_run = data.get('local_command_run')
+            if (self._local_command and self.busy and self._turn_submitted is True and not self.stopping
+                    and self.session_id and self.session_id == data.get('session_id') and not parent
+                    and not background_scope and not data.get('isReplay') and not data.get('origin')
+                    and not data.get('error') and data.get('tool_use_result') is None
+                    and isinstance(message, dict) and message.get('role') in (None, 'user')
+                    and (command_run is None or isinstance(command_run, dict)
+                         and command_run.get('command') == self._local_command[1:])
+                    and (data.get('uuid') is None or isinstance(data['uuid'], str)
+                         and data['uuid'] not in self._message_runs)
+                    and (self._native_reply_linked or not self._has_unresolved_background_reply())):
+                stdout = _command_stdout(blocks)
+                if stdout:
+                    self._pending_command_stdout = (self._turn_epoch, self.session_id, stdout)
             if (self._context_command and not background_scope
                     and report_header(blocks).lstrip().startswith('<local-command-stdout>')):
                 self._capture_context_message(data, message)
@@ -3047,6 +3131,7 @@ class ClaudeSession:
             previous_session = self.session_id
             self.session_id = data.get("session_id") or self.session_id
             text = data.get("result", "")
+            pending_stdout, self._pending_command_stdout = self._pending_command_stdout, None
             self._turn_model_error = None
             if terminal_code in {'cli_authentication', 'authentication_failed'}:
                 if stop_attempt is not None:
@@ -3102,6 +3187,12 @@ class ClaudeSession:
                 eligible = (self.runtime_profile == 'work' and self.busy and self._turn_submitted is True
                             and not self.stopping and not background_scope and not data.get('isReplay')
                             and data.get('session_id') and previous_session in (None, data['session_id']))
+                if (eligible and pending_stdout and pending_stdout[:2] == (self._turn_epoch, self.session_id)
+                        and not text and not self.seen_text and not self._stream_blocks
+                        and data.get('subtype') in (None, 'success') and not data.get('errors') and not data.get('error')):
+                    # Some versions only return a tagged user frame. Prefer
+                    # real assistant/result text and never give this a native UUID.
+                    self._assistant_text(pending_stdout[2])
                 sample = self._context_sample if eligible else None
                 if eligible and (self._context_command or 'context_usage' in data or 'contextUsage' in data):
                     # Some CLI versions only put the /context report on the terminal result.
@@ -3190,6 +3281,7 @@ class ClaudeSession:
         self._background_tasks.disconnect()
         current = threading.current_thread()
         with self.lock:
+            self._pending_command_stdout = None
             if self._conversation_reset_pending is not None:
                 # Keep the marker after close for the owner's stop/restart
                 # reconciliation, but never expose its old identity as current.

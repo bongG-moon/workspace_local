@@ -36,7 +36,8 @@ globalThis.WorkspaceAnswerBranch = (() => {
       if (!label) continue;
       const button = el("button", null, "answer-branch-action");
       button.type = "button";
-      button.append(materialIcon("branch"), el("span", "여기서 분기"));
+      button.append(materialIcon("branch"));
+      button.setAttribute("aria-label", "여기서 분기");
       button.setAttribute("aria-haspopup", "dialog");
       button.onclick = () => start(row, button);
       label.append(button);
