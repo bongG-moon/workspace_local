@@ -249,9 +249,16 @@ class PrepareConnectionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     open_document(path)
             launch.assert_not_called()
-        for path in (executable, archive):
-            with self.assertRaises(ValueError):
-                self.app.allowed_file(self.sid, path)
+        # The materials panel lists these types as references. It must not
+        # read their contents for a preview or launch an external program.
+        with patch.object(Path, 'open', side_effect=AssertionError('unexpected content read')), \
+             patch('local_app.external_apps.os.startfile', create=True) as launch:
+            for path in (executable, archive):
+                preview = build_preview(self.app.allowed_file(self.sid, path))
+                self.assertEqual('external', preview['kind'])
+                self.assertEqual(path.name, preview['name'])
+                self.assertNotIn('text', preview)
+            launch.assert_not_called()
         self.app.send(self.sid, 'Explain @example.py', [str(source), str(executable), str(archive)])
         eventually(lambda: self.app.get(self.sid)['state'] == 'done')
         prompt = self.frames()[-1]['message']['content']

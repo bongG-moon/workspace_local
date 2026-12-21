@@ -44,7 +44,7 @@ async function run(browser){
     const conversationBefore=await page.evaluate(()=>JSON.stringify(active.messages));
     for(const [command,expected] of localCommands){
       await submit(command);
-      const pane=page.locator('#ax-chat-tools');
+      const pane=page.locator(command==='/ax-help'?'#shortcuts-dialog':'#ax-chat-tools');
       await pane.waitFor({state:'visible'});
       assert.ok((await pane.innerText()).includes(expected),command);
       await page.keyboard.press('Escape');await pane.waitFor({state:'hidden'});

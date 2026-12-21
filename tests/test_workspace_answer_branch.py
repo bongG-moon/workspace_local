@@ -1,4 +1,4 @@
-"""Historical answer handoffs use only the reviewed AX prefix, never native resume."""
+"""Verified native answer forks and separately confirmed AX excerpt handoffs."""
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from local_app import task_handoff
+from local_app import bridge, conversation_fork, task_handoff
+from local_app.session_reconcile import new_messages
 from local_app.server import Handler
 from tests import test_workspace_task_handoff as fixture
 
@@ -35,6 +36,108 @@ class AnswerBranchTests(unittest.TestCase):
 
     def create(self, preview):
         return self.app.answer_branch(self.sid, self.entry, confirmation_token=preview['confirmationToken'])['session']
+
+    def native(self):
+        self.app.info['help'] += ' --resume-session-at <uuid>'
+        path = self.fixture.config / 'projects' / 'work' / (self.parent['sessionId'] + '.jsonl')
+        path.parent.mkdir(parents=True)
+        rows = []
+        for m in self.messages:
+            role, text = m['role'], m['text']
+            if m.get('files'):
+                text += '\n\n사용자가 선택한 원본 파일 경로(JSON):\n' + json.dumps(m['files'], ensure_ascii=False)
+            rows.append(dict(type=role, message=dict(role=role, content=text), cwd=self.parent['workspace'],
+                             uuid=str(uuid.uuid4()), parentUuid=rows[-1]['uuid'] if rows else None,
+                             sessionId=self.parent['sessionId']))
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+        return rows, path
+
+    def test_bound_child_has_no_handoff_permissions_or_unrelated_history(self):
+        self.messages[0]['text'] = '기준' * 4000
+        self.parent['_sessionControls'] = dict(permissionMode='bypassPermissions', effort='high')
+        self.parent['_allowBypass'] = True
+        rows, path = self.native()
+        before = path.read_bytes()
+        self.messages[1]['_nativeUuid'] = rows[1]['uuid']
+        self.assertNotIn('_nativeUuid', str(self.app.public(self.parent)['messages']))
+        with patch('subprocess.Popen', side_effect=AssertionError('unexpected CLI launch')):
+            preview = self.preview()
+            self.assertEqual('native-branch', preview['summaryMethod'])
+            self.assertEqual(2, preview['messageCount'])
+            self.assertNotIn('summary', preview)
+            self.assertNotIn('제외', str(preview))
+            child = self.create(preview)
+        self.assertNotIn('handoff', child)
+        self.assertNotIn('sourceMessageId', child['branch'])
+        self.assertEqual(self.entry, child['branch']['sourceEntryId'])
+        self.assertEqual([m['text'] for m in self.messages[:2]], [m['text'] for m in child['messages']])
+        self.assertNotEqual(self.entry, child['messages'][1]['entryId'])
+        item = self.app.get(child['id'])
+        self.assertEqual({'permissionMode':'default', 'effort':'high'}, item['_sessionControls'])
+        self.assertNotIn('_allowBypass', item)
+        options = self.app._resume_options(item)
+        self.assertEqual(rows[1]['uuid'], options['answer_fork']['sourceMessageId'])
+        self.assertNotEqual(options['new_session_id'], options['resume'])
+        self.assertEqual(before, path.read_bytes())
+        with self.assertRaises(ValueError):
+            self.create(preview)
+
+    def test_wrapped_prompt_reconciles_without_copying_an_attachment_grant(self):
+        self.messages[0]['files'] = ['private-source.txt']
+        rows, _ = self.native()
+        child = self.create(self.preview())
+        self.assertNotIn('private-source', str(child))
+        mirror = self.app.get(child['id'])['messages']
+        self.assertNotIn('files', mirror[0])
+        self.assertNotIn('_handoffPromptDigest', child['messages'][0])
+        external = [dict(role=row['type'], text=row['message']['content']) for row in rows]
+        self.assertEqual(2, len(new_messages(mirror, external)))
+
+    def test_native_preview_never_silently_switches_to_excerpt(self):
+        _, path = self.native()
+        preview = self.preview()
+        self.assertEqual('native-branch', preview['summaryMethod'])
+        path.write_text('{}\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            self.create(preview)
+        self.assertEqual([self.sid], list(self.app.sessions))
+        fallback = self.preview()
+        self.assertTrue(fallback['fallbackReason'])
+        self.assertEqual('answer-excerpt', fallback['summaryMethod'])
+        self.assertEqual(fallback['summary'], self.create(fallback)['handoff']['summary'])
+
+    def test_point_revalidated_before_launch_and_only_later_appends_accepted(self):
+        rows, path = self.native()
+        child = self.create(self.preview())
+        branch = self.app.get(child['id'])['branch']
+        with path.open('a', encoding='utf-8') as f:
+            f.write(json.dumps(dict(rows[2], uuid=str(uuid.uuid4()), parentUuid=rows[-1]['uuid'])) + '\n')
+        conversation_fork.validate_fork_source(branch, self.fixture.config, self.parent['workspace'])
+        rows[0]['message']['content'] = 'changed earlier'
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+        with patch('subprocess.Popen', side_effect=AssertionError('must not launch')), self.assertRaises(bridge.BridgeError):
+            self.app.send(child['id'], '분기 확인이 실패하면 보내지 않음', [])
+        self.assertEqual(2, len(self.app.get(child['id'])['messages']))
+
+    def test_hidden_flag_requires_positive_parser_evidence_and_fork_pair(self):
+        rows, _ = self.native()
+        self.app.info['help'] = self.app.info['help'].split(' --resume-session-at')[0]
+        result = SimpleNamespace(returncode=1, stderr="error: unknown option '--resume-session-at'")
+        with patch.object(bridge, 'run_owned', return_value=result) as probe:
+            self.assertEqual('answer-excerpt', self.preview()['summaryMethod'])
+            result.stderr = "error: option '--resume-session-at <message id>' argument missing"
+            self.assertEqual('native-branch', self.preview()['summaryMethod'])
+            self.assertEqual(['--help', '--resume-session-at'], probe.call_args.args[0][-2:])
+        args = self.app.command, self.app.info, self.parent['sessionId']
+        options = dict(fork_session=True, new_session_id=str(uuid.uuid4()))
+        with self.assertRaises(ValueError):
+            bridge.cli_arguments(*args, resume_session_at=rows[1]['uuid'])
+        with self.assertRaises(ValueError):
+            bridge.cli_arguments(*args, **options, resume_session_at='--bad')
+        argv = bridge.cli_arguments(*args, **options, resume_session_at=rows[1]['uuid'])
+        self.assertIn('--fork-session', argv)
+        self.assertIn('--resume-session-at=' + rows[1]['uuid'], argv)
+        self.assertNotIn('--resume-session-at=' + rows[1]['uuid'], bridge.cli_arguments(*args, **options))
 
     def test_only_reviewed_prefix_delivered_once_across_restart_using_local_fixture(self):
         self.app.send(self.sid, '이후 대화도 제외', [])

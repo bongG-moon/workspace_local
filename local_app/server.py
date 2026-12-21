@@ -30,6 +30,7 @@ from .history import HistoryStore, current_compaction, MAX_ARTIFACTS, MAX_SESSIO
 from .event_recovery import display_streams, needs_recovery, reset_display, snapshot_recovery, track_display_event, trim_events
 from .workspace_preferences import WorkspacePreferences
 from . import workspace_recovery
+from .conversation_fork import public_branch
 from .build_identity import BUILD_ID
 from .session_order import SessionOrder
 from .session_groups import SessionGroups, GroupRevisionConflict
@@ -60,7 +61,7 @@ from .chat_attachments import prepare_chat_content, chat_attachment_policy, vali
 ASSETS = Path(__file__).parent / "web"
 SAFE_FILES = REFERENCE_FILE_TYPES
 MAX_BODY = 256 * 1024
-WORKSPACE_VERSION = "0.23.55"
+WORKSPACE_VERSION = "0.23.56"
 from .execution_mode import EXECUTION_MODE_PROTOCOL
 MANUAL_FILENAME = "WORKSPACE_USER_GUIDE.html"
 STORY_FILENAME = "AX_WORKSPACE_STORY.html"
@@ -1431,6 +1432,8 @@ class LocalApp:
                             and (item.get('runActivity') or {}).get('runId') == item.get('lastRunId') else None),
             "requests": list(item.get("requests", {}).values())}
         result['messages'] = self.message_library.public_messages(item['id'], item['messages'])
+        if result.get('branch'):
+            result['branch'] = public_branch(result['branch'])
         # The view resumes polling after this exact seq. Return the unfinished
         # prefix under the same read lock/lease, never in metadata or history.
         if (include_streams and item.get('_displayStreams')
@@ -2545,47 +2548,84 @@ class LocalApp:
                 raise
             return {'ok': True, 'session': self.public(item)}
 
+    def _answer_source(self, sid, entry_id):
+        """Called under both locks before and after reading a native transcript."""
+        from .conversation_fork import prepare_answer
+        self._require_running()
+        if self.demo or not self.command:
+            raise ValueError('실제 Claude Code에서 진행한 업무를 선택해 주세요.')
+        self._require_cli_ready()
+        self._check_session_capacity()
+        parent = self.require_work(sid)
+        self._check_stopping(parent)
+        self._validate_remembered_trust(parent)
+        self._check_import_context(parent)
+        folder_path = str(workspace_folder(parent))
+        if not parent.get('trusted') or not parent.get('sessionId') or parent.get('branch', {}).get('status') == 'pending':
+            raise ValueError('원래 업무의 폴더와 Claude 연결을 확인해 주세요.')
+        config = str(Path(runtime_context(self.command)['configRoot']).resolve())
+        if (self._session_command(parent) != self.command
+                or 'branch' in parent and Path(parent['branch']['configRoot']).resolve() != Path(config)
+                or any(parent.get(k) for k in ('_restarting', '_permissionUpdating', '_modelUpdating'))):
+            raise ValueError('원래 업무의 Claude 실행 환경과 설정을 확인해 주세요.')
+        rows, question, count, snapshot = prepare_answer(parent, entry_id, config)
+        signature = (entry_id, snapshot, tuple(self.command), self.info.get('version'), 'workspaceRecovery' in parent)
+        return parent, config, folder_path, rows, question, count, signature
+
     def answer_branch(self, sid, entry_id, *, preview=False, confirmation_token=None):
-        """A completed AX answer is a handoff boundary, never a native resume."""
+        """Bind the user's confirmation to exactly one mode and one source point."""
         from . import conversation_fork, recovery_handoff
+        from .progress_log import clean_text
+        stale = '대화나 설정이 바뀌었거나 확인 시간이 지났어요. 답변을 다시 선택해 주세요.'
         with self.lock, self.workspace_preferences.lock:
-            self._require_running()
-            if self.demo or not self.command:
-                raise ValueError('실제 Claude Code에서 진행한 업무를 선택해 주세요.')
-            self._require_cli_ready()
-            self._check_session_capacity()
-            parent = self.require_work(sid)
-            self._check_stopping(parent)
-            self._validate_remembered_trust(parent)
-            self._check_import_context(parent)
-            folder_path = str(workspace_folder(parent))
-            if not parent.get('trusted') or not parent.get('sessionId') or parent.get('branch', {}).get('status') == 'pending':
-                raise ValueError('원래 업무의 폴더와 Claude 연결을 확인해 주세요.')
-            config = str(Path(runtime_context(self.command)['configRoot']).resolve())
-            if (self._session_command(parent) != self.command
-                    or 'branch' in parent and Path(parent['branch']['configRoot']).resolve() != Path(config)
-                    or any(parent.get(k) for k in ('_restarting', '_permissionUpdating', '_modelUpdating'))):
-                raise ValueError('원래 업무의 Claude 실행 환경과 설정을 확인해 주세요.')
-            # A later request may still run. We read the completed answer only,
-            # without touching that request, its approvals, queue, or bridge.
-            note, snapshot = conversation_fork.prepare_answer(parent, entry_id, config)
-            signature = (entry_id, snapshot, tuple(self.command))
+            parent, config, folder, rows, question, count, signature = self._answer_source(sid, entry_id)
             previews = self._answer_branch_previews
-            now = time.monotonic()
+            command, info = list(self.command), dict(self.info)
+            source = parent['sessionId']
+            recovered = 'workspaceRecovery' in parent
+            if not preview:
+                review = previews.get(sid)
+                if (not review or not isinstance(confirmation_token, str) or not re.fullmatch('[0-9a-f]{64}', confirmation_token)
+                        or not hmac.compare_digest(confirmation_token, review[0]) or review[1] != signature
+                        or time.monotonic() >= review[2]):
+                    raise ValueError(stale)
+                # Consume before unlocking. Never downgrade a failed native fork
+                # to a text excerpt, or upgrade an excerpt the user approved.
+                previews.pop(sid)
+
+        # No app lock during optional CLI probing or scanning Claude history.
+        point, reason = None, ''
+        prompt_digests = {} if not preview else None
+        if preview or review[3] is not None:
+            point, reason = conversation_fork.plan_answer(
+                command, info, config, source, folder, rows, entry_id, recovered=recovered,
+                prompt_digests=prompt_digests)
+        if not preview and point != review[3]:
+            raise ValueError(stale)
+
+        with self.lock, self.workspace_preferences.lock:
+            parent, config, folder, rows, question, count, current = self._answer_source(sid, entry_id)
+            if current != signature or not preview and time.monotonic() >= review[2]:
+                raise ValueError(stale)
+            prefix = rows[:count]
+            if not preview or point is None:
+                seed = conversation_fork.answer_seed(parent, entry_id, config, point, prefix, question, prompt_digests)
             if preview:
                 token = secrets.token_hex(32)
                 previews.pop(sid, None)
                 if len(previews) >= recovery_handoff.MAX_PREVIEWS:
                     previews.pop(next(iter(previews)))
-                previews[sid] = (token, signature, now + recovery_handoff.PREVIEW_SECONDS)
-                return dict(id=sid, entryId=entry_id, confirmationToken=token, workspace=folder_path,
-                            summary=note['summary'], sourceTitle=parent['title'], summaryMethod=note['summaryMethod'])
-            review = previews.get(sid)
-            if (not review or not isinstance(confirmation_token, str) or not re.fullmatch('[0-9a-f]{64}', confirmation_token)
-                    or not hmac.compare_digest(confirmation_token, review[0]) or review[1] != signature or now >= review[2]):
-                raise ValueError('대화나 설정이 바뀌었거나 확인 시간이 지났어요. 답변을 다시 선택해 주세요.')
-            previews.pop(sid)
-            return recovery_handoff.save_history_child(self, parent, str(uuid.uuid4()), folder_path, note, '답변부터')
+                previews[sid] = (token, signature, time.monotonic() + recovery_handoff.PREVIEW_SECONDS, point)
+                result = dict(id=sid, entryId=entry_id, confirmationToken=token, workspace=folder,
+                              sourceTitle=parent['title'])
+                if point is not None:
+                    return dict(result, summaryMethod='native-branch', messageCount=count,
+                                question=clean_text(prefix[question]['text'], 180)[0].strip() or '첨부 자료 확인 요청',
+                                answer=clean_text(prefix[-1]['text'], 240)[0].strip() or '선택한 답변')
+                return dict(result, summaryMethod='answer-excerpt', fallbackReason=reason,
+                            summary=seed['handoff']['summary'])
+            return recovery_handoff.save_history_child(self, parent, str(uuid.uuid4()), folder,
+                seed.get('handoff'), '답변부터', native_seed=seed if point is not None else None)
 
     def _handoff_source(self, sid):
         self._require_running()
@@ -3965,7 +4005,9 @@ class LocalApp:
                     return
             if kind in {"assistant", "background_assistant"}:
                 data = dict(data, entryId=secrets.token_hex(16))
+                native_uuid = data.pop('_nativeUuid', None)
                 item["messages"].append({"role": "assistant", "text": str(data["text"])[:100000], 'entryId': data['entryId'],
+                    **({'_nativeUuid': native_uuid} if native_uuid and kind == 'assistant' else {}),
                     'runId': data.get('runId') if kind == 'background_assistant' else item.get('lastRunId'),
                     'createdAt': data['createdAt'], **({'backgroundReply': True} if kind == 'background_assistant' else {})})
                 removed = item["messages"][:-150]
@@ -4118,7 +4160,7 @@ class LocalApp:
                             data['contextAutoCompacted'] = True
                 if item.get('branch') and item['sessionId'] == item['branch']['childSessionId']:
                     item['branch']['status'] = 'active'
-                    data['branch'] = dict(item['branch'])
+                    data['branch'] = public_branch(item['branch'])
                 item['verification'] = data.get('verification')
             elif kind == "error":
                 self._clear_context_usage(item)
@@ -4331,7 +4373,9 @@ class LocalApp:
                 self.attachment_store.mark_used(paths)
             if not chat and trusted is True:
                 self._approve_workspace(current)
-            restore = (not self.demo and bool(current.get('_sessionControls') or current.get('_idleRestoreControls') or current.get('_idleReleased') or self._needs_default_permission(current))
+            branch = current.get('branch') or {}
+            pending_answer = branch.get('scope') == 'answer' and branch.get('status') == 'pending'
+            restore = (not self.demo and bool(pending_answer or current.get('_sessionControls') or current.get('_idleRestoreControls') or current.get('_idleReleased') or self._needs_default_permission(current))
                        and (old_bridge is None or old_bridge.closed or current.get('_needsControlRestore')))
         chat_content, notices, sync_content_hash = (None, [], None)
         if chat:
@@ -5935,6 +5979,10 @@ class Handler(BaseHTTPRequestHandler):
             resume_options = app._resume_options(item)
             if resume_options.get('resume'):
                 args.append('--resume=' + str(uuid.UUID(resume_options['resume'])))
+            if resume_options.get('answer_fork'):
+                # The terminal entry point is interactive. The selected-message
+                # constraint is only verified for the print/stream-json bridge.
+                raise ValueError('AX에서 분기한 업무에 첫 질문을 보낸 뒤 터미널로 열어 주세요.')
             if resume_options.get('fork_session'):
                 args.extend(['--fork-session', '--session-id', resume_options['new_session_id']])
             subprocess.Popen(args, cwd=workspace_folder(item), creationflags=subprocess.CREATE_NEW_CONSOLE)

@@ -410,14 +410,20 @@ def commit(app, sid, confirmation_token):
         return save_history_child(app, parent, child_id, entry['workspace'], note, '복구')
 
 
-def save_history_child(app, parent, child_id, workspace, note, suffix):
-    """Commit a reviewed handoff under both app and workspace preference locks."""
+def save_history_child(app, parent, child_id, workspace, note, suffix, *, native_seed=None):
+    """Commit a reviewed handoff or native fork under app and preference locks."""
     now = time.time()
     child = dict(id=child_id, kind='work', runtimeProfile='work', workspace=workspace,
                  title=app.unique_title(parent['title'][:92] + f' ({suffix})'), titleSource='manual', titleRevision=0,
                  created=now, updated=now, lastActivityAt=now, pinned=False, trusted=parent['trusted'],
                  messages=[], sessionId=None, seq=0, state='idle', events=[], requests={}, bridge=None,
-                 attachments=[], artifacts=[], lastRunId=None, modelOverride=None, handoff=note)
+                 attachments=[], artifacts=[], lastRunId=None, modelOverride=None)
+    if native_seed is None:
+        child['handoff'] = note
+    else:
+        from .conversation_fork import assign_fork_title
+        child.update(native_seed, titleSource='branch')
+        assign_fork_title(child, app.sessions.values())
     if 'workspaceRecovery' in parent:
         recovery = workspace_recovery.normalize(parent['workspaceRecovery'], parent['workspace'])
         child['workspaceRecovery'] = dict(previousWorkspace=recovery['previousWorkspace'],

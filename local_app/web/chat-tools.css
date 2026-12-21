@@ -50,15 +50,13 @@
 }
 .ax-chat-tools[data-mode=answer] .ax-aside-actions {padding-top:12px;border-top:1px solid var(--line)}
 .ax-chat-tools>.quiet-button {align-self:flex-end}
-.ax-command-list {overflow:auto;min-height:80px;overscroll-behavior:contain;border-top:1px solid var(--line);padding-top:7px;flex-shrink:1}
-.ax-command-list .ax-command {
-  width:100%;display:grid;grid-template-columns:min(32%,133px) 1fr auto;
-  align-items:center;gap:10px;padding:9px 10px;text-align:left;background:transparent;
-  border:0;border-radius:8px;color:var(--ink);font:inherit;line-height:1.4;
-}
-.ax-command-list .ax-command:is(:hover,:focus-visible) {background:var(--surface);outline-offset:-2px}
-.ax-command code {font-size:12px;color:var(--accent-ink);font-weight:600}
-.ax-command small {font-size:11px;color:var(--muted);font-weight:550}
+.ax-aside-intro{margin-top:-9px;color:var(--muted);font-size:12px;word-break:keep-all}
+.ax-aside-status{color:var(--accent-ink);font-size:11px;line-height:1.45;padding:0 5px;border:1px solid currentColor;border-radius:9px}
+.ax-aside-launch[data-state="error"] .ax-aside-status{color:var(--danger,var(--ink))}
+.ax-chat-tools[data-mode=waiting] .ax-aside-text{min-height:0;color:var(--accent-ink);font-weight:550}
+.ax-chat-tools[data-mode=waiting] .ax-aside-hint{max-height:12vh;overflow:auto;white-space:pre-wrap;user-select:text}
+.ax-chat-tools[data-mode=waiting] .ax-aside-actions button:first-child{margin-right:auto}
+.ax-chat-tools[data-mode=answer] .ax-aside-actions button:first-child{margin-right:auto}
 .ax-chat-tools .quiet-button,.ax-aside-actions .primary-button{
   border-radius:9px;min-height:34px;padding:6px 13px;font-size:12px;font-weight:600;line-height:1.5
 }
@@ -72,8 +70,6 @@
 @media(max-width:480px),(max-height:570px){
   .ax-chat-tools{gap:10px;padding:12px}
   .ax-aside-field textarea{height:62px}
-  .ax-command-list .ax-command{grid-template-columns:minmax(0,1fr) auto;gap:4px}
-  .ax-command-list .ax-command span{grid-row:2;grid-column:1/-1}
 }
 @container composer (max-width:460px) {
   .composer-input-hints:has(.ax-aside-launch:not([hidden])) .composer-shortcut-note {display:none}

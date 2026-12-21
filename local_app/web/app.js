@@ -579,7 +579,9 @@ async function hideSession(id,returnFocus){
   hidingSessionIds.add(id);renderSessions();
   try{
     if(chat)await globalThis.WorkspaceDraftPersistence?.flush();
-    const result=await api(chat?"/api/session/delete":"/api/session/hide",{id,confirmed:true});hiddenSessionIds.add(id);if(!chat)globalThis.WorkspaceDraftPersistence?.archive(id);latestSessionTitles.delete(id);sessions=sessions.filter(row=>row.id!==id);
+    const result=await api(chat?"/api/session/delete":"/api/session/hide",{id,confirmed:true});hiddenSessionIds.add(id);
+    if(!chat){globalThis.WorkspaceChatTools?.forget?.(id);globalThis.WorkspaceDraftPersistence?.archive(id);}
+    latestSessionTitles.delete(id);sessions=sessions.filter(row=>row.id!==id);
     if(boot.sessionOrder?.ids)boot.sessionOrder.ids=boot.sessionOrder.ids.filter(value=>value!==id);
     const restore=needsReturn();
     if(active?.id===id){showHome();if(restore){if(container==="all-sessions"&&$("tasks-dialog").open)focusNeighbor();else $("home-button").focus({preventScroll:true});}}
@@ -1072,6 +1074,7 @@ function applyDelta(data){
 }
 function renderDelta(data){if(globalThis.WorkspaceStream)WorkspaceStream.enqueue(data,applyDelta);else applyDelta(data);}
 function renderConnection(info){
+  refreshCommandReference();
   updateRestartControls();
   const connected=info && info.connected!==false;
   const names=list=>(Array.isArray(list)?list:[]).map(x=>typeof x==="string"?x:x?.name||x?.id||"이름 미제공").join(", ");
@@ -1554,9 +1557,11 @@ function handleEvent(event){
   if(event.type==="commands_changed"&&active.connection&&d.sessionId===active.sessionId&&Array.isArray(d.slashCommands)){
     active.connection.slashCommands=d.slashCommands;
     active.connection.reported={...active.connection.reported,commands:true};
+    refreshCommandReference();
     globalThis.WorkspaceComposer?.connectionChanged();globalThis.WorkspaceCapabilities?.contextChanged(true);
   }
   if(event.type==="conversation_reset"){
+    globalThis.WorkspaceChatTools?.forget?.(active.id);
     active.sessionId=null;if(active.connection)active.connection.sessionId=null;
     delete active.branch;delete active.handoff;
     globalThis.WorkspaceProductivityActions?.contextChanged();
@@ -2400,40 +2405,126 @@ $("preview-screen").onclick=()=>isMarkdownPreview(previewData) ? renderMarkdownP
 $("preview-web").onclick=()=>renderHtmlPreview("web");
 $("preview-code").onclick=()=>isMarkdownPreview(previewData) ? renderMarkdownPreview(false) : renderHtmlPreview("code");
 $("help").onclick=()=>showDialog("help-dialog");$("close-help").onclick=()=>$("help-dialog").close();
-// Read-only reference: search the shipped labels locally, without touching a task.
-let shortcutsReturnFocus=null;
-let lastShortcutQuery=null;
-function filterShortcutReference(){
-  const normalize=value=>String(value||"").normalize("NFKC").toLocaleLowerCase().replace(/[\s+→·_-]+/gu,"");
-  const query=normalize($("shortcuts-search").value);
-  if(query===lastShortcutQuery)return;
-  let visible=0,total=0;
-  for(const group of $("shortcuts-list").querySelectorAll("[data-shortcut-group]")){
-    const title=group.querySelector("h3")?.textContent||"";let found=0;
-    for(const row of group.querySelectorAll("[data-shortcut-row]")){
-      const hidden=!!query&&!normalize(title+" "+row.textContent).includes(query);
-      if(row.hidden!==hidden)row.hidden=hidden;
-      total++;if(!hidden){visible++;found++;}
+// Read-only reference. Never start a connection, run a command or query a folder.
+let shortcutsReturnFocus=null,referenceTab="commands",lastShortcutQuery=null;
+const referenceSearch={commands:"",keys:""};
+const normalizeReference=value=>String(value||"").normalize("NFKC").toLocaleLowerCase().replace(/[\s+→·_-]+/gu,"");
+function commandReferenceRows(){
+  // ChatTools owns the / menu's actual routing and help. Add the separate
+  // settings handlers in submit() and common commands sent through Claude.
+  const extras=globalThis.WorkspaceChatTools?.commandReference?.()||[];
+  const connection=active?.connection;
+  const reported=connection?.connected&&connection.reported?.commands===true&&Array.isArray(connection.slashCommands)
+    ? new Set(connection.slashCommands.map(row=>typeof row==="string"?row:row?.name)) : new Set();
+  const claude=(name,label,tip)=>({name,label,tip,type:reported.has(name)||reported.has("/"+name)?"Claude":"안내"});
+  const app=(name,label,tip)=>({name,label,tip,type:"앱"});
+  return [
+    ...extras.filter(row=>row.name==="btw"||row.name==="tasks"),
+    {name:"branch",label:"업무 분기",type:"안내",tip:"상단 ‘업무 분기’에서 ‘대화 그대로 분기 (Branch)’를 선택하면 마지막 답변까지 이어받아요. 이전 답변 옆 ‘여기서 분기’는 해당 답변까지만 가져와요. 핵심만 필요하면 상단에서 ‘요약으로 분기 (Handoff)’를 선택하세요."},
+    app("skills","스킬 관리","/skills 또는 /skill로 설치한 스킬을 확인하고 켜거나 끌 수 있어요."),
+    app("plugin","플러그인 관리","설치된 플러그인을 확인하고 적용 범위를 선택해요."),
+    app("mcp","MCP 연결 확인","연결된 서버와 도구를 확인해요. 로그인이 필요한 서버는 원본 Claude Code에서 인증하세요."),
+    claude("context","컨텍스트 사용량 확인","현재 대화가 모델의 컨텍스트를 얼마나 사용하는지 확인해요. 상단의 컨텍스트 사용량에서도 볼 수 있어요."),
+    claude("compact","현재 대화 압축","긴 대화를 요약해 같은 업무에서 계속합니다. /compact 뒤에 꼭 남길 내용을 적을 수 있어요."),
+    app("model","모델 선택","현재 연결에서 제공하는 모델을 선택합니다. 사용 권한은 계정에 따라 달라요."),
+    app("effort","사고 수준 선택","모델이 지원하는 사고 수준을 선택해요. /effort high처럼 값을 함께 입력할 수도 있습니다."),
+    app("permissions","승인 모드 선택","도구 실행에 적용할 승인 방식을 선택해요. 지원되는 모드는 연결에 따라 달라요."),
+    claude("usage","계정 사용량 확인","계정에서 제공하는 사용량과 한도를 확인합니다. 현재 대화의 컨텍스트 사용량은 /context로 확인하세요."),
+    claude("clear","대화 컨텍스트 초기화","기존 대화의 맥락을 비우고 시작합니다. 이전 내용을 유지하려면 먼저 새 업무를 만드세요."),
+    ...extras.filter(row=>row.name!=="btw"&&row.name!=="tasks")
+  ];
+}
+function refreshCommandReference(){
+  if(referenceTab!=="commands"||!$("shortcuts-dialog").open)return;
+  const list=$("commands-list");
+  let changed=false;
+  for(const [index,row] of commandReferenceRows().entries()){
+    const {name,label,type,tip}=row;
+    let details=list.children[index];
+    if(!details){
+      details=el("details");details.dataset.command=name;
+      const summary=el("summary",null,"ax-command");
+      summary.append(el("code","/"+name),el("span",label),el("small",type));
+      details.append(summary,el("p",tip||"업무 채팅에서 /ax-help를 입력하면 이 목록을 열 수 있어요."));
+      list.append(details);
     }
-    group.hidden=found===0;
+    if(details.dataset.type===type)continue;
+    details.dataset.type=type;
+    details.querySelector("small").textContent=type;
+    details.dataset.search=normalizeReference("/"+name+" "+label+" "+type+" "+tip);
+    changed=true;
+  }
+  if(changed){lastShortcutQuery=null;filterShortcutReference();}
+}
+function filterShortcutReference(){
+  const query=normalizeReference($("shortcuts-search").value);
+  const key=referenceTab+":"+query;
+  if(key===lastShortcutQuery)return;
+  const commands=referenceTab==="commands";
+  let visible=0,total=0;
+  function filterRow(row,text){
+    const hidden=!!query&&!text.includes(query);
+    if(row.hidden!==hidden)row.hidden=hidden;
+    total++;if(!hidden)visible++;
+  }
+  if(commands){
+    for(const row of $("commands-list").children)filterRow(row,row.dataset.search);
+  }else{
+    for(const group of $("shortcuts-list").querySelectorAll("[data-shortcut-group]")){
+      const title=group.querySelector("h3")?.textContent||"",before=visible;
+      for(const row of group.querySelectorAll("[data-shortcut-row]"))filterRow(row,query?normalizeReference(title+" "+row.textContent):"");
+      group.hidden=visible===before;
+    }
+    $("shortcuts-differences").hidden=!!query;
   }
   $("shortcuts-empty").hidden=visible>0;
-  $("shortcuts-count").textContent=query?`${total}개 중 ${visible}개 표시`:`${total}개 단축키·명령`;
-  lastShortcutQuery=query;
+  if(!visible)$("shortcuts-empty").textContent=commands?"일치하는 명령어가 없어요. 업무 채팅에 /를 입력하면 연결된 스킬도 찾을 수 있어요.":"일치하는 단축키가 없어요. 키 이름이나 기능으로 찾아보세요.";
+  $("shortcuts-count").textContent=query?total+"개 중 "+visible+"개 표시":total+"개";
+  $("shortcuts-scroll").scrollTop=0;
+  lastShortcutQuery=key;
 }
-function openShortcutReference(){
+function selectReferenceTab(tab,focus=false){
+  const search=$("shortcuts-search"),commands=tab==="commands";
+  referenceSearch[referenceTab]=search.value;
+  referenceTab=tab;
+  for(const key of ["commands","keys"]){
+    const selected=tab===key;
+    $(key+"-tab").setAttribute("aria-selected",String(selected));
+    $(key+"-tab").tabIndex=selected?0:-1;
+    $(key+"-panel").hidden=$(key+"-note").hidden=!selected;
+  }
+  $("shortcuts-description").textContent=commands?"항목을 펼치면 실행하지 않고 사용법을 확인할 수 있어요.":"채팅 입력과 화면 이동에 사용하는 키를 확인하세요.";
+  $("commands-note").textContent=isGeneralChat()?"명령어는 업무 채팅에서 사용하세요. 일반 대화에서도 /ax-help로 이 목록을 열 수 있어요.":"‘앱’은 AX Workspace 기능, ‘Claude’는 현재 연결에서 확인된 명령이에요. ‘안내’는 사용법만 참고하세요.";
+  search.value=referenceSearch[tab];
+  search.placeholder=commands?"명령어나 기능으로 검색":"키 이름이나 기능으로 검색";
+  search.setAttribute("aria-label",commands?"명령어 검색":"단축키 검색");
+  search.setAttribute("aria-controls",commands?"commands-list":"shortcuts-list");
+  if(commands)refreshCommandReference();
+  filterShortcutReference();
+  if(focus)$(tab+"-tab").focus({preventScroll:true});
+}
+function openShortcutReference(tab="commands"){
   if(appClosed)return;
   if(!$("shortcuts-dialog").open){
     globalThis.WorkspaceComposer?.close();globalThis.WorkspaceInlineControls?.close();
     globalThis.WorkspaceLayout?.dismissOverlays?.();
-    shortcutsReturnFocus=document.activeElement;$("shortcuts-search").value="";
-    filterShortcutReference();showDialog("shortcuts-dialog");
+    shortcutsReturnFocus=document.activeElement;
+    referenceSearch.keys=referenceSearch.commands=$("shortcuts-search").value="";
+    showDialog("shortcuts-dialog");
   }
-  // This opens a reference, not a search task. Start at its heading so the
-  // input does not look selected until the user chooses to search.
+  selectReferenceTab(tab);
   $("shortcuts-title").focus({preventScroll:true});
 }
-$("shortcuts-open").onclick=openShortcutReference;
+$("shortcuts-open").onclick=()=>openShortcutReference("commands");
+for(const tab of ["commands","keys"]){
+  $(tab+"-tab").onclick=()=>selectReferenceTab(tab,true);
+  $(tab+"-tab").onkeydown=event=>{
+    if(event.isComposing||event.keyCode===229||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
+    event.preventDefault();event.stopPropagation();
+    selectReferenceTab(event.key==="Home"?"commands":event.key==="End"?"keys":tab==="commands"?"keys":"commands",true);
+  };
+}
 $("shortcuts-search").oninput=filterShortcutReference;
 $("shortcuts-search").onkeydown=event=>{
   if(event.key==="Escape"&&!event.isComposing&&event.keyCode!==229){
@@ -2442,6 +2533,7 @@ $("shortcuts-search").onkeydown=event=>{
 };
 $("shortcuts-close").onclick=()=>$("shortcuts-dialog").close();
 $("shortcuts-dialog").onclose=()=>{
+  $("commands-list").replaceChildren();
   const target=shortcutsReturnFocus;shortcutsReturnFocus=null;
   const owner=target?.closest?.("dialog");
   if(target?.isConnected&&!target.disabled&&!target.closest?.("[hidden],[inert]")&&(!owner||owner.open))target.focus();
@@ -2914,6 +3006,7 @@ globalThis.WorkspaceRecovery?.mount({api,toast,showDialog,saveDraft,
 });
 globalThis.WorkspaceAttachmentStorage?.mount({api,toast,showDialog,isClosed:()=>appClosed});
 function forgetArchivedTask(id){
+  globalThis.WorkspaceChatTools?.forget?.(id);
   hiddenSessionIds.add(id);latestSessionTitles.delete(id);
   globalThis.WorkspaceDraftPersistence?.forget(id);
   globalThis.WorkspaceAttachments?.forgetSession(id);

@@ -9,15 +9,22 @@
   color:var(--accent-ink);background:var(--theme-surface-raised,#f9fbff);text-decoration:underline;
 }
 #conversation .answer-branch-action[aria-busy=true] {cursor:progress}
-.answer-branch-dialog {overflow-wrap:anywhere}
+.answer-branch-dialog {width:min(530px,calc(100vw - 32px));overflow-wrap:anywhere}
 .answer-branch-dialog h2 {margin:0 0 12px;font-size:21px}
-.answer-branch-dialog p {margin:10px 0;line-height:1.65;color:var(--theme-text-secondary,#526277)}
+.answer-branch-dialog p {margin:10px 0;line-height:1.65;word-break:keep-all;text-wrap:pretty;color:var(--theme-text-secondary,#526277)}
 .answer-branch-text {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
-.answer-branch-dialog .answer-branch-text {
-  max-height:26dvh;overflow:auto;overscroll-behavior:contain;padding:12px 15px;
+.answer-branch-dialog .answer-branch-text,.answer-branch-point {
+  padding:12px 15px;margin:14px 0 18px;
   background:var(--theme-surface-raised,#f9fbff);border:1px solid var(--line);
   border-radius:10px;font-size:13px;
 }
+.answer-branch-dialog .answer-branch-text {max-height:26dvh;overflow:auto;overscroll-behavior:contain}
+.answer-branch-point {display:grid;gap:8px;line-height:1.55}
+.answer-branch-caption {display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.answer-branch-caption strong {color:var(--accent-ink)}
+.answer-branch-caption span,.answer-branch-line span:first-child {font-size:12px;color:var(--theme-text-secondary,#526277)}
+.answer-branch-line {display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:baseline}
+.answer-branch-line span:last-child {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;word-break:keep-all}
 .answer-branch-warning {display:grid;gap:4px;border-left:3px solid var(--accent);padding-left:12px;font-size:13px;line-height:1.65}
 .answer-branch-warning span:first-of-type {color:var(--theme-text-secondary,#526277);font-size:12px}
 .answer-branch-dialog .dialog-actions {margin-top:18px;padding-top:16px;flex-wrap:wrap}

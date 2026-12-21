@@ -135,6 +135,7 @@ class WorkspacePaletteFrontendTests(unittest.TestCase):
           $('palette-search').value='단축키';$('palette-search').oninput();
           await find('shortcuts').onclick();
           assert.equal($('palette-dialog').open,false);assert.equal($('shortcuts-dialog').open,true);
+          assert.equal($('keys-tab').getAttribute("aria-selected"),"true");
           assert.equal(document.activeElement,$('shortcuts-title'));
           $('shortcuts-search').focus();
           $('shortcuts-search').value='없는단축키';
@@ -157,20 +158,80 @@ class WorkspacePaletteFrontendTests(unittest.TestCase):
             let value=node[property];
             Object.defineProperty(node,property,{get:()=>value,set:next=>{value=next;writes++;}});
           }
-          const open=$('shortcuts-open'), close=$('shortcuts-close');
-          open.focus();open.onclick();
-          assert.equal(count.textContent,'2개 단축키·명령');close.onclick();
-          const firstOpenWrites=writes;open.onclick();
+          const openKeys=()=>openShortcutReference("keys"), close=$('shortcuts-close');
+          $('shortcuts-open').focus();openKeys();
+          assert.equal(count.textContent,'2개');close.onclick();
+          const firstOpenWrites=writes;openKeys();
           assert.equal(writes,firstOpenWrites);assert.equal(document.activeElement,$('shortcuts-title'));
           search.value='Enter';search.oninput();
           assert.equal(first.hidden,false);assert.equal(second.hidden,true);assert.equal(group.hidden,false);
           assert.equal(count.textContent,'2개 중 1개 표시');
           search.value='없는 단축키';search.oninput();
           assert.equal(group.hidden,true);assert.equal(empty.hidden,false);assert.equal(count.textContent,'2개 중 0개 표시');
-          close.onclick();assert.equal(document.activeElement,open);open.onclick();
-          assert.equal(search.value,'');assert.equal(count.textContent,'2개 단축키·명령');
+          close.onclick();assert.equal(document.activeElement,$('shortcuts-open'));openKeys();
+          assert.equal(search.value,'');assert.equal(count.textContent,'2개');
           assert.equal(empty.hidden,true);assert.equal(group.hidden,false);
           assert.equal(first.hidden,false);assert.equal(second.hidden,false);assert.equal(calls.length,0);
+        })()""")
+
+    def test_command_reference_follows_connection_and_never_executes(self):
+        self.run_case(r"""(()=>{
+          active.state="running";active.sessionId="S";
+          active.connection={connected:true,reported:{commands:true},slashCommands:["compact",{name:"/context"}]};
+          globalThis.WorkspaceChatTools={commandReference:()=>[
+            {name:"btw",label:"빠른 질문",tip:"따로 묻기",type:"앱"},
+            {name:"loop",label:"요청 반복",tip:"반복 주기",type:"안내"}
+          ]};
+          $('prompt').value='아직 보내지 않은 초안';attachments=['report.csv'];
+          const list=$("commands-list"),row=name=>list.children.find(el=>el.dataset.command===name);
+          $("shortcuts-open").focus();$("shortcuts-open").onclick();
+          assert.equal($("commands-tab").getAttribute("aria-selected"),"true");
+          assert.equal($("keys-panel").hidden,true);
+          for(const name of ["btw","skills","mcp","plugin","permissions","model","effort"]){
+            assert.equal(row(name).dataset.type,"앱");assert.equal(row(name).tagName,"DETAILS");
+            assert.equal(row(name).querySelector("summary").onclick,undefined);
+          }
+          assert.equal(row('loop').dataset.type,"안내");assert.equal(row('usage').dataset.type,"안내");
+          assert.equal(row('context').dataset.type,"Claude");assert.equal(row('compact').dataset.type,"Claude");
+          const original=row("context");original.open=true;
+          handleEvent({type:"commands_changed",data:{sessionId:"other",slashCommands:["usage"]}});
+          assert.equal(row('usage').dataset.type,"안내");
+          handleEvent({type:"commands_changed",data:{sessionId:"S",slashCommands:["usage"]}});
+          assert.equal(row('usage').dataset.type,"Claude");assert.equal(row('context').dataset.type,"안내");
+          assert.equal(row("context"),original);assert.equal(original.open,true);
+          active.connection.connected=false;refreshCommandReference();
+          assert.equal(row('usage').dataset.type,"안내");
+          $("shortcuts-close").onclick();assert.equal(list.children.length,0);
+          assert.equal(document.activeElement,$("shortcuts-open"));assert.equal(active.state,"running");
+          assert.equal($("prompt").value,"아직 보내지 않은 초안");assert.deepEqual(attachments,["report.csv"]);
+          assert.equal(calls.length,0);
+        })()""")
+
+    def test_tab_keyboard_navigation_and_independent_search_in_general_chat(self):
+        self.run_case(r"""(async()=>{
+          currentMode="chat";globalThis.WorkspaceModes={isChat:()=>true};
+          const search=$("shortcuts-search"),commands=$("commands-tab"),keys=$("keys-tab");
+          $("shortcuts-list").querySelectorAll=()=>[];
+          WorkspacePalette.open();$("palette-search").value="명령어";$("palette-search").oninput();
+          await find("commands").onclick();
+          assert.equal(commands.tabIndex,0);assert.equal(keys.tabIndex,-1);
+          assert.match($("commands-note").textContent,/업무 채팅/);
+          const update=query=>{search.value=query;search.oninput();};
+          update("/COMPACT");const visible=()=>$("commands-list").children.filter(row=>!row.hidden);
+          assert.equal(visible().length,1);assert.equal(visible()[0].dataset.command,"compact");
+          update("이름없는기능");assert.equal($("shortcuts-empty").hidden,false);
+          update("스킬");assert.equal($("shortcuts-empty").hidden,true);
+          commands.onkeydown(keyEvent("ArrowRight",{isComposing:true}));
+          assert.equal(keys.tabIndex,-1);
+          commands.onkeydown(keyEvent("ArrowRight"));assert.equal(document.activeElement,keys);
+          assert.equal(keys.tabIndex,0);assert.equal(commands.tabIndex,-1);
+          assert.equal(search.value,"");assert.equal(search.getAttribute("aria-controls"),"shortcuts-list");
+          update("Ctrl");keys.onkeydown(keyEvent("Home"));assert.equal(document.activeElement,commands);
+          assert.equal(search.value,"스킬");assert.equal(search.getAttribute("aria-controls"),"commands-list");
+          commands.onkeydown(keyEvent("End"));assert.equal(search.value,"Ctrl");
+          keys.onkeydown(keyEvent("ArrowLeft"));assert.equal(document.activeElement,commands);
+          $("shortcuts-close").onclick();$("shortcuts-open").onclick();
+          assert.equal(search.value,"");assert.equal(calls.length,0);
         })()""")
 
     def test_disabled_actions_and_stale_task_cannot_execute(self):
@@ -186,9 +247,10 @@ class WorkspacePaletteFrontendTests(unittest.TestCase):
         self.run_case(r"""(async()=>{
           let opened=0;globalThis.WorkspaceProductivityActions={openBranch(){opened++;}};
           WorkspacePalette.open();
-          for(const query of ['대화 기록 복사하기','기존 대화 분기','대화 분기 만들기','fork','branch']){
+          for(const query of ['업무 분기','요약으로 분기','대화 그대로 분기','handoff','이어가기','대화 기록 복사하기','기존 대화 분기','대화 분기 만들기','fork','branch']){
             $('palette-search').value=query;$('palette-search').oninput();
-            assert.match(flatText(find('branch')),/대화 기록 복사하기 \(기존 대화 분기\)/);
+            assert.match(flatText(find('branch')),/업무 분기/);
+            assert.match(flatText(find('branch')),/Handoff.*Branch/);
           }
           await find('branch').onclick();
           assert.equal(opened,1);assert.equal(calls.length,0);

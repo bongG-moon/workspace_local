@@ -18,13 +18,18 @@ SETUP = timing.SETUP + r'''
   const requests=[], notices=[];
   toast=message=>notices.push(message);
   const apiBefore=api;
-  const setupRoutes=()=>{
+  const nativePreview={summaryMethod:'native-branch',messageCount:18,question:'기준을 확인해 줘.',
+    answer:'<img> 차이는 5,000원입니다.'};
+  const nativeOrigin={branch:{scope:'answer',sourceTaskId:'A',sourceEntryId:'answer-1',status:'pending'}};
+  const excerptPreview={summaryMethod:'answer-excerpt',summary:'<img> 선택한 답변',fallbackReason:'분기 위치를 확인할 수 없어요.'};
+  const excerptOrigin={handoff:{sourceTaskId:'A',sourceEntryId:'answer-1',summaryMethod:'answer-excerpt'}};
+  const setupRoutes=(preview=excerptPreview,origin=excerptOrigin)=>{
     api=async(path,body)=>{
       if(!body)return apiBefore(path,body);
       requests.push({path,body});
       if(path.endsWith("-preview"))return {id:"A",entryId:"answer-1",workspace:a.workspace,
-        confirmationToken:"token",sourceTitle:"보고서",summaryMethod:"answer-excerpt",summary:"<img> 선택한 답변"};
-      return {session:{...b,workspace:a.workspace,handoff:{sourceTaskId:"A",sourceEntryId:"answer-1"}}};
+        confirmationToken:"token",sourceTitle:"보고서",...preview};
+      return {session:{...b,workspace:a.workspace,...origin}};
     };
   };
 '''
@@ -53,7 +58,8 @@ class AnswerBranchFrontendTests(unittest.TestCase):
           WorkspaceRequestTiming.render(timing('three',1000));
           WorkspaceRequestTiming.sync();
           assert.equal(actions().length,2);
-          assert.match(flatText(actions()[1]),/여기까지 새 업무로/);
+          assert.match(flatText(actions()[1]),/여기서 분기/);
+          assert.ok(!actions()[1].title);
           renderMessage(user('cmd','/context'));
           renderMessage(answer('cmd','report'));
           WorkspaceRequestTiming.render(timing('cmd',1000));
@@ -62,6 +68,53 @@ class AnswerBranchFrontendTests(unittest.TestCase):
           assert.equal(actions().length,0);
           await selectSession('B');
           assert.equal(actions().length,0);
+        ''')
+
+    def test_native_review_shows_point_only_and_activates_verified_child(self):
+        self.run_case(r'''
+          a.messages=[user('one','first',timing('one',1000)),answer('one','answer-1'),user('later')];
+          await selectSession('A');setupRoutes(nativePreview,nativeOrigin);
+          const operation=actions()[0].onclick(), dialog=await openReview();
+          assert.equal(requests.length,1);
+          assert.match(flatText(dialog),/분기 지점 미리보기/);
+          assert.match(flatText(dialog),/메시지 18개/);
+          assert.match(flatText(dialog),/기준을 확인해 줘/);
+          assert.match(flatText(dialog),/차이는 5,000원/);
+          assert.match(flatText(dialog),/이후 대화/);
+          assert.doesNotMatch(flatText(dialog),/발췌|5,000자/);
+          assert.equal(dialog.querySelector("img"),null);
+          assert.equal(dialog.querySelector(".send-button").textContent,"이 답변에서 분기");
+          let opened;
+          selectSession=async(id,{canActivate})=>{
+            opened=id;
+            const item={id,workspace:a.workspace,...nativeOrigin};
+            assert.ok(canActivate(item));
+            assert.ok(!canActivate({...item,branch:{...item.branch,scope:'latest'}}));
+            assert.ok(!canActivate({...item,branch:{...item.branch,sourceEntryId:'other'}}));
+            assert.ok(!canActivate({...item,workspace:'C:/other'}));
+          };
+          dialog.querySelector(".send-button").onclick();await operation;
+          assert.equal(opened,'B');
+          assert.deepEqual(requests[1],{path:"/api/session/answer-branch",body:{id:"A",entryId:"answer-1",confirmationToken:"token"}});
+          assert.doesNotMatch(notices.at(-1),/발췌/);
+        ''')
+
+    def test_invalid_preview_or_silent_downgrade_never_opens_an_unreviewed_child(self):
+        self.run_case(r'''
+          a.messages=[user('one','first',timing('one',1000)),answer('one','answer-1')];
+          await selectSession('A');
+          for (const preview of [{...nativePreview,answer:''},{...nativePreview,messageCount:1},
+             {...excerptPreview,summaryMethod:'unknown'},{...excerptPreview,summary:'가'.repeat(5001)}]) {
+            setupRoutes(preview);
+            await actions()[0].onclick();
+            assert.equal(document.body.querySelector('dialog'),null);
+            assert.match(notices.at(-1),/범위/);
+          }
+          assert.ok(requests.every(r=>r.path.endsWith("-preview")));
+          setupRoutes(nativePreview,excerptOrigin);
+          const operation=actions()[0].onclick();
+          (await openReview()).querySelector(".send-button").onclick();await operation;
+          assert.equal(active.id,'A');assert.match(notices.at(-1),/업무 목록에서/);
         ''')
 
     def test_review_exclusion_folder_warning_cancel_and_confirm(self):
@@ -73,12 +126,17 @@ class AnswerBranchFrontendTests(unittest.TestCase):
           const dialog=await openReview();
           assert.equal(requests.length,1);
           assert.deepEqual(requests[0].body,{id:'A',entryId:'answer-1'});
+          assert.match(flatText(dialog),/여기서 분기\s+\(\/branch\)/);
           assert.match(flatText(dialog),/같은 폴더/);
           assert.match(flatText(dialog),/이후 대화/);
           assert.match(flatText(dialog),/선택한 답변/);
+          assert.match(flatText(dialog),/분기 위치를 확인할 수 없어요/);
+          assert.match(flatText(dialog),/최대 5,000자/);
+          assert.equal(dialog.querySelector(".send-button").textContent,"발췌문으로 시작");
           assert.equal(dialog.querySelector("img"),null);
           dialog.querySelector(".quiet-button").onclick();await first;
           assert.equal(requests.length,1);assert.equal(active.id,"A");
+          assert.ok(!modalStack.includes(dialog));
           let opened;
           selectSession=async(id,{canActivate})=>{
             opened=id;

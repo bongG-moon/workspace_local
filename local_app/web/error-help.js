@@ -35,6 +35,7 @@ globalThis.WorkspaceErrorHelp = (() => {
       lines.push('실행 위치  '+(updated?'업데이트 버전 폴더':parts.includes('workspace-runtime')?'설치 실행 폴더':'별도 실행 폴더'));
     }
     if(Object.hasOwn(launchReasons,d.category)||connectionCause(d.category))lines.push('진단  '+d.category);
+    if(connectionCause(d.category)==='auth'&&d.authAmbiguous===true)lines.push('거절 사유  모델 권한 또는 인증 문제인지 확인되지 않음');
     if(Object.hasOwn(stages,d.stage))lines.push('단계  '+stages[d.stage]+' ('+d.stage+')');
     if(/^\d{1,2}\.\d{1,3}(?:\.\d{1,6}){0,2}$/.test(d.shellVersion))lines.push('PowerShell '+d.shellVersion);
     if(['Function','Application','ExternalScript','Alias','Unknown'].includes(d.commandType))lines.push('명령 유형  '+d.commandType);
@@ -49,7 +50,7 @@ globalThis.WorkspaceErrorHelp = (() => {
     return lines.join('\n');
   }
   const entries = {
-    not_found: ['Claude Code를 찾지 못했어요', '앱이 현재 실행 환경에서 Claude 명령을 찾지 못했어요.', ['Claude Code가 설치되지 않았거나 앱의 실행 경로에서 보이지 않을 수 있어요.', '터미널과 앱의 실행 계정이나 환경이 다를 수 있어요.'], ['Windows 시작 메뉴에서 PowerShell을 열고 claude --version을 입력해 실행되는지 확인하세요.', '명령을 찾지 못하면 회사의 Claude Code 설치 안내를 따르거나 담당자에게 문의하세요.', '터미널에서는 되는데 앱에서만 안 되면 앱의 설정에서 완전히 종료한 뒤 같은 Windows 계정으로 다시 열어 보세요.']],
+    not_found: ['Claude Code를 찾지 못했어요', '앱이 현재 실행 환경에서 Claude 명령을 찾지 못했어요.', ['Claude Code가 설치되지 않았거나 앱의 실행 경로에서 보이지 않을 수 있어요.', '터미널과 앱의 실행 계정이나 환경이 다를 수 있어요.'], ['PowerShell에서 claude --version을 확인하세요. claude.ps1이 차단되면 실행 정책을 바꾸지 말고 아래 안내서에서 설치 위치와 claude.cmd 확인 방법을 보세요.', '명령을 찾지 못하면 회사의 Claude Code 설치 안내를 따르거나 담당자에게 문의하세요.', '터미널에서는 되는데 앱에서만 안 되면 앱의 설정에서 완전히 종료한 뒤 같은 Windows 계정으로 다시 열어 보세요.']],
     unsupported: ['Claude 연결 기능을 확인해 주세요', '현재 Claude Code가 앱에 필요한 연결 옵션을 제공하지 않았어요.', ['Claude Code 버전이 오래됐거나 다른 실행 파일을 사용 중일 수 있어요.'], ['Windows 시작 메뉴에서 PowerShell을 열고 claude --version을 입력해 버전을 확인하세요.', '회사에 정해진 업데이트 방법이 있으면 그 안내를 따르세요. 그렇지 않으면 터미널에서 claude를 실행하고 Claude에게 ‘최신 버전으로 업데이트해 줘’라고 요청하세요. 실행 전 제안된 변경을 확인하세요.', 'Claude가 실행되지 않거나 업데이트가 제한되면 회사 담당자에게 업데이트 방법을 문의하세요.', '업데이트가 완료됐는지 확인한 뒤 앱의 설정에서 완전히 종료하고 다시 열어 연결해 보세요.']],
     missing_chat: ['원래 대화 기록을 찾지 못했어요', 'Claude가 이 대화의 세션 기록을 찾지 못했어요.',
       ['원래 사용한 Claude 설정 폴더가 바뀌었거나 세션 기록이 이동 또는 삭제됐을 수 있어요.'],
@@ -63,9 +64,9 @@ globalThis.WorkspaceErrorHelp = (() => {
       '전달할 내용을 확인한 뒤 직접 시작할 수 있어요. 원래 업무 기록은 유지돼요.'],
     access_unknown: ['모델 권한과 인증을 확인해 주세요', 'Claude Code가 요청을 거절했지만 구체적인 사유를 알려 주지 않았어요.',
       ['현재 API 키나 계정에 선택한 모델의 사용 권한이 없거나, 로그인 정보가 유효하지 않을 수 있어요.'],
-      ['입력창 아래 모델에서 회사가 허용한 모델을 확인하세요.', '같은 모델을 터미널에서도 사용할 수 없다면 로그인 상태와 모델 권한을 담당자에게 확인하세요.', '터미널에서는 된다면 앱의 실행 파일과 설정 폴더가 같은지 확인하세요.'],
+      ['입력창 아래 모델에서 회사가 허용한 모델을 확인하세요.', '같은 모델을 터미널에서도 사용할 수 없다면 로그인 상태와 모델 권한을 담당자에게 확인하세요.', '터미널에서는 된다면 ‘실행 환경 자동 확인’에서 실행 파일과 설정 폴더가 같은지 비교하세요.'],
       'API 키나 토큰 값은 공유하지 마세요.'],
-    auth: ['Claude 인증을 확인해 주세요', 'Claude Code가 인증 실패를 알려왔어요.', ['로그인이 만료됐거나, 앱이 평소 쓰는 터미널과 다른 설정 폴더 또는 실행 파일을 사용하고 있을 수 있어요.'], ['같은 Windows 계정에서 평소 쓰는 PowerShell을 열고 claude를 실행해 간단한 질문에 답변이 나오는지 확인하세요.', '터미널에서 답변이 오면 아래의 ‘실행 환경 자동 확인’을 열고 ‘자동으로 찾기’를 누르세요. 찾은 결과에서 평소 쓰는 환경의 ‘이 환경 사용’을 누르면 새 연결부터 사용해요.', '해결되지 않으면 ‘자동 찾기로 연결되지 않을 때’를 펼쳐 설정하세요. 터미널에서도 인증 오류가 나면 회사의 Claude 로그인 또는 인증 갱신 안내를 따르세요.'], '자동 확인은 실행 여부를 점검해요. 로그인과 모델 권한은 실제 질문을 보낼 때 확인해요.'],
+    auth: ['Claude 인증을 확인해 주세요', 'Claude Code가 인증 실패를 알려왔어요.', ['로그인이 만료됐거나, 앱이 평소 쓰는 터미널과 다른 설정 폴더 또는 실행 파일을 사용하고 있을 수 있어요.'], ['같은 계정으로 업무 자료가 없는 폴더에서 PowerShell을 열고 claude를 실행해 같은 모델에 짧은 질문을 보내 보세요. 실제 사용량이 발생할 수 있어요.', '터미널에서 답변이 오면 아래의 ‘실행 환경 자동 확인’을 열고 ‘자동으로 찾기’를 누르세요. 찾은 결과에서 평소 쓰는 환경의 ‘이 환경 사용’을 누르면 새 연결부터 사용해요.', '해결되지 않으면 ‘자동 찾기로 연결되지 않을 때’를 펼쳐 설정하세요. 터미널에서도 인증 오류가 나면 회사의 Claude 로그인 또는 인증 갱신 안내를 따르세요.'], '자동 확인은 실행 여부를 점검해요. 로그인과 모델 권한은 실제 질문을 보낼 때 확인해요.'],
     timeout: ['Claude 연결 준비가 오래 걸려요', 'Claude가 준비 응답을 제시간에 보내지 않았어요.', ['로그인 대기, MCP 연결, 시작 후크 또는 네트워크 지연이 원인일 수 있어요.'], ['같은 Windows 계정에서 PowerShell을 열고 claude를 입력해 정상적으로 시작되는지 확인하세요.', '터미널에서도 오래 걸리면 로그인 안내, 네트워크 및 최근 추가한 MCP 연결을 확인하거나 담당자에게 문의하세요.', '문제를 확인한 뒤 앱의 연결 다시 확인을 누르고 다시 요청하세요.']],
     closed: ['Claude 연결이 종료됐어요', 'Claude 연결이 예상보다 일찍 종료됐어요.', ['인증, 네트워크, CLI 실행 환경이나 보안 프로그램 등 여러 원인이 가능해요.'], ['오류가 나기 전의 안내와 발생 시점을 확인하세요.', '대화와 이번 결과에서 이미 수행된 작업 및 파일 변경을 먼저 확인하세요.', '같은 계정에서 PowerShell을 열고 claude가 정상 실행되는지 확인한 뒤 앱의 연결 다시 확인을 누르세요. 계속되면 오류 내용과 시점을 담당자에게 알려 주세요.']],
     model_rejected: ['모델 변경이 거절됐어요', '연결된 Claude가 모델 변경을 받아들이지 않았어요.', ['모델 이름이나 연결 설정이 맞지 않거나 해당 CLI가 변경을 지원하지 않을 수 있어요.'], ['현재 진행 중인 작업이 끝날 때까지 기다리세요.', '입력창 아래의 모델 버튼을 눌러 회사에서 사용할 수 있는 모델을 고르거나 기존 설정 사용을 선택하세요.', editModelSettings, '계속 거절되면 연결 다시 확인을 누른 뒤 회사 모델 설정과 Claude Code 버전을 확인해 주세요.']],
@@ -121,6 +122,18 @@ globalThis.WorkspaceErrorHelp = (() => {
     if(dialog?.open && (!next || !current || next.kind!==current.kind || next.owner!==current.owner || diagnosticSummary(next.diagnostic)!==diagnosticSummary(current.diagnostic)))dialog.close();
     current=next;
   }
+  // Only fixed public manual routes. Do not put the error, local paths or tokens in a URL.
+  function manualLink(kind){
+    const recovery=['launch','not_found','unsupported','auth','access_unknown','missing_session','missing_chat',
+      'model_permission','model_not_found','timeout','closed'].includes(kind);
+    const link=document.createElement('a');
+    link.className='text-button';
+    link.href=recovery?'/manual/guide#powershell-recovery':'/manual/guide#claude-error-help';
+    link.target='_blank';link.rel='noopener noreferrer';
+    link.textContent=recovery?'PowerShell 연결 점검과 화면 멈춤 복구 방법':'오류별 해결 방법';
+    link.append(materialIcon('book-open'));
+    return link;
+  }
   function open(show){
     if(!current)return;
     const d=current.diagnostic;
@@ -152,6 +165,7 @@ globalThis.WorkspaceErrorHelp = (() => {
       const list=node(id);list.replaceChildren(...values.map(value=>{const li=document.createElement('li');li.textContent=value;return li;}));
     }
     const footer=node('error-help-note');footer.textContent=note||'안내를 확인한 뒤 필요한 작업을 직접 선택해 주세요.';
+    footer.append(document.createElement('br'),manualLink(helpKind));
     if(!dialog.open){show();node('error-help-close').focus({preventScroll:true});}
   }
   function bindShell(controls){
@@ -403,7 +417,7 @@ globalThis.WorkspaceErrorHelp = (() => {
     node('error-launch-open').onclick=()=>{
       node('error-help-dialog').close();if(!node('settings-dialog').open)controls.openSettings();
       panel.open=true;
-      if(current?.kind==='auth'){
+      if(current?.kind==='auth'||current?.kind==='access_unknown'){
         discover.focus({preventScroll:true});panel.scrollIntoView({block:'start'});
       }else{panel.querySelector('summary').focus();}
     };

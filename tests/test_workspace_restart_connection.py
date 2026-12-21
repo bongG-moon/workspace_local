@@ -165,8 +165,10 @@ class RestartConnectionTests(unittest.TestCase):
     def test_failed_new_initialization_leaves_no_live_duplicate_or_retry(self):
         old = self.item['bridge']; sid = self.item['sessionId']
         self.config(rejectInit=True)
-        with self.assertRaisesRegex(ValueError, '초기화가 거절'):
+        with self.assertRaisesRegex(BridgeError, '대화 연결 요청을 거절') as rejected:
             self.app.restart_connection(self.sid)
+        self.assertEqual('launch_cli_initialize', rejected.exception.code)
+        self.assertEqual('initialize', rejected.exception.diagnostic['stage'])
         self.assertTrue(old.cleanup_complete)
         self.assertTrue(self.item['bridge'].cleanup_complete)
         self.assertEqual(sid, self.item['sessionId'])

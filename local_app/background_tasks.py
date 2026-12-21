@@ -38,7 +38,7 @@ class PendingNativeReply:
         folder.mkdir(parents=True, exist_ok=True)
         self.file = tempfile.SpooledTemporaryFile(max_size=256*1024, mode='w+b', dir=folder, prefix='reply-')
 
-    def append(self, text, message_id=None, index=0):
+    def append(self, text, message_id=None, index=0, native_uuid=None):
         if not isinstance(text, str) or not text:
             return
         available = max(0, 500000-self.characters) if self.rows < 256 else 0
@@ -48,7 +48,10 @@ class PendingNativeReply:
             return
         message_id = message_id if isinstance(message_id, str) and 0 < len(message_id) <= 200 else None
         index = index if type(index) is int and 0 <= index <= 65536 else 0
-        self.file.write((json.dumps({'text':text,'messageId':message_id,'index':index},
+        row = {'text':text,'messageId':message_id,'index':index}
+        if isinstance(native_uuid, str) and len(native_uuid) == 36:
+            row['_nativeUuid'] = native_uuid
+        self.file.write((json.dumps(row,
             ensure_ascii=False)+'\n').encode('utf-8', errors='replace'))
         self.characters += len(text)
         self.rows += 1

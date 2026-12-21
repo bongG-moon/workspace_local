@@ -197,7 +197,7 @@
         <div class="sidebar-footer-actions" role="group" aria-label="앱 메뉴">
         <button id="settings-open" class="nav-button" aria-label="설정" title="설정"><svg class="icon"><use href="#i-settings"/></svg><span>설정</span></button>
         <button id="schedule-overview-open" type="button" class="nav-button" aria-label="전체 예약" title="전체 예약" aria-haspopup="dialog" aria-controls="schedule-overview-dialog"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>전체 예약</span></button>
-        <button id="shortcuts-open" class="nav-button" type="button" aria-label="단축키 안내" title="단축키 안내" aria-haspopup="dialog" aria-controls="shortcuts-dialog"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><span>단축키</span></button>
+        <button id="shortcuts-open" class="nav-button" type="button" aria-label="명령어와 단축키" title="명령어와 단축키" aria-haspopup="dialog" aria-controls="shortcuts-dialog"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><span>명령어</span></button>
         <button id="help" class="nav-button" aria-label="사용 도움말" title="사용 도움말"><svg class="icon"><use href="#i-help"/></svg><span>사용 도움말</span></button>
         </div>
       </div>
@@ -205,7 +205,7 @@
 
     <main>
       <header class="topbar">
-        <div class="topbar-context"><div class="title-row"><div class="title-copy"><h1 id="chat-title">내 업무 공간</h1><button id="workspace-summary" class="workspace-summary">자료와 대화, 결과를 한곳에서</button></div><button id="task-title" class="icon-button" aria-label="업무 이름 변경" title="업무 이름 변경" hidden><svg class="icon"><use href="#i-edit"/></svg></button><button id="task-pin" class="icon-button" aria-label="업무 고정" title="업무 고정" aria-pressed="false" hidden><span class="session-pin-icon" aria-hidden="true"></span></button><button id="branch-open" class="quiet-button branch-launch" title="요약 또는 대화 기록을 새 업무로 가져오기" type="button" aria-haspopup="dialog" aria-controls="branch-dialog" hidden>이어가기 <svg class="action-link-icon" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg></button><button id="session-id-copy" class="quiet-button session-id-copy" type="button" title="Claude 이어가기 명령 복사" hidden>세션 ID <svg class="action-link-icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button>
+        <div class="topbar-context"><div class="title-row"><div class="title-copy"><h1 id="chat-title">내 업무 공간</h1><button id="workspace-summary" class="workspace-summary">자료와 대화, 결과를 한곳에서</button></div><button id="task-title" class="icon-button" aria-label="업무 이름 변경" title="업무 이름 변경" hidden><svg class="icon"><use href="#i-edit"/></svg></button><button id="task-pin" class="icon-button" aria-label="업무 고정" title="업무 고정" aria-pressed="false" hidden><span class="session-pin-icon" aria-hidden="true"></span></button><button id="branch-open" class="quiet-button branch-launch" title="진행 내용을 요약하거나 마지막 답변까지의 대화를 그대로 가져와 새 업무를 시작해요." type="button" aria-haspopup="dialog" aria-controls="branch-dialog" hidden>업무 분기 <svg class="action-link-icon" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg></button><button id="session-id-copy" class="quiet-button session-id-copy" type="button" title="Claude 이어가기 명령 복사" hidden>세션 ID <svg class="action-link-icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button>
           <div id="context-control" hidden>
             <button id="context-check" type="button" aria-label="컨텍스트 사용량" title="컨텍스트 사용량&#10;/context를 실행해 현재 대화의 사용량과 한도를 확인합니다." hidden>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 18a10 10 0 1 1 16 0M12 14l5-6"/><circle cx="12" cy="14" r="1.4"/></svg>
@@ -525,7 +525,7 @@
     <ol class="help-steps">
       <li><strong>질문할지, 파일 작업을 할지 골라요</strong><span>질문과 요약은 ‘일반 대화 → 새 대화’, 파일 작성과 수정은 ‘업무 → 새 업무’로 시작하세요. <a href="/manual/guide#chat-work-modes" target="_blank" rel="noopener noreferrer">두 모드의 차이 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></span></li>
       <li><strong>필요한 자료를 붙여요</strong><span>‘자료 추가’를 누르거나 파일을 입력창으로 끌어 놓으세요. 복사한 이미지는 입력창에서 Ctrl+V로 붙일 수 있어요. 일반 대화는 첨부 사본을 읽고, 업무는 선택한 폴더에서 파일 작업을 합니다. <a href="/manual/guide#general-chat-files" target="_blank" rel="noopener noreferrer">첨부 범위 확인 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></span></li>
-      <li><strong>원하는 일을 적고 보내요</strong><span>‘보내기’ 또는 Enter로 요청하세요. 줄바꿈은 Shift+Enter입니다. 같은 대화에서 이어서 질문할 수 있고, 작업 중에 보낸 다음 요청은 ‘이어 할 일’에 남습니다. <a href="/manual/guide#productivity" target="_blank" rel="noopener noreferrer">다음 요청과 업무 이어가기 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></span></li>
+      <li><strong>원하는 일을 적고 보내요</strong><span>‘보내기’ 또는 Enter로 요청하세요. 줄바꿈은 Shift+Enter입니다. 같은 대화에서 이어서 질문할 수 있고, 작업 중에 보낸 다음 요청은 ‘이어 할 일’에 남습니다. <a href="/manual/guide#productivity" target="_blank" rel="noopener noreferrer">다음 요청과 업무 분기 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></span></li>
     </ol>
     <h3 class="help-section-title">필요할 때 찾아보기</h3>
     <div class="help-note">
@@ -544,12 +544,20 @@
       <p><strong>클릭이나 드래그가 잘 안 된다면</strong><br>설정에서 ‘클릭 호환성’을 확인하세요. 변경 사항은 선택을 저장하고 앱을 완전히 종료한 뒤 다시 열면 적용됩니다. <a href="/manual/guide#input-compatibility" target="_blank" rel="noopener noreferrer">클릭 호환성 설정 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>오류가 나거나 연결이 안 된다면</strong><br>오류 옆 ‘확인할 사항’에서 원인과 조치 방법을 확인하세요. <a href="/manual/guide#powershell-recovery" target="_blank" rel="noopener noreferrer">연결 오류와 화면 멈춤 복구 방법 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a> <a href="/manual/guide#claude-error-help" target="_blank" rel="noopener noreferrer">오류별 해결 방법 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
     </div>
-    <div class="help-start"><p>창의 X를 눌러도 트레이에 앱 아이콘이 남아 있으면 작업은 계속됩니다. 앱을 끝내려면 <strong>설정 → 완전히 종료</strong> 또는 <strong>트레이 아이콘 우클릭 → 완전 종료</strong>를 선택하세요. <a href="/manual/guide#background" target="_blank" rel="noopener noreferrer">창 닫기와 알림 안내 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p><p>입력 방법은 왼쪽 아래 <strong>단축키</strong>에서 빠르게 찾을 수 있어요.</p></div>
+    <div class="help-start"><p>창의 X를 눌러도 트레이에 앱 아이콘이 남아 있으면 작업은 계속됩니다. 앱을 끝내려면 <strong>설정 → 완전히 종료</strong> 또는 <strong>트레이 아이콘 우클릭 → 완전 종료</strong>를 선택하세요. <a href="/manual/guide#background" target="_blank" rel="noopener noreferrer">창 닫기와 알림 안내 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p><p>왼쪽 아래 <strong>명령어</strong>에서 업무 명령어와 단축키를 검색할 수 있어요. 채팅창에 <strong>/ax-help</strong>를 입력해도 열립니다.</p></div>
     </div></dialog>
   <dialog id="shortcuts-dialog" class="shortcuts-dialog" aria-labelledby="shortcuts-title" aria-describedby="shortcuts-description">
-    <header class="shortcuts-head"><div class="shortcuts-heading"><span class="shortcuts-symbol" aria-hidden="true"><svg class="icon"><use href="#i-keyboard"/></svg></span><div><h2 id="shortcuts-title" tabindex="-1" autofocus>단축키</h2><p id="shortcuts-description">Claude Code의 주요 입력 키와 앱에서 사용하는 동작을 확인하세요.</p></div></div><button id="shortcuts-close" class="icon-button" type="button" aria-label="단축키 안내 닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
-    <div class="shortcuts-searchbar"><label class="shortcuts-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="shortcuts-search" type="search" maxlength="120" aria-label="단축키 검색" aria-controls="shortcuts-list" placeholder="키 이름이나 기능으로 검색" autocomplete="off"></label><span id="shortcuts-count" role="status" aria-live="polite"></span></div>
-    <div class="shortcuts-scroll">
+    <header class="shortcuts-head"><div class="shortcuts-heading"><span class="shortcuts-symbol" aria-hidden="true"><svg class="icon"><use href="#i-keyboard"/></svg></span><div><h2 id="shortcuts-title" tabindex="-1" autofocus>명령어와 단축키</h2><p id="shortcuts-description">항목을 펼치면 실행하지 않고 사용법을 확인할 수 있어요.</p></div></div><button id="shortcuts-close" class="icon-button" type="button" aria-label="명령어와 단축키 닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+    <div class="shortcuts-searchbar"><label class="shortcuts-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="shortcuts-search" type="search" maxlength="120" aria-label="명령어 검색" aria-controls="commands-list" placeholder="명령어나 기능으로 검색" autocomplete="off"></label><span id="shortcuts-count" role="status" aria-live="polite"></span></div>
+    <div class="reference-tabs" role="tablist" aria-label="찾아보기">
+      <button type="button" id="commands-tab" role="tab" aria-controls="commands-panel" aria-selected="true">명령어</button>
+      <button type="button" id="keys-tab" role="tab" aria-controls="keys-panel" aria-selected="false" tabindex="-1">단축키</button>
+    </div>
+    <div id="shortcuts-scroll" class="shortcuts-scroll">
+      <div id="commands-panel" role="tabpanel" aria-labelledby="commands-tab">
+        <div id="commands-list"></div>
+      </div>
+      <div id="keys-panel" role="tabpanel" aria-labelledby="keys-tab" hidden>
       <div id="shortcuts-list" class="shortcuts-list">
         <section class="shortcut-group" data-shortcut-group="보내기와 줄바꿈"><h3>보내기와 줄바꿈</h3><dl>
           <div data-shortcut-row><dt><kbd>Enter</kbd></dt><dd>요청 보내기<small>작업 중이면 끝난 뒤 이어서 실행합니다.</small></dd></div>
@@ -558,7 +566,7 @@
           <div data-shortcut-row><dt><kbd>Ctrl + Enter</kbd><span>또는</span><kbd>Ctrl + X</kbd><span>다음</span><kbd>Ctrl + S</kbd></dt><dd>작업 중이 아닐 때 요청 보내기<small>작업 중 즉시 반영은 지원하지 않아 입력을 유지하고 안내합니다.</small></dd></div>
         </dl><p class="shortcut-note">Ctrl+X로 시작하는 조합은 글자 선택 없이 누른 뒤 3초 안에 다음 키를 누르세요. 선택한 글자가 있으면 Ctrl+X는 잘라내기입니다.</p></section>
         <section class="shortcut-group" data-shortcut-group="스킬과 파일 자동완성"><h3>스킬과 파일 자동완성</h3><dl>
-          <div data-shortcut-row><dt><kbd>/</kbd></dt><dd>스킬·빠른 요청 찾기<small>/이름으로 요청합니다. 이름의 앞부분을 입력하면 후보를 좁힙니다.</small></dd></div>
+          <div data-shortcut-row><dt><kbd>/</kbd></dt><dd>명령어와 스킬 찾기<small>/이름으로 요청합니다. 이름의 앞부분을 입력하면 후보를 좁힙니다.</small></dd></div>
           <div data-shortcut-row><dt><kbd>@</kbd></dt><dd>현재 업무의 파일 찾기</dd></div>
           <div data-shortcut-row><dt><kbd>↑</kbd><kbd>↓</kbd><span>또는</span><kbd>Ctrl + P</kbd><kbd>Ctrl + N</kbd></dt><dd>열린 자동완성 후보 이동</dd></div>
           <div data-shortcut-row><dt><kbd>Tab</kbd><kbd>Enter</kbd></dt><dd>자동완성 후보 선택<small>선택 후 Enter를 한 번 더 눌러 보냅니다.</small></dd></div>
@@ -592,10 +600,12 @@
           <div data-shortcut-row><dt><kbd>Alt + ↑</kbd><kbd>Alt + ↓</kbd></dt><dd>업무 목록 순서 이동<small>업무의 이동 손잡이에 초점을 둔 상태에서 사용합니다.</small></dd></div>
         </dl></section>
       </div>
-      <p id="shortcuts-empty" class="shortcuts-empty" role="status" hidden>일치하는 단축키가 없어요. 키 이름이나 다른 기능으로 찾아보세요.</p>
-      <details class="shortcuts-differences"><summary>원본 Claude Code와 다른 부분</summary><p>입력·편집의 기본 키는 맞췄지만, 모든 동작이 같은 것은 아니에요. Ctrl+O는 앱의 도구 기록을 펼치며, Ctrl+R과 ↑·↓의 기록 탐색은 현재 대화·업무 안에서만 동작합니다. 검색 결과는 입력창으로 가져오며 자동 전송하지 않습니다.</p><p>작업 중 Ctrl+Enter의 즉시 반영은 현재 연결에서 지원하지 않습니다. Enter로 대기열에 넣거나 ‘지금 반영’의 중지·재개 방식을 선택할 수 있어요. 중지 후에는 대기열을 자동 실행하지 않습니다.</p><p>Ctrl+C를 반복해도 앱은 종료되지 않습니다. Ctrl+D 종료, Ctrl+B 백그라운드 전환, Esc 두 번의 되감기, 원본 터미널의 편집기·작업 목록 키는 <strong>설정 → 고급 기능 → 원본 Claude Code 열기</strong>에서 사용하세요.</p><p>터미널의 Vim 모드와 개인 keybindings.json은 앱에 자동 적용하지 않습니다. 파일 내용도 변경하지 않아요. Ctrl+Shift+P 빠른 실행과 목록 순서 이동은 이 앱의 단축키입니다.</p></details>
+
+      <details id="shortcuts-differences" class="shortcuts-differences"><summary>원본 Claude Code와 다른 부분</summary><p>입력·편집의 기본 키는 맞췄지만, 모든 동작이 같은 것은 아니에요. Ctrl+O는 앱의 도구 기록을 펼치며, Ctrl+R과 ↑·↓의 기록 탐색은 현재 대화·업무 안에서만 동작합니다. 검색 결과는 입력창으로 가져오며 자동 전송하지 않습니다.</p><p>작업 중 Ctrl+Enter의 즉시 반영은 현재 연결에서 지원하지 않습니다. Enter로 대기열에 넣거나 ‘지금 반영’의 중지·재개 방식을 선택할 수 있어요. 중지 후에는 대기열을 자동 실행하지 않습니다.</p><p>Ctrl+C를 반복해도 앱은 종료되지 않습니다. Ctrl+D 종료, Ctrl+B 백그라운드 전환, Esc 두 번의 되감기, 원본 터미널의 편집기·작업 목록 키는 <strong>설정 → 고급 기능 → 원본 Claude Code 열기</strong>에서 사용하세요.</p><p>터미널의 Vim 모드와 개인 keybindings.json은 앱에 자동 적용하지 않습니다. 파일 내용도 변경하지 않아요. Ctrl+Shift+P 빠른 실행과 목록 순서 이동은 이 앱의 단축키입니다.</p></details>
+      </div>
+      <p id="shortcuts-empty" class="shortcuts-empty" role="status" hidden></p>
     </div>
-    <footer class="shortcuts-footer"><span>별도 안내가 없으면 <strong>채팅 입력창에 커서가 있을 때</strong> 사용하세요.</span><span><kbd>Esc</kbd> 닫기</span></footer>
+    <footer class="shortcuts-footer"><span id="commands-note">업무 채팅에서 /를 입력하면 현재 사용할 수 있는 명령과 스킬을 찾을 수 있어요.</span><span id="keys-note" hidden>별도 안내가 없으면 <strong>채팅 입력창에 커서가 있을 때</strong> 사용하세요.</span><span><kbd>Esc</kbd> 닫기</span></footer>
   </dialog>
   <dialog id="tasks-dialog" class="tasks-dialog" aria-labelledby="tasks-title"><div class="dialog-head"><div><span class="eyebrow">YOUR WORK</span><h2 id="tasks-title">전체 업무</h2></div><button id="tasks-close" type="button" class="icon-button" aria-label="전체 업무 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div><p>이전에 시작한 업무를 찾아 이어서 진행하세요.</p><label class="sr-only" for="task-search">전체 업무 검색</label><input id="task-search" type="search" placeholder="업무 이름이나 저장 위치로 검색" autocomplete="off"><nav id="all-sessions" class="all-sessions" aria-label="전체 업무 목록"></nav><p id="tasks-empty" class="tasks-empty" role="status" hidden>찾는 업무가 없어요. 이름이나 저장 위치를 다시 확인해 주세요.</p></dialog>
   <dialog id="action-dialog" class="action-dialog" aria-labelledby="action-title" aria-describedby="action-message"><div class="dialog-head"><span class="dialog-symbol" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><button id="action-close" type="button" class="icon-button" aria-label="확인창 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div><h2 id="action-title">진행할까요?</h2><p id="action-message"></p><div class="dialog-actions"><button id="action-cancel" type="button" class="quiet-button" autofocus>취소</button><button id="action-confirm" type="button" class="send-button">확인</button></div></dialog>
@@ -678,25 +688,25 @@
     </div>
   </dialog>
   <dialog id="branch-dialog" class="branch-dialog" aria-labelledby="branch-title">
-    <div class="dialog-head"><h2 id="branch-title">새 업무에 무엇을 가져갈까요?</h2><button id="branch-close" class="icon-button" type="button" aria-label="업무 이어가기 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="dialog-head"><h2 id="branch-title">업무 분기</h2><button id="branch-close" class="icon-button" type="button" aria-label="업무 분기 닫기"><svg class="icon"><use href="#i-close"/></svg></button></div>
     <div class="branch-source"><span>현재 업무</span><strong id="branch-source-title"></strong><small id="branch-source-path"></small></div>
     <div class="continuation-choices" id="continuation-choices">
       <section class="branch-option" aria-labelledby="handoff-choice-title">
-        <h3 id="handoff-choice-title">요약만 가져오기 <small>(handoff)</small></h3>
-        <p>진행한 일, 결정 사항, 남은 일만 정리해서 새 대화를 시작해요.</p>
-        <p class="branch-example">예를 들어 초안 작성을 마치고 검토부터 이어갈 때</p>
+        <h3 id="handoff-choice-title"><svg class="icon" aria-hidden="true"><use href="#i-doc"/></svg>요약으로 분기 <small>(Handoff)</small></h3>
+        <p>진행한 일과 결정 사항, 남은 일을 요약해 새 대화를 시작해요.</p>
+        <p class="branch-example">긴 대화를 정리하고 다음 단계로 넘어갈 때</p>
         <button id="handoff-create" class="quiet-button" type="button">요약으로 시작</button>
       </section>
       <section id="branch-choice" class="branch-option" aria-labelledby="fork-choice-title">
-        <h3 id="fork-choice-title">대화 기록 복사하기 <small>(기존 대화 분기)</small></h3>
-        <p>마지막으로 완료한 대화까지 이전 질문과 답변을 그대로 가져와요.</p>
-        <p class="branch-example">예를 들어 같은 대화를 바탕으로 다른 초안도 만들어 볼 때</p>
-        <button id="branch-create" class="quiet-button" type="button">대화 기록으로 시작</button>
+        <h3 id="fork-choice-title"><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg>대화 그대로 분기 <small>(Branch)</small></h3>
+        <p>마지막으로 완료된 답변까지 대화와 도구 실행 기록을 그대로 가져와요.</p>
+        <p class="branch-example">같은 대화를 바탕으로 다른 안을 시도할 때</p>
+        <button id="branch-create" class="quiet-button" type="button">대화 그대로 시작</button>
       </section>
     </div>
     <p id="handoff-status" role="status"></p>
     <p id="branch-status" role="status"></p>
-    <p id="branch-shared-note" class="branch-shared-note">원래 대화는 그대로 남아요. 두 업무는 같은 폴더를 쓰므로 파일을 수정하면 양쪽에 반영돼요.</p>
+    <p id="branch-shared-note" class="branch-shared-note">원래 대화는 유지돼요. 두 업무가 같은 폴더를 사용해 파일 변경은 양쪽에 반영돼요.</p>
     <div class="branch-actions"><button id="branch-cancel" class="quiet-button" type="button">닫기</button></div>
   </dialog>
 

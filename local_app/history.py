@@ -197,6 +197,12 @@ def row(item):
             clean['workspaceDetached'] = True
         if message['role'] == 'assistant' and message.get('backgroundReply') is True:
             clean['backgroundReply'] = True
+        elif message['role'] == 'assistant' and '_nativeUuid' in message:
+            from .session_import import session_uuid
+            try:
+                clean['_nativeUuid'] = session_uuid(message['_nativeUuid'])
+            except ValueError:
+                pass
         created_at = message.get('createdAt')
         if type(created_at) in (int, float) and math.isfinite(created_at) and 0 < created_at < 1e12:
             clean['createdAt'] = created_at

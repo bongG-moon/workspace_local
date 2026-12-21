@@ -5,3 +5,37 @@
 .shortcuts-dialog .shortcuts-search:has(input:focus-visible){outline:2px solid var(--accent-ink);outline-offset:2px}
 .shortcuts-dialog input#shortcuts-search:focus-visible{outline:none}
 @media(forced-colors:active){.shortcuts-dialog .shortcuts-search:has(input:focus-visible){outline-color:Highlight}}
+
+/* The command list uses native disclosure rows. Opening a row is read-only. */
+.reference-tabs{display:flex;flex:none;gap:18px;margin:0 24px 10px;border-bottom:1px solid var(--line)}
+.reference-tabs [role="tab"]{padding:3px 4px 10px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font-weight:550;font-size:13px;line-height:1.5}
+.reference-tabs [role="tab"][aria-selected="true"]{border-color:var(--accent-ink);color:var(--accent-ink);font-weight:650}
+.reference-tabs [role="tab"]:hover{color:var(--ink)}
+#shortcuts-dialog [hidden]{display:none!important}
+#commands-list .ax-command{display:grid;grid-template-columns:minmax(116px,22%) minmax(0,1fr) minmax(58px,auto) 14px;gap:12px;align-items:center;padding:12px;border-radius:9px;list-style:none;cursor:pointer;color:var(--ink);font-size:13px;line-height:1.55;overflow-wrap:anywhere;outline-offset:-2px}
+#commands-list .ax-command::-webkit-details-marker{display:none}
+#commands-list .ax-command::after{content:"";width:7px;height:7px;justify-self:center;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);color:var(--muted)}
+#commands-list details[open] .ax-command::after{transform:translateY(2px) rotate(225deg)}
+#commands-list .ax-command:hover{background:var(--accent-tint)}
+#commands-list details[open]{background:var(--accent-tint);border-radius:9px}
+#commands-list .ax-command code{font:600 13px/1.5 Consolas,monospace;color:var(--accent-ink)}
+#commands-list .ax-command small{justify-self:end;min-width:42px;padding:2px 8px;text-align:center;border-radius:6px;color:var(--muted);font-size:11px;font-weight:550}
+#commands-list [data-type="앱"] small{background:var(--accent-tint);color:var(--accent-ink)}
+#commands-list [data-type="Claude"] small{border:1px solid var(--line);color:var(--ink)}
+#commands-list details>p{margin:0;padding:0 12px 14px;color:var(--muted);font-size:12px;line-height:1.75;white-space:pre-line;word-break:keep-all;overflow-wrap:anywhere;text-wrap:pretty}
+#commands-note{font-size:11px}
+@media(max-width:700px){.reference-tabs{margin-inline:18px}}
+@media(max-width:550px){
+  #commands-list .ax-command{grid-template-columns:minmax(0,1fr) auto 14px;gap:4px 10px}
+  #commands-list .ax-command span{grid-row:2;grid-column:1/-1;font-size:12px}
+}
+@media(max-width:420px){.reference-tabs{margin-inline:15px}}
+@media(max-height:450px){
+  .shortcuts-dialog[open]{height:calc(100dvh - 16px);max-height:calc(100dvh - 16px)}
+  .shortcuts-head{padding-block:8px}.shortcuts-searchbar{padding-bottom:8px}
+  .reference-tabs{margin-bottom:4px}.shortcuts-heading p,.shortcuts-footer{display:none}
+}
+@media(forced-colors:active){
+  .reference-tabs [role="tab"][aria-selected="true"]{border-color:Highlight}
+  #commands-list .ax-command:is(:hover,:focus-visible){outline:2px solid Highlight}
+}

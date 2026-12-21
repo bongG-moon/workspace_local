@@ -9,16 +9,39 @@ if(fs.existsSync(modules)){
 const {chromium}=require('playwright');
 const {fixture}=require('./verify-workspace-sidebar-layout.cjs');
 const out=process.argv.includes('--output')?path.resolve(process.argv[process.argv.indexOf('--output')+1]):null;
+async function checkBranchMemory(page){
+  const cdp=await page.context().newCDPSession(page),samples=[];
+  try{
+    for(const count of [20,100,100]){
+      await page.evaluate(async n=>{
+        const button=document.querySelector('.answer-branch-action');
+        const observer=new MutationObserver(()=>{
+          const dialog=document.querySelector('#answer-branch-dialog[open]');
+          if(dialog)dialog.querySelector('.quiet-button').click();
+        });
+        observer.observe(document.body,{childList:true});
+        try{for(let i=0;i<n;i++)await button.onclick();}finally{observer.disconnect();}
+        if(document.querySelector('#answer-branch-dialog')||modalStack.some(d=>d.id==='answer-branch-dialog'))
+          throw Error('Retained closed branch dialog');
+      },count);
+      await cdp.send('HeapProfiler.collectGarbage');
+      const {usedSize}=await cdp.send('Runtime.getHeapUsage');
+      samples.push({cycles:count,heapBytes:usedSize,...await cdp.send('Memory.getDOMCounters')});
+    }
+    console.log(JSON.stringify({branchPreviewAfterGC:samples,deltaBytes:samples.at(-1).heapBytes-samples[0].heapBytes}));
+  }finally{await cdp.detach();}
+}
 async function run(browser){
   const f=await fixture(browser),{page,rows,calls}=f,[a,b]=rows;
   const shot=async name=>{if(out){fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,name+'.png'),animations:'disabled'});}};
   const side=[],branches=[];
   const q='출고 정산 기준을 다시 확인해 줘.',answer='차이가 5,000원 이상이면 정정 대상입니다. 500원 이상이면서 기준 금액의 1% 이상인 경우도 포함합니다.';
   const runId='1'.repeat(32),entryId='a'.repeat(32);
+  const delayed='10만 원 중 1,200원이면 정정 대상이야?';
   let release;
   try{
     page.setDefaultTimeout(6500);
-    Object.assign(a,{title:'출고 정산 차이 검증',sessionId:'12345678-1234-1234-1234-123456789123',lastRunId:runId,state:'done',
+    Object.assign(a,{title:'출고 정산 차이 검증',workspace:'C:/Work/출고 정산',sessionId:'12345678-1234-1234-1234-123456789123',lastRunId:runId,state:'done',
       connection:{connected:true,reported:{commands:true},slashCommands:['recap',{name:'goal'},'loop','verify']},
       messages:[{role:'user',runId,entryId:'b'.repeat(32),text:q,runTiming:{status:'done',runId,startedAt:1400000000,finishedAt:1400000003,durationMs:3000}},
         {role:'assistant',entryId,runId,text:answer}],
@@ -27,12 +50,16 @@ async function run(browser){
         files:[{scope:'project',name:'CLAUDE.md',tokens:720},{scope:'user',name:'CLAUDE.md',tokens:280}]}}});
     await page.route('**/api/session/answer-branch-preview',async route=>{
       const d=route.request().postDataJSON();branches.push(d);
-      await route.fulfill({json:{...d,sourceTitle:a.title,workspace:a.workspace,summaryMethod:'answer-excerpt',
-        confirmationToken:'test',summary:q+'\n\n'+answer}});
+      const preview=branches.length%2
+        ? {summaryMethod:'native-branch',question:q,answer,messageCount:a.messages.length}
+        : {summaryMethod:'answer-excerpt',fallbackReason:'Claude 기록에서 분기 위치를 확인할 수 없어요.',summary:q+'\n\n'+answer};
+      await route.fulfill({json:{...d,sourceTitle:a.title,workspace:a.workspace,confirmationToken:'test',...preview}});
     });
     await page.route('**/api/session/side-question',async route=>{
       const d=route.request().postDataJSON();side.push(d);
-      if(d.action==='ask'&&d.question==='지연')await new Promise(done=>release=done);
+      if(d.action==='ask'&&[delayed,'중지 확인','보관 전'].includes(d.question))await new Promise(done=>release=done);
+      if(d.action==='ask'&&d.question==='중지 확인')
+        return route.fulfill({status:400,json:{error:'빠른 질문을 취소했습니다.'}});
       await route.fulfill({json:{...d,sources:[{label:answer,key:'f'.repeat(64)}],
         answer:'네. 10만 원의 1,200원은 1.2%로, 두 조건을 모두 만족합니다.'}});
     });
@@ -42,6 +69,10 @@ async function run(browser){
     });
     await page.reload();
     const select=id=>page.evaluate(id=>selectSession(id),id);
+    await page.evaluate(()=>{showHome();document.getElementById('prompt').value='/ax-help';});
+    assert.equal(await page.evaluate(()=>WorkspaceChatTools.handle('/ax-help')),true);
+    await page.locator('#shortcuts-close').click();
+    assert.equal(await page.locator('#prompt').inputValue(),'');
     await select(a.id);
     await page.evaluate(()=>document.documentElement.dataset.theme='dark');
     const p=page.locator('#prompt'),pane=page.locator('#ax-chat-tools');
@@ -125,19 +156,117 @@ async function run(browser){
     assert.match(await pane.innerText(),/한 줄 요약/);
     await page.evaluate(()=>WorkspaceChatTools.handle('/ax-help'));
     const heading=pane.locator('#ax-chat-tools-title');
-    assert.equal(await heading.textContent(),'업무 채팅 명령');
-    await shot('commands');await crop(pane,'commands-panel');
-    await pane.locator('.ax-command').filter({hasText:'/loop'}).click();
-    assert.match(await pane.innerText(),/10m/);
-    await pane.getByText('명령 목록',{exact:true}).click();
-    await pane.locator('.ax-command').filter({hasText:'/btw'}).click();
+    const reference=page.locator('#shortcuts-dialog'),search=reference.locator('#shortcuts-search');
+    assert.equal(await reference.isVisible(),true);
+    assert.equal(await reference.locator('#commands-tab').getAttribute('aria-selected'),'true');
+    await reference.locator('details[data-command="btw"] summary').click();
+    assert.match(await reference.innerText(),/글로만/);
+    await shot('commands');await crop(reference,'commands-panel');
+    await search.fill('/branch');
+    await reference.locator('details[data-command="branch"] summary').click();
+    assert.match(await reference.innerText(),/업무 분기/);
+    assert.match(await reference.innerText(),/여기서 분기/);
+    assert.equal(await page.evaluate(()=>WorkspaceChatTools.handle('/branch')),false);
+    await search.fill('/loop');
+    await reference.locator('details[data-command="loop"] summary').click();
+    assert.match(await reference.innerText(),/10m/);
     assert.equal(side.length,0);
+    await reference.locator('#keys-tab').click();
+    assert.equal(await search.inputValue(),'');
+    await crop(reference,'shortcuts-panel');
+    await reference.locator('#commands-tab').click();
+    assert.equal(await search.inputValue(),'/loop');
+    await reference.locator('#shortcuts-close').click();
+    assert.equal(await p.inputValue(),'기존 초안');
+    await page.locator('#shortcuts-open').click();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await reference.locator('#commands-tab').getAttribute('aria-selected'),'true');
     await page.keyboard.press('Escape');
-    await page.locator('.answer-branch-action').click();
+    await reference.waitFor({state:'hidden'});
+    const branch=page.locator('.answer-branch-action');
+    assert.equal((await branch.innerText()).trim(),'여기서 분기');
+    const top=page.locator('#branch-open'),menu=page.locator('#branch-dialog');
+    assert.equal((await top.innerText()).trim(),'업무 분기');
+    await page.mouse.move(5,5);
+    await shot('branch-controls');
+    if(out){
+      const frame=await page.locator('.topbar').boundingBox(),last=await branch.boundingBox();
+      await page.screenshot({path:path.join(out,'branch-locations.png'),animations:'disabled',clip:{
+        x:frame.x,y:frame.y,width:frame.width,height:last.y+last.height-frame.y+84}});
+    }
+    await top.hover();
+    await page.locator('#session-tooltip:visible').waitFor();
+    assert.equal(await page.locator('#session-tooltip .session-tooltip-heading').innerText(),'업무 분기');
+    await top.click();
+    await menu.waitFor();
+    assert.equal(await page.locator('#branch-title').textContent(),'업무 분기');
+    assert.equal(await page.locator('#handoff-choice-title').textContent(),'요약으로 분기 (Handoff)');
+    assert.equal(await page.locator('#fork-choice-title').textContent(),'대화 그대로 분기 (Branch)');
+    for(const label of ['요약으로 시작','대화 그대로 시작']){
+      assert.equal(await menu.getByRole('button',{name:label,exact:true}).isEnabled(),true);
+    }
+    await crop(menu,'top-branch-panel');
+    await shot('top-branch');
+    await page.locator('#branch-close').click();
+    await menu.waitFor({state:'hidden'});
+    assert.equal(branches.length,0);
+    assert.equal(calls.filter(c=>['/api/session/branch','/api/session/continue'].includes(c.path)).length,0);
+    assert.equal(await p.inputValue(),'기존 초안');
+    await crop(branch.locator('..'),'branch-label');
+    const bookmark=branch.locator('..').locator('.answer-bookmark');
+    const tooltip=page.locator('#session-tooltip');
+    const hoverHint=async (control,kind,name)=>{
+      await control.hover();
+      await page.locator('#session-tooltip[data-kind="'+kind+'"]:visible').waitFor();
+      assert.equal(await control.getAttribute('title'),null);
+      assert.equal(await control.getAttribute('aria-describedby'),'session-tooltip');
+      assert.equal(await tooltip.locator('.session-tooltip-heading .icon').count(),1);
+      if(out){
+        const bar=await branch.locator('..').boundingBox(),hint=await tooltip.boundingBox();
+        const left=Math.min(bar.x,hint.x)-20,top=Math.min(bar.y,hint.y)-18;
+        await page.screenshot({path:path.join(out,name+'.png'),animations:'disabled',clip:{
+          x:left,y:top,width:Math.max(hint.x+hint.width,bar.x+260)-left+24,
+          height:Math.max(bar.y+bar.height,hint.y+hint.height)-top+13}});
+      }
+    };
+    await branch.hover();
+    await hoverHint(bookmark,'bookmark','bookmark-tooltip');
+    await hoverHint(branch,'branch','branch-tooltip');
+    assert.match(await tooltip.innerText(),/같은 폴더/);
+    assert.equal(await tooltip.locator('.session-tooltip-heading').innerText(),'여기서 분기 (/branch)');
+    await page.keyboard.press('Escape');
+    await tooltip.waitFor({state:'hidden'});
+    await page.mouse.move(5,5);
+    await bookmark.focus();
+    await page.keyboard.press('Tab');
+    await page.locator('#session-tooltip[data-kind="branch"]:visible').waitFor();
+    assert.equal(await branch.evaluate(n=>document.activeElement===n),true);
+    assert.equal(branches.length,0);
+    await branch.click();
+    assert.equal(await tooltip.isVisible(),false);
     await page.locator('#answer-branch-dialog').waitFor();
+    assert.equal(await page.locator('#answer-branch-title').textContent(),'여기서 분기 (/branch)');
+    const review=page.locator('#answer-branch-dialog');
+    assert.match(await review.innerText(),/분기 지점 미리보기/);
+    assert.doesNotMatch(await review.innerText(),/발췌/);
+    assert.equal(await review.locator('.send-button').innerText(),'이 답변에서 분기');
+    await crop(page.locator('#answer-branch-dialog'),'branch-panel');
     await shot('branch');
-    await page.locator('#answer-branch-dialog').getByText('취소',{exact:true}).click();
-    assert.deepEqual(branches,[{id:a.id,entryId}]);
+    await review.getByText('취소',{exact:true}).click();
+    await review.waitFor({state:'detached'});
+    await branch.click();
+    await review.waitFor();
+    assert.match(await review.innerText(),/최대 5,000자/);
+    assert.equal(await review.locator('.send-button').innerText(),'발췌문으로 시작');
+    await crop(review,'branch-excerpt');
+    await page.keyboard.press('Escape');
+    await review.waitFor({state:'detached'});
+    assert.deepEqual(branches,[{id:a.id,entryId},{id:a.id,entryId}]);
+    if(process.argv.includes('--branch-memory')){
+      await checkBranchMemory(page);
+      assert.equal(branches.length,222);
+      assert.equal(await p.inputValue(),'기존 초안');
+    }
     const dispatched=[];
     await page.route('**/api/dispatch**',route=>{
       if(route.request().method()==='POST')dispatched.push(route.request().postDataJSON());
@@ -159,6 +288,7 @@ async function run(browser){
     assert.ok(await pane.locator('select').evaluate(n=>!CSS.supports('appearance','base-select')||
       (n.querySelector('selectedcontent')?.textContent===n.selectedOptions[0]?.textContent&&n.scrollWidth<=n.clientWidth+1)));
     assert.equal(await heading.textContent(),'빠른 질문 (/btw)');
+    assert.match(await pane.innerText(),/파일 조회, 생성, 수정은 지원하지 않아요/);
     await crop(pane,'quick-form');
     await pane.getByText('질문하기',{exact:true}).click();
     await pane.getByText('입력창에 넣기',{exact:true}).waitFor();
@@ -173,22 +303,117 @@ async function run(browser){
     await page.evaluate(()=>{active.state='done';setStatus('done');});
     assert.deepEqual(await page.evaluate(()=>['recap','goal','loop','verify','compact','skills'].map(n=>WorkspaceChatTools.handle('/'+n))),Array(6).fill(false));
     await page.setViewportSize({width:860,height:600});
-    await p.fill('/btw 지연');
+    await p.fill('/btw '+delayed);
     await page.locator('#send').click();
-    assert.equal(await pane.locator('textarea').inputValue(),'지연');
+    assert.equal(await pane.locator('textarea').inputValue(),delayed);
     assert.equal(await heading.textContent(),'빠른 질문 (/btw)');
     await pane.getByText('질문하기',{exact:true}).click();
     await page.waitForFunction(()=>document.getElementById('ax-chat-tools').innerText.includes('답변 작성 중'));
     assert.ok(await pane.evaluate(n=>n.getBoundingClientRect().top>=0 && n.scrollWidth<=n.clientWidth+1));
+    await crop(pane,'quick-waiting');
+    await pane.locator('.ax-aside-head button').click();
+    assert.match(await open.innerText(),/답변 중/);
+    await crop(open,'quick-pending');
+    await p.fill('원래 업무도 진행 중');
+    await open.click();
+    assert.match(await pane.innerText(),/답변 작성 중/);
+    await page.keyboard.press('Escape');
+    assert.equal(await pane.isVisible(),false);
     await select(b.id);await p.fill('다른 업무');
-    await page.waitForTimeout(150);
+    assert.doesNotMatch(await open.innerText(),/답변 중|답변 완료/);
+    assert.deepEqual(side.map(d=>d.action),['sources','ask','sources','ask']);
+    release();release=null;
+    await select(a.id);
+    await open.getByText('답변 완료').waitFor();
+    await crop(open,'quick-done');
+    assert.equal(await pane.isVisible(),false);
+    assert.equal(await p.inputValue(),'원래 업무도 진행 중');
+    await open.click();
+    assert.match(await pane.innerText(),/1,200원/);
+    assert.doesNotMatch(await pane.innerText(),/기존 초안/);
+    assert.equal(side.length,4);
+    await pane.getByText('새 질문',{exact:true}).click();
+    await pane.locator('textarea').fill('중지 확인');
+    await pane.getByText('질문하기',{exact:true}).click();
+    const cancellation=page.waitForRequest(r=>r.url().includes('/api/session/side-question')&&r.postDataJSON().action==='cancel');
+    await pane.getByText('질문 중지',{exact:true}).click();
+    await cancellation;
+    await open.getByText('중지 중').waitFor();
     assert.equal(side.at(-1).action,'cancel');
     assert.equal(side.at(-1).requestId,side.at(-2).requestId);
     release();release=null;
-    await page.waitForTimeout(200);
-    assert.equal(await p.inputValue(),'다른 업무');assert.equal(await pane.isVisible(),false);
+    await pane.getByText('빠른 질문을 취소했습니다.').waitFor();
+    await pane.getByText('질문 수정',{exact:true}).click();
+    assert.equal(await pane.locator('textarea').inputValue(),'중지 확인');
+    const forgotten=page.waitForResponse(r=>r.url().includes('/api/session/side-question')&&r.request().postDataJSON().question==='보관 전');
+    await pane.locator('textarea').fill('보관 전');
+    await pane.getByText('질문하기',{exact:true}).click();
+    await pane.getByText('질문 중지',{exact:true}).waitFor();
+    await page.evaluate(()=>WorkspaceChatTools.forget(active.id));
+    assert.ok(release);
+    release();release=null;
+    await (await forgotten).finished();
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    assert.equal(await pane.isVisible(),false);
+    assert.doesNotMatch(await open.innerText(),/답변 중|답변 완료/);
+    await select(b.id);
+    assert.equal(await p.inputValue(),'다른 업무');
+    // Only synthetic AX data. Confirm on a small viewport and follow the origin link back.
+    const child={...a,id:'branch-of-a',title:'정산 기준 검토',sessionId:null,lastRunId:null,connection:null,
+      messages:a.messages.map(({role,text})=>({role,text})),state:'idle',
+      branch:{scope:'answer',sourceTaskId:a.id,sourceEntryId:entryId,status:'pending'}};
+    const accepted=[];
+    await page.route('**/api/session/answer-branch',route=>{
+      accepted.push(route.request().postDataJSON());rows.push(child);
+      return route.fulfill({json:{ok:true,session:child}});
+    });
+    await select(a.id);
+    await branch.click();
+    await review.waitFor();
+    assert.ok(await review.evaluate(n=>n.getBoundingClientRect().top>=0&&n.scrollWidth<=n.clientWidth+1));
+    await review.getByText('이 답변에서 분기',{exact:true}).click();
+    await page.waitForFunction(id=>active.id===id,child.id);
+    assert.deepEqual(accepted,[{id:a.id,entryId,confirmationToken:'test'}]);
+    assert.match(await page.locator('#branch-origin-status').innerText(),/첫 요청.*선택한 답변/);
+    assert.equal(await p.inputValue(),'');
+    await page.locator('#branch-source-open').click();
+    await page.waitForFunction(id=>active.id===id,a.id);
+    assert.equal(await p.inputValue(),'원래 업무도 진행 중');
+    await page.evaluate(()=>document.documentElement.dataset.theme='light');
+    await top.click();
+    await menu.waitFor();
+    assert.ok(await menu.evaluate(n=>n.getBoundingClientRect().top>=0&&n.scrollWidth<=n.clientWidth+1));
+    await crop(menu,'top-branch-light');
+    await page.keyboard.press('Escape');
+    await menu.waitFor({state:'hidden'});
+    assert.equal(await p.inputValue(),'원래 업무도 진행 중');
+    // The two current-position actions must use distinct endpoints. Switching
+    // to either child and back must not move the source's draft.
+    const starts=[];
+    for(const [label,endpoint] of [['요약으로 시작','continue'],['대화 그대로 시작','branch']]){
+      const summary=endpoint==='continue';
+      const next={...a,id:'top-'+endpoint,title:label,state:'idle',sessionId:null,lastRunId:null,connection:null,
+        messages:summary?[]:child.messages,...(summary
+          ? {handoff:{sourceTaskId:a.id,sourceTitle:a.title,summary:'정산 기준 요약'}}
+          : {branch:{scope:'latest',sourceTaskId:a.id,status:'pending'}})};
+      await page.route('**/api/session/'+endpoint,route=>{
+        starts.push([endpoint,route.request().postDataJSON()]);
+        rows.push(next);
+        return route.fulfill({json:{session:next,ok:true}});
+      });
+      await top.click();
+      await menu.getByRole('button',{name:label,exact:true}).click();
+      await page.waitForFunction(id=>active.id===id,next.id);
+      await menu.waitFor({state:'hidden'});
+      if(summary)assert.match(await page.locator('#handoff-summary').innerText(),/정산 기준 요약/);
+      else assert.match(await page.locator('#branch-origin-status').innerText(),/마지막 답변/);
+      assert.equal(await p.inputValue(),'');
+      await select(a.id);
+      assert.equal(await p.inputValue(),'원래 업무도 진행 중');
+    }
+    assert.deepEqual(starts,[['continue',{id:a.id}],['branch',{id:a.id}]]);
     assert.equal(calls.filter(c=>['/api/session/answer-branch','/api/send','/api/stop'].includes(c.path)).length,0);
-    console.log(JSON.stringify({ok:true,context:true,branchPreview:true,side:side.map(d=>d.action),draftSafe:true,nativePassThrough:true}));
+    console.log(JSON.stringify({ok:true,context:true,branchPreview:true,branchNavigation:true,topHandoff:true,topBranch:true,side:side.map(d=>d.action),draftSafe:true,nativePassThrough:true}));
   }catch(e){await shot('error');console.error(f.errors);throw e;}
   finally{release?.();await f.finish();}
 }

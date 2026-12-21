@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -198,7 +199,7 @@ class SessionImporter:
                 break
         return result, truncated
 
-    def _records(self, path, sid, deadline, *, preview=False):
+    def _records(self, path, sid, deadline, *, preview=False, project=None):
         before = safe(path).stat()
         if before.st_size > MAX_FILE_BYTES and not preview:
             raise SessionImportError('too_large', '세션 기록이 32 MiB 확인 범위를 넘습니다. 원본 Claude Code에서 이어가 주세요.')
@@ -217,12 +218,16 @@ class SessionImporter:
             else:
                 lines = iter(lambda: stream.readline(MAX_LINE_BYTES + 1), b'')
             total = 0
+            prefix = hashlib.sha256() if project is not None else None
             for index, line in enumerate(lines):
                 total += len(line)
                 if time.monotonic() > deadline or index >= MAX_RECORDS or total > MAX_FILE_BYTES:
                     raise SessionImportError('read_limit', '세션 확인 범위를 넘었습니다. 원본 Claude Code에서 이어가 주세요.')
                 if len(line) > MAX_LINE_BYTES:
                     raise SessionImportError('line_limit', '세션의 일부 기록이 확인 범위를 넘습니다. 원본 Claude Code에서 이어가 주세요.')
+                if prefix is not None:
+                    # Include every byte, even metadata not projected into the chain.
+                    prefix.update(line)
                 try:
                     value = json.loads(line.decode('utf-8-sig'))
                 except (ValueError, UnicodeDecodeError, RecursionError):
@@ -233,7 +238,14 @@ class SessionImporter:
                 # Never mix a sibling/agent session or metadata with no identity.
                 if value.get('sessionId') != sid:
                     continue
-                rows.append(value)
+                if project is None:
+                    rows.append(value)
+                else:
+                    # A point-in-time branch only needs identifiers and digests.
+                    # Never keep the whole parsed transcript or tool payloads.
+                    projected = project(value, prefix)
+                    if projected is not None:
+                        rows.append(projected)
         after = safe(path).stat()
         if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
                 after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
@@ -378,7 +390,7 @@ class SessionImporter:
             warnings.append('중복·변경 중·지원하지 않는 기록은 목록에서 제외했습니다.')
         return {'sessions': sessions, 'truncated': truncated, 'warnings': warnings}
 
-    def load(self, session_id, *, sync=False):
+    def _locate(self, session_id):
         sid = session_uuid(session_id)
         deadline = time.monotonic() + self.seconds
         paths, truncated = self._paths(deadline, sid)
@@ -388,4 +400,8 @@ class SessionImporter:
             raise SessionImportError('not_found', '현재 Claude 설정 폴더에서 해당 세션을 찾지 못했습니다.')
         if len(paths) != 1:
             raise SessionImportError('ambiguous', '같은 세션 ID가 여러 프로젝트에 있습니다. 원본 Claude Code에서 중복 기록을 확인해 주세요.')
-        return self._read(paths[0][0], sid, deadline, sync=sync)
+        return paths[0][0], sid, deadline
+
+    def load(self, session_id, *, sync=False):
+        path, sid, deadline = self._locate(session_id)
+        return self._read(path, sid, deadline, sync=sync)

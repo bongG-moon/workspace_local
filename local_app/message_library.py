@@ -107,10 +107,10 @@ class MessageLibrary:
             key = entry_id(sid, index, message)
             marked = (sid, key) in marks
             if (not marked and message.get('entryId') == key and '_syncContentHash' not in message
-                    and '_handoffPromptDigest' not in message):
+                    and '_handoffPromptDigest' not in message and '_nativeUuid' not in message):
                 result.append(message)
                 continue
-            clean = {k: v for k, v in message.items() if k not in ('_syncContentHash', '_handoffPromptDigest')}
+            clean = {k: v for k, v in message.items() if k not in ('_syncContentHash', '_handoffPromptDigest', '_nativeUuid')}
             clean['entryId'] = key
             if marked:
                 clean['bookmarked'] = True

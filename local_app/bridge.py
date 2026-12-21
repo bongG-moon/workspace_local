@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -622,8 +623,47 @@ def _launched_user_settings(command, env, cwd):
         return None  # Optional editor access must not prevent a CLI launch.
 
 
+def supports_answer_fork(command, info):
+    """Probe the optional, often hidden SDK option only on a branch request.
+
+    --help prevents opening a conversation on an older parser. Requiring the
+    *specific* missing-argument diagnostic avoids accepting ignored options.
+    """
+    from .conversation_fork import fork_capability
+    if not fork_capability(info)['available']:
+        return False
+    if cli_option(info.get('help'), '--resume-session-at'):
+        return True
+    # Only reuse the parser check for the same directly launched
+    # executable. A shell wrapper can resolve a different CLI at any time.
+    if len(command) == 1 and Path(command[0]).is_absolute():
+        try:
+            stat = Path(command[0]).stat()
+            return _answer_option_probe(tuple(command), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        except (OSError, subprocess.SubprocessError):
+            return False
+    try:
+        return _probe_answer_parser(command)
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+@lru_cache(maxsize=4)
+def _answer_option_probe(command, *identity):
+    return _probe_answer_parser(command)
+
+
+def _probe_answer_parser(command):
+    result = run_owned([*command, '--help', '--resume-session-at'], capture_output=True,
+                       timeout=8, output_limit=128 * 1024, encoding='utf-8', errors='replace',
+                       creationflags=HIDDEN)
+    return bool(result.returncode and re.search(
+        r"""option ['"]--resume-session-at <[^>\r\n]+>['"] argument missing""",
+        result.stderr or '', re.I))
+
+
 def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, allow_bypass_permissions=False,
-                  fork_session=False, new_session_id=None, runtime_profile='work') -> list[str]:
+                  fork_session=False, new_session_id=None, runtime_profile='work', resume_session_at=None) -> list[str]:
     _validate_runtime_profile(runtime_profile, info, allow_bypass_permissions)
     if type(allow_bypass_permissions) is not bool:
         raise ValueError('Bypass 선택 준비 여부를 확인해 주세요.')
@@ -631,6 +671,8 @@ def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, 
         raise BridgeError('bypass_unavailable', '설치된 CLI에서 Bypass 선택 준비 옵션을 확인하지 못했습니다.', '기존 승인 모드 사용')
     if type(fork_session) is not bool:
         raise ValueError('대화 분기 여부를 확인해 주세요.')
+    if resume_session_at is not None and (not fork_session or runtime_profile != 'work'):
+        raise ValueError('특정 답변은 독립된 새 업무에서만 이어갈 수 있어요.')
     if fork_session:
         from .conversation_fork import fork_capability
         from .session_import import session_uuid
@@ -671,13 +713,15 @@ def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, 
         args.append("--resume=" + str(uuid.UUID(resume)))
     if fork_session:
         args.extend(['--fork-session', '--session-id=' + target_id])
+        if resume_session_at is not None:
+            args.append('--resume-session-at=' + session_uuid(resume_session_at))
     return args
 
 
 class ClaudeSession:
     def __init__(self, command: list[str], info: dict, cwd: Path, emit, resume=None, *, choice_helper=None,
                  allow_bypass_permissions=False, fork_session=False, new_session_id=None, require_resume_identity=False,
-                 runtime_profile='work', require_workspace_identity=False):
+                 runtime_profile='work', require_workspace_identity=False, answer_fork=None):
         if type(allow_bypass_permissions) is not bool:
             raise ValueError('Bypass 선택 준비 여부를 확인해 주세요.')
         self.command, self.info, self.cwd, self.emit = command, info, cwd, emit
@@ -695,9 +739,18 @@ class ClaudeSession:
         # Validate fork IDs/options before retaining state or launching anything.
         # A fork resumes the source only through Claude's native fork flag. Its
         # displayed/reconnect identity must never fall back to the parent ID.
+        self._answer_fork = None
+        if answer_fork is not None:
+            from .conversation_fork import normalize_branch
+            point = normalize_branch(answer_fork)
+            if (not fork_session or point['scope'] != 'answer' or point['status'] != 'pending'
+                    or point['sourceSessionId'] != resume or point['childSessionId'] != new_session_id):
+                raise ValueError('선택한 답변의 분기 정보를 확인하지 못했어요.')
+            self._answer_fork = point
         if fork_session or new_session_id is not None or type(fork_session) is not bool:
             cli_arguments(command, info, resume, allow_bypass_permissions=allow_bypass_permissions,
-                          fork_session=fork_session, new_session_id=new_session_id, runtime_profile=runtime_profile)
+                          fork_session=fork_session, new_session_id=new_session_id, runtime_profile=runtime_profile,
+                          resume_session_at=(self._answer_fork or {}).get('sourceMessageId'))
         self._fork_source = str(uuid.UUID(resume)) if fork_session else None
         self._fork_target = str(uuid.UUID(new_session_id)) if fork_session else None
         self._fork_confirmed = False
@@ -1543,6 +1596,19 @@ class ClaudeSession:
                     raise ValueError("CLI 연결이 종료되었습니다. 다시 연결해 주세요.")
                 return
             self._check_workspace_identity()
+            if self._answer_fork:
+                # Validate on first launch, including after an app restart. Do
+                # not fall through to an unconstrained resume if anything moved.
+                from .conversation_fork import validate_fork_source
+                try:
+                    if not supports_answer_fork(self.command, self.info):
+                        raise ValueError('현재 Claude Code에서 선택한 답변의 분기를 지원하는지 확인하지 못했어요.')
+                    validate_fork_source(self._answer_fork, runtime_context(self.command)['configRoot'], self.cwd)
+                except (ValueError, OSError) as exc:
+                    self.close()
+                    raise BridgeError('answer_fork_changed',
+                        '선택한 답변의 원본 기록이나 Claude 분기 기능을 확인하지 못했어요. 원래 업무에서 다시 분기해 주세요.',
+                        '원래 업무에서 다시 분기') from exc
             env = dict(os.environ)
             # Encoding and a UI presentation signal only; Claude-owned settings stay untouched.
             env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", COMPANY_WORKSPACE_UI="1")
@@ -1559,6 +1625,7 @@ class ClaudeSession:
                 self.process = subprocess.Popen(cli_arguments(self.command, self.info, self._fork_source or self.session_id,
                     allow_bypass_permissions=self.allow_bypass_permissions,
                     fork_session=self._fork_source is not None, new_session_id=self._fork_target,
+                    resume_session_at=(self._answer_fork or {}).get('sourceMessageId'),
                     runtime_profile=self.runtime_profile),
                     cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, creationflags=HIDDEN | (CREATE_SUSPENDED if self._process_job else 0))
@@ -1977,7 +2044,7 @@ class ClaudeSession:
             if text:
                 self.emit("assistant_delta", {"messageId": key[0], "index": index, "text": text})
 
-    def _assistant_text(self, text: str, message_id=None, index=0):
+    def _assistant_text(self, text: str, message_id=None, index=0, native_uuid=None):
         if not isinstance(text, str) or not text:
             return
         if not isinstance(message_id, str) or not 0 < len(message_id) <= 200:
@@ -2015,7 +2082,16 @@ class ClaudeSession:
         # text in result (observed for /context). Only normalize this echo
         # comparison; assistant blocks and displayed text remain byte-exact.
         _remember_evidence(self._result_echoes, _text_fingerprint(text.rstrip()))
-        self.emit("assistant", {"messageId": key[0], "index": key[1], "text": text})
+        frame = {"messageId": key[0], "index": key[1], "text": text}
+        # Only an assistant envelope UUID identifies a native transcript row.
+        # The API message.id, streaming delta and result UUID are different IDs.
+        if native_uuid and self.runtime_profile == 'work':
+            from .session_import import session_uuid
+            try:
+                frame['_nativeUuid'] = session_uuid(native_uuid)
+            except ValueError:
+                pass
+        self.emit("assistant", frame)
 
     @staticmethod
     def _command_details(names, detail):
@@ -2225,7 +2301,7 @@ class ClaudeSession:
                     if not isinstance(block, dict):
                         continue
                     if block.get('type') == 'text' and not data.get('error'):
-                        pending.append(block.get('text'), message.get('id'), index)
+                        pending.append(block.get('text'), message.get('id'), index, data.get('uuid'))
                     elif block.get('type') == 'tool_use' and len(pending.tool_ids) < 512:
                         identifier = block.get('id')
                         if isinstance(identifier, str) and 0 < len(identifier) <= 160:
@@ -2250,7 +2326,7 @@ class ClaudeSession:
                 if background:
                     self._background_assistant(row['text'], run_id, row['messageId'], row['index'])
                 else:
-                    self._assistant_text(row['text'], row['messageId'], row['index'])
+                    self._assistant_text(row['text'], row['messageId'], row['index'], row.get('_nativeUuid'))
             return pending.truncated
         finally:
             pending.close()
@@ -2873,7 +2949,7 @@ class ClaudeSession:
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "text" and not parent:
-                    self._assistant_text(block.get("text", ""), message.get("id"), index)
+                    self._assistant_text(block.get("text", ""), message.get("id"), index, data.get('uuid'))
                 elif block.get("type") == "tool_use":
                     if self.busy and self._turn_submitted is True and not self.stopping and not data.get('isReplay'):
                         self._background_tasks.request(block, getattr(self, '_tool_activity_run_id', None), parent=parent)

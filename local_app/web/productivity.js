@@ -405,7 +405,7 @@ globalThis.WorkspaceProductivityActions = (() => {
       if($("handoff-origin-label"))$("handoff-origin-label").textContent = answer
         ? "선택한 답변까지 가져온 AX 대화 발췌" : recovered
         ? "앱에 남은 기록에서 이어받은 내용" : fromHistory
-        ? "이전 업무의 앱 대화 기록으로 만든 요약" : "이전 업무에서 가져온 요약 (handoff)";
+        ? "이전 업무의 앱 대화 기록으로 만든 요약" : "이전 업무에서 가져온 요약 (Handoff)";
       intro.open = !active.messages?.length;
       $("handoff-source-open").textContent = info.sourceTitle ? `이전 업무 보기 · ${info.sourceTitle}` : "이전 업무 보기";
     }
@@ -414,12 +414,15 @@ globalThis.WorkspaceProductivityActions = (() => {
   function update(checkNotice = true) {
     if($("branch-origin")) {
       $("branch-origin").hidden = !active?.branch || (!!globalThis.WorkspaceCapabilities?.isOpen()||!!globalThis.WorkspaceExtensions?.isOpen?.());
-      $("branch-origin-status").textContent = active?.branch?.status === "pending" ? "첫 요청부터 이전 대화 기록을 이어받아요 (기존 대화 분기)" : "이전 대화 기록을 복사한 업무 (기존 대화 분기)";
+      const pending = active?.branch?.status === "pending";
+      $("branch-origin-status").textContent = active?.branch?.scope === "answer"
+        ? (pending ? "첫 요청부터 선택한 답변까지의 대화를 이어받아요" : "선택한 답변에서 분기한 업무")
+        : (pending ? "첫 요청부터 이전 업무의 마지막 답변까지 이어받아요" : "이전 대화를 그대로 가져온 업무 (Branch)");
       $("branch-source-open").hidden = !sessions.some(row => row.id === active?.branch?.sourceTaskId);
     }
     $("branch-open").hidden = !active || (!!globalThis.WorkspaceCapabilities?.isOpen()||!!globalThis.WorkspaceExtensions?.isOpen?.());
     const busy = pendingContinuations.has(active?.id);
-    $("branch-open").disabled = !(canBranch() || canContinue()) || busy;
+    $("branch-open").disabled = !canOpenBranch();
     if (branch.open) {
       $("handoff-create").disabled = !canContinue() || busy;
       $("branch-create").disabled = !canBranch() || busy;
@@ -671,15 +674,17 @@ globalThis.WorkspaceProductivityActions = (() => {
     $("branch-shared-note").hidden = error;
     if (error) $(id).scrollIntoView({block:"nearest"});
   }
+  function canOpenBranch() {
+    return workView() && (canBranch() || canContinue()) && !pendingContinuations.has(active.id);
+  }
   function openContinuationMenu(summaryOnly = false) {
-    if(globalThis.WorkspaceModes?.isChat())return;
-    if(!(canBranch() || canContinue()) || appClosed || pendingContinuations.has(active.id)) return;
+    if (!canOpenBranch()) return;
     close(); priorFocus = summaryOnly ? meter : document.activeElement; context = active.id; const ticket = ++generation;
     $("branch-source-title").textContent = active.title;
     $("branch-source-path").textContent = active.workspace;
     $("handoff-create").disabled = !canContinue();
     setContinuationStatus();
-    $("branch-title").textContent = summaryOnly ? "새 업무로 이어가기" : "새 업무에 무엇을 가져갈까요?";
+    $("branch-title").textContent = summaryOnly ? "새 업무로 이어가기" : "업무 분기";
     $("continuation-choices").hidden = $("branch-choice").hidden = summaryOnly;
     $("branch-create").disabled = !canBranch();
     showDialog("branch-dialog");
@@ -811,5 +816,5 @@ globalThis.WorkspaceProductivityActions = (() => {
     if (detail.limited) names.push("일부 지침만 표시합니다.");
     return names;
   }
-  return {openChanges, openBranch, canBranch, contextChanged, update, close, closeContextPanel, resetContextNotices, isContinuing, instructionNames};
+  return {openChanges, openBranch, canBranch, canOpenBranch, contextChanged, update, close, closeContextPanel, resetContextNotices, isContinuing, instructionNames};
 })();

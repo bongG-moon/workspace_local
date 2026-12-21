@@ -226,8 +226,18 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal(active.id,'A');assert.equal(active.state,'done');
           assert.equal(active.sessionId,'child-native');assert.equal(active.branch,completed);
           assert.equal(WorkspaceProductivityActions.canBranch(),true);assert.equal($('branch-open').disabled,false);
-          assert.equal($('branch-origin').hidden,false);assert.equal($('branch-origin-status').textContent,'이전 대화 기록을 복사한 업무 (기존 대화 분기)');
+          assert.equal($('branch-origin').hidden,false);assert.equal($('branch-origin-status').textContent,'이전 대화를 그대로 가져온 업무 (Branch)');
           assert.equal($('prompt').value,'next draft');assert.equal(active.messages,messages);
+        """, ("productivity",))
+
+    def test_answer_branch_origin_reports_the_selected_boundary(self):
+        self.run_case(r"""
+          active.branch={scope:'answer',status:'pending',sourceTaskId:'source'};
+          WorkspaceProductivityActions.update();
+          assert.match($('branch-origin-status').textContent,/첫 요청.*선택한 답변/);
+          active.branch.status='active';
+          WorkspaceProductivityActions.update();
+          assert.equal($('branch-origin-status').textContent,'선택한 답변에서 분기한 업무');
         """, ("productivity",))
 
     def test_uploaded_copy_stays_with_original_task_after_switch(self):

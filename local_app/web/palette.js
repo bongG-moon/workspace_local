@@ -18,7 +18,7 @@ globalThis.WorkspacePalette = (() => {
     {id:"skills",label:"스킬과 기능 보기",detail:"업무 절차·실행 기능·MCP 연결·빠른 요청",keywords:"skills tools mcp 도구 연결 서버 명령",glyph:"◇",run:()=>globalThis.WorkspaceCapabilities?.open()},
     {id:"results",label:"이번 결과 보기",detail:"현재 업무에서 만든 결과물",keywords:"results files 파일",glyph:"▤",enabled:hasTask,run:()=>{taskView();setPanel("results");globalThis.WorkspaceLayout?.openInspector();}},
     {id:"changes",label:"파일 변경 비교",detail:"현재 업무의 요청 전후 변경 내용",keywords:"diff changes 비교 수정",glyph:"±",enabled:()=>hasTask()&&typeof globalThis.WorkspaceProductivityActions?.openChanges==="function",run:()=>globalThis.WorkspaceProductivityActions?.openChanges()},
-    {id:"branch",label:"대화 기록 복사하기 (기존 대화 분기)",detail:"이전 질문과 답변을 가져와 새 업무에서 다른 안 시도하기",keywords:"branch fork 대화 분기 만들기",glyph:"⑂",enabled:()=>hasTask()&&typeof globalThis.WorkspaceProductivityActions?.openBranch==="function"&&(globalThis.WorkspaceProductivityActions?.canBranch?.()??true),run:()=>globalThis.WorkspaceProductivityActions?.openBranch()},
+    {id:"branch",label:"업무 분기",detail:"요약으로 분기 (Handoff) 또는 대화 그대로 분기 (Branch)",keywords:"branch fork handoff 대화 분기 만들기 대화 기록 복사하기 기존 대화 분기 이어가기",glyph:"⑂",enabled:()=>hasTask()&&typeof globalThis.WorkspaceProductivityActions?.openBranch==="function"&&(globalThis.WorkspaceProductivityActions?.canOpenBranch?.()??true),run:()=>globalThis.WorkspaceProductivityActions?.openBranch()},
     {id:"model",label:"모델 바꾸기",detail:"현재 연결이 제공하는 모델",keywords:"model Claude 모델",glyph:"◈",enabled:controlsReady,run:()=>control("model")},
     {id:"effort",label:"Effort 바꾸기",detail:"현재 모델의 사고 수준",keywords:"effort 사고 수준",glyph:"◌",enabled:controlsReady,run:()=>control("effort")},
     {id:"permission",label:"승인 모드 바꾸기",detail:"현재 연결의 실행 승인 방식",keywords:"permission mode auto plan 승인",glyph:"✓",enabled:controlsReady,run:()=>control("permission")},
@@ -26,7 +26,8 @@ globalThis.WorkspacePalette = (() => {
     {id:"schedules",label:"전체 예약 보기",detail:"모든 업무의 다음 실행과 대기 상태",keywords:"schedule 일정 스케줄 예약 전체",glyph:"◷",run:()=>globalThis.WorkspaceWorkflow?.openOverview()},
     {id:"import",label:"이전 Claude 대화 불러오기",detail:"기존 CLI 대화에서 이어가기",keywords:"resume import session 이전 세션",glyph:"↶",run:()=>activate("import-open")},
     {id:"settings",label:"설정 열기",detail:"연결·PC 알림·앱 설정",keywords:"settings config",glyph:"⚙",run:()=>activate("settings-open")},
-    {id:"shortcuts",label:"단축키 안내",detail:"보내기·편집·모델·승인 키 찾기",keywords:"shortcuts keyboard 단축키 키보드 Enter Shift Ctrl",glyph:"⌨",run:()=>activate("shortcuts-open")},
+    {id:"commands",label:"명령어 안내",detail:"업무 명령어와 사용법 찾기",keywords:"commands slash /ax-help 명령어",glyph:"/",run:()=>activate("shortcuts-open")},
+    {id:"shortcuts",label:"단축키 안내",detail:"보내기·편집·모델·승인 키 찾기",keywords:"shortcuts keyboard 단축키 키보드 Enter Shift Ctrl",glyph:"⌨",run:()=>openShortcutReference("keys")},
     {id:"help",label:"사용 도움말",detail:"업무 시작과 앱 사용 방법",keywords:"help guide 사용법",glyph:"?",run:()=>activate("help")}
   ];
   function restoreFocus(node){const owner=node?.closest?.("dialog");if(node?.isConnected&&!node.disabled&&(!owner||owner.open))node.focus();}
@@ -62,7 +63,7 @@ globalThis.WorkspacePalette = (() => {
     if(!dialog.open)return;
     const query=normalized(input.value),terms=query.split(/\s+/).filter(Boolean);
     const matches=row=>terms.every(term=>normalized(`${row.label} ${row.detail} ${row.keywords||""}`).includes(term));
-    const available=commands.filter(row=>!globalThis.WorkspaceModes?.isChat()||["new","inbox","tasks","settings","shortcuts","help"].includes(row.id)).map(row=>globalThis.WorkspaceModes?.isChat()&&row.id==="new"?{...row,label:"새 대화 시작",detail:"폴더 선택 없이 질문하기"}:globalThis.WorkspaceModes?.isChat()&&row.id==="tasks"?{...row,label:"전체 대화 보기",detail:"대화 이름으로 찾기"}:row).map(row=>({...row,disabled:!!row.enabled&&!row.enabled(),...(row.enabled?{sessionContext:active?.id}:{}),category:"기능"})).filter(matches);
+    const available=commands.filter(row=>!globalThis.WorkspaceModes?.isChat()||["new","inbox","tasks","settings","commands","shortcuts","help"].includes(row.id)).map(row=>globalThis.WorkspaceModes?.isChat()&&row.id==="new"?{...row,label:"새 대화 시작",detail:"폴더 선택 없이 질문하기"}:globalThis.WorkspaceModes?.isChat()&&row.id==="tasks"?{...row,label:"전체 대화 보기",detail:"대화 이름으로 찾기"}:row).map(row=>({...row,disabled:!!row.enabled&&!row.enabled(),...(row.enabled?{sessionContext:active?.id}:{}),category:"기능"})).filter(matches);
     const metadata=visibleSessions().slice(0,MAX_TASKS),tasks=[];
     for(const task of metadata){
       if(!task||typeof task.id!=="string")continue;

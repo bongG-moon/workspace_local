@@ -1,8 +1,5 @@
-"""Bounded, read-only planning for Claude forks and AX answer handoffs.
-
-Claude owns native latest-session copies via --resume/--fork-session/--session-id.
-An AX entry ID is not a Claude message UUID. A selected-answer handoff therefore
-uses only reviewed AX text and never resumes or rewrites the native session.
+"""Plan native Claude forks without editing a transcript. Selected answers
+require a verified native boundary, or a separately reviewed AX text excerpt.
 """
 from __future__ import annotations
 
@@ -65,16 +62,65 @@ def prepare_answer(parent, entry_id, config_root):
     question = next((i for i, row in enumerate(prefix) if row['role'] == 'user' and row.get('runId') == run), None)
     if question is None or task_handoff.is_command(prefix[question]['text'].strip()):
         raise ValueError('현재 대화에 요청과 답변이 함께 남아 있는 항목을 선택해 주세요.')
-    note = task_handoff.normalize_handoff(dict(
-        sourceTaskId=parent['id'], sourceTitle=parent['title'], sourceEntryId=entry_id,
-        summaryMethod='answer-excerpt', configRoot=config_root,
-        summary=task_handoff.answer_excerpt(current[:len(prefix)], question)))
     # Only the server holds this identity. No transcript or later message text
     # is cached with the confirmation token, returned to the UI or sent to AI.
     snapshot = (parent.get('sessionId'), parent.get('lastRunId'), parent['title'], config_root,
                 identity(parent['workspace']), recovery_handoff._message_digest(messages),
                 recovery_handoff._ordinary_controls(parent), bool(parent.get('_inheritPermissionMode')))
-    return note, snapshot
+    # Immutable text strings are shared for this read only. The confirmation
+    # cache retains the small signature and boundary, never these message rows.
+    return [dict(row) for row in messages[start:]], question, len(prefix), snapshot
+
+
+def plan_answer(command, info, config, source, workspace, rows, entry_id, *, recovered=False,
+                prompt_digests=None):
+    """Read the active chain outside the app lock. No prompt or AI request."""
+    from .answer_boundary import resolve_answer
+    from .bridge import supports_answer_fork
+    if recovered:
+        return None, '폴더를 다시 연결한 업무는 이전 위치의 대화 기록을 복제하지 않아요.'
+    if fork_capability(info)['available']:
+        try:
+            point = resolve_answer(SessionImporter(_root(config)), source, workspace, rows, entry_id,
+                                   with_fingerprint=True, prompt_digests=prompt_digests)
+        except (OSError, ValueError):
+            return None, '원래 Claude 기록에서 선택한 답변의 위치를 정확히 확인하지 못했어요.'
+        if supports_answer_fork(command, info):
+            return point, ''
+    return None, '이 Claude Code에서 특정 답변까지 분기하는 기능을 확인하지 못했어요.'
+
+
+def answer_seed(parent, entry_id, config, point, prefix, question, prompt_digests):
+    """The two confirmation paths are disjoint. A native fork has no handoff."""
+    if point is None:
+        from . import task_handoff
+        note = task_handoff.normalize_handoff(dict(
+            sourceTaskId=parent['id'], sourceTitle=parent['title'], sourceEntryId=entry_id,
+            summaryMethod='answer-excerpt', configRoot=config,
+            summary=task_handoff.answer_excerpt(prefix, question)))
+        return {'handoff': note}
+    native_id, fingerprint = point
+    branch = normalize_branch(dict(scope='answer', sourceTaskId=parent['id'],
+        sourceSessionId=parent['sessionId'], sourceTitle=parent['title'], sourceEntryId=entry_id,
+        sourceMessageId=native_id, sourceFingerprint=fingerprint, childSessionId=str(uuid.uuid4()),
+        configRoot=config, status='pending', createdAt=time.time()))
+    # This is the bounded UI mirror only. Don't copy the original task's
+    # attachment access, approval receipts, bookmarks, queues or run identities.
+    mirror = []
+    for row in prefix:
+        message = dict(role=row['role'], text=row['text'], entryId=uuid.uuid4().hex)
+        digest = prompt_digests.get(row.get('entryId'))
+        if digest:
+            message['_handoffPromptDigest'] = digest
+        mirror.append(message)
+    return {'branch': branch, 'importedConfigRoot': config, 'messages': mirror}
+
+
+def public_branch(branch):
+    if branch and branch.get('scope') == 'answer':
+        return {key: branch[key] for key in ('sourceTaskId', 'sourceTitle', 'scope', 'status',
+                'sourceEntryId', 'number', 'createdAt') if key in branch}
+    return dict(branch) if branch else None
 
 
 def _root(value):
@@ -88,7 +134,7 @@ def _same_path(left, right):
 
 def normalize_branch(value):
     """A strict history-safe projection; corrupt metadata must never resume a parent."""
-    if not isinstance(value, dict) or value.get('scope') != 'latest' or value.get('status') not in {'pending', 'active'}:
+    if not isinstance(value, dict) or value.get('scope') not in ('latest', 'answer') or value.get('status') not in {'pending', 'active'}:
         raise ConversationForkError('invalid_branch', '대화 분기 정보를 확인하지 못했습니다. 원본 업무에서 다시 분기해 주세요.')
     result = {key: session_uuid(value.get(key)) for key in ('sourceTaskId', 'sourceSessionId', 'childSessionId')}
     if result['sourceSessionId'] == result['childSessionId']:
@@ -103,7 +149,14 @@ def normalize_branch(value):
     title, stamp = value.get('sourceTitle'), value.get('createdAt')
     if not isinstance(title, str) or len(title) > 200 or type(stamp) not in (int, float) or not math.isfinite(stamp):
         raise ConversationForkError('invalid_branch', '대화 분기의 이름과 시각을 확인하지 못했습니다.')
-    result.update(scope='latest', status=value['status'], sourceFingerprint=fingerprint,
+    if value['scope'] == 'answer':
+        entry = value.get('sourceEntryId')
+        if not isinstance(entry, str) or not re.fullmatch('[0-9a-f]{32}', entry):
+            raise ConversationForkError('invalid_branch', '분기할 원본 답변을 확인하지 못했어요.')
+        result.update(sourceEntryId=entry, sourceMessageId=session_uuid(value.get('sourceMessageId')))
+    elif 'sourceMessageId' in value or 'sourceEntryId' in value:
+        raise ConversationForkError('invalid_branch', '분기할 답변의 범위를 확인하지 못했어요.')
+    result.update(scope=value['scope'], status=value['status'], sourceFingerprint=fingerprint,
                   configRoot=config, sourceTitle=title, createdAt=stamp)
     number = value.get('number')
     if type(number) is int and 0 < number <= 9007199254740991:
@@ -225,6 +278,12 @@ def validate_fork_source(branch, config_root, workspace):
     if not _same_path(root, branch['configRoot']):
         raise ConversationForkError('config_changed', '이 대화를 분기한 Claude 설정 위치가 현재 연결과 다릅니다.')
     reader = SessionImporter(root)
+    if branch['scope'] == 'answer':
+        from .answer_boundary import verify_boundary
+        fingerprint = verify_boundary(reader, branch['sourceSessionId'], workspace, branch['sourceMessageId'])
+        if fingerprint != branch['sourceFingerprint']:
+            raise ConversationForkError('source_changed', '분기 지점까지의 기록이 변경됐어요. 원래 업무에서 다시 분기해 주세요.')
+        return branch
     if _source_fingerprint(reader, branch['sourceSessionId']) != branch['sourceFingerprint']:
         raise ConversationForkError('source_changed', '분기를 만든 뒤 원본 대화가 변경됐습니다. 원본 업무에서 새 분기를 만들어 주세요.')
     record = reader.load(branch['sourceSessionId'])
@@ -259,10 +318,16 @@ def branch_connection(item, info, config_root):
     if child is not None:
         if not child['workspaceAvailable'] or not _same_path(child['workspace'], item['workspace']):
             raise ConversationForkError('workspace_changed', '분기 대화의 원래 업무 폴더를 확인해 주세요.')
-        return {'resume': branch['childSessionId']}
+        return {'resume': branch['childSessionId'],
+                **({'require_resume_identity': True} if branch['scope'] == 'answer' else {})}
     if branch['status'] == 'active':
         raise ConversationForkError('child_missing', '분기된 Claude 기록을 찾지 못했습니다. 원본 대화로 대신 연결하지 않습니다.')
     if not fork_capability(info)['available']:
         raise ConversationForkError('fork_unavailable', fork_capability(info)['reason'])
-    validate_fork_source(branch, root, item['workspace'])
-    return {'resume': branch['sourceSessionId'], 'fork_session': True, 'new_session_id': branch['childSessionId']}
+    options = {'resume': branch['sourceSessionId'], 'fork_session': True, 'new_session_id': branch['childSessionId']}
+    if branch['scope'] == 'answer':
+        # The bridge verifies the prefix at launch, outside the global app lock.
+        options['answer_fork'] = branch
+    else:
+        validate_fork_source(branch, root, item['workspace'])
+    return options

@@ -150,6 +150,27 @@ class SessionTooltipFrontendTests(unittest.TestCase):
           handlers.pointerover(move);flushTimers();assert.equal(tip.dataset.kind,'title');
         """)
 
+    def test_answer_branch_hint_shares_bookmark_surface_and_preserves_focus(self):
+        self.run_case("""
+          const branch=el('button',null,'answer-branch-action');branch.tooltipOwner=branch;
+          const hover={...move,target:branch};
+          handlers.pointerover({...hover,buttons:1});flushTimers();assert.equal(tip.hidden,true);
+          handlers.pointerover(hover);assert.equal(tip.hidden,true);flushTimers();
+          assert.equal(tip.dataset.kind,'branch');
+          assert.equal(tip.children[0].textContent,'여기서 분기 (/branch)');
+          assert.match(tip.children[1].textContent,/이 답변까지.*이어받아/);
+          assert.match(tip.children[1].textContent,/같은 폴더/);
+          assert.match(tip.children[1].textContent,/이후 대화는 제외/);
+          assert.equal(branch.getAttribute('aria-describedby'),'session-tooltip');
+          handlers.keydown({key:'Escape'});assert.equal(tip.hidden,true);
+          assert.equal(branch.getAttribute('aria-describedby'),null);
+          handlers.pointerout({...hover,relatedTarget:null});
+          handlers.focusin(hover);flushTimers();assert.equal(tip.hidden,false);
+          handlers.focusout(hover);assert.equal(tip.hidden,true);
+          branch.setAttribute('aria-busy','true');
+          handlers.pointerover(hover);flushTimers();assert.equal(tip.hidden,true);
+        """)
+
     def test_bookmark_hint_respects_drag_escape_and_screen_edges(self):
         self.run_case("""
           const mark=el('button',null,'answer-bookmark');mark.tooltipOwner=mark;

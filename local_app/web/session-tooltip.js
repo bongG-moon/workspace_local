@@ -13,7 +13,7 @@ globalThis.WorkspaceSessionTooltip = (() => {
   let nativeOwner = null, nativeTitle = "";
   const field = (value, limit) => typeof value === "string" ? value.slice(0, limit) : "";
   const closeSelector = 'dialog button[aria-label$="닫기"]';
-  const selector = closeSelector + ', ' + '#sessions .session-title-button[data-session-tooltip], #conversation .answer-bookmark, [data-chart-hint], [title]:not(iframe,option)';
+  const selector = closeSelector + ', ' + '#sessions .session-title-button[data-session-tooltip], #conversation .answer-bookmark, #conversation .answer-branch-action, [data-chart-hint], [title]:not(iframe,option)';
   const target = event => event.target?.closest?.(selector);
 
   function described(button, enabled) {
@@ -115,13 +115,17 @@ globalThis.WorkspaceSessionTooltip = (() => {
     if (button.id === "attach")
       return {icon:"attach", title:"자료 추가", description:"파일을 선택하거나 입력창에 이미지를 붙여넣으세요.", shortcut:"Ctrl+V"};
     if (button.id === "branch-open")
-      return {icon:"branch", title:"이어가기", description:text};
+      return {icon:"branch", title:"업무 분기", description:text};
     const [title, ...lines] = text.split(/\r?\n/);
     return {title, description:lines.join("\n")};
   }
 
   function content(button, type) {
     if (type === "bookmark") return bookmarkHint(button);
+    if (type === "branch") return button.getAttribute("aria-busy") === "true" ? null : {
+      icon:"branch", title:"여기서 분기 (/branch)",
+      description:"이 답변까지의 대화를 이어받아 같은 폴더에서\n새 업무를 시작해요. 이후 대화는 제외해요."
+    };
     if (type === "control") return controlHint(button);
     if (type === "chart" || type === "close") return {title:button.getAttribute("aria-label")};
     const data = metadata.get(button);
@@ -182,6 +186,7 @@ globalThis.WorkspaceSessionTooltip = (() => {
     let type = "control";
     if (metadata.has(button)) type = event.target.closest(".session-background-badge") ? "background" : "title";
     else if (button.classList.contains("answer-bookmark")) type = "bookmark";
+    else if (button.classList.contains("answer-branch-action")) type = "branch";
     else if (button.dataset.chartHint !== undefined) type = "chart";
     else if (!button.getAttribute("title") && button.matches?.(closeSelector)) type = "close";
     if (button === dismissed || (owner === button && kind === type)) return;

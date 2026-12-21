@@ -81,7 +81,8 @@
   color: var(--tooltip-accent);
 }
 .session-tooltip-status { color: var(--background-task-ink, var(--tooltip-accent)); }
-.workspace-session-tooltip[data-kind=bookmark] { max-width: min(288px, calc(100vw - 24px)); }
+.workspace-session-tooltip[data-kind=bookmark],
+.workspace-session-tooltip[data-kind=branch] { max-width: min(288px, calc(100vw - 24px)); }
 .workspace-session-tooltip[data-compact=true] {
   max-width: min(280px, calc(100vw - 24px));
   padding: 6px 10px;

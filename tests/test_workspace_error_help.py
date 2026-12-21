@@ -319,6 +319,38 @@ class WorkspaceErrorHelpTests(unittest.TestCase):
           assert.match($('error-help-note').textContent,/자동으로 다시 실행하지 않습니다/);
         })()''')
 
+    def test_error_help_links_open_the_matching_bundled_guide_without_sending_user_data(self):
+        guide=(ROOT/'docs/WORKSPACE_USER_GUIDE.html').read_text(encoding='utf-8')
+        for section in ('powershell-recovery','claude-error-help'):
+            self.assertEqual(guide.count(f'id="{section}"'),1)
+        self.run_case(r'''(()=>{active={id:'private-id'};appClosed=false;
+          const calls=[];
+          WorkspaceErrorHelp.bindShell({context:()=>({}),api:()=>calls.push('api'),openSettings:()=>calls.push('settings')});
+          for(const [code,details,recovery] of [
+            ['launch_command_not_found',{},true],['launch_cli_initialize',{},true],
+            ['cli_authentication',{},true],['authentication_failed',{authAmbiguous:true},true],
+            ['model_permission',{},true],['model_not_found',{},true],['resume_session_not_found',{},true],
+            ['cli_turn_incomplete',{},false],['model_rejected',{},false]
+          ]){
+            error('PRIVATE',null,code,{...details,token:'PRIVATE'});$('error-help-open').onclick();
+            const link=$('error-help-note').children.at(-1);
+            assert.equal(link.tagName,'A');
+            assert.equal(link.href,recovery?'/manual/guide#powershell-recovery':'/manual/guide#claude-error-help');
+            assert.equal(link.target,'_blank');assert.equal(link.rel,'noopener noreferrer');
+            assert.match(link.textContent,recovery?/PowerShell.*화면 멈춤/:/오류별/);
+            assert.equal(link.querySelector('use').getAttribute('href'),'#i-book-open');
+            const actions=$('error-help-actions').children.map(n=>n.textContent).join(' ');
+            if(code==='launch_command_not_found')assert.match(actions,/claude\.ps1.*실행 정책을 바꾸지.*claude\.cmd/);
+            if(code==='cli_authentication')assert.match(actions,/같은 모델.*사용량/);
+            if(details.authAmbiguous){
+              assert.match(actions,/실행 환경 자동 확인/);
+              assert.match($('error-launch-summary').textContent,/거절 사유.*인증 문제인지 확인되지 않음/);
+            }else assert.doesNotMatch($('error-launch-summary').textContent,/거절 사유/);
+            $('error-help-done').onclick();
+          }
+          assert.deepEqual(calls,[]);
+        })()''')
+
     def test_model_help_explains_the_available_settings_editor_and_restart(self):
         self.run_case(r'''(()=>{
           const steps=()=>Array.from($('error-help-actions').children, li=>li.textContent);
