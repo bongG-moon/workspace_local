@@ -95,6 +95,8 @@ expected.update({'local_app/native_window.py','deploy/Workspace.Desktop.cs','dep
 expected.add('docs/WORKSPACE_0.20.0_NOTIFICATIONS.md')
 expected.add('local_app/update_source.py')
 expected.update({'local_app/context_usage.py', 'local_app/context_report.py', 'local_app/task_handoff.py'})
+expected.update({'local_app/side_question.py', 'local_app/web/chat-tools.js', 'local_app/web/chat-tools.css',
+                 'local_app/web/answer-branch.js', 'local_app/web/answer-branch.css'})
 expected.update({'local_app/release_history.py', 'local_app/web/release-history.js',
                  'local_app/web/release-history.css', 'deploy/workspace-release-notes.json'})
 expected.update({'local_app/execution_mode.py', 'local_app/web/execution-mode.js'})

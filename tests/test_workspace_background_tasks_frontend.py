@@ -31,6 +31,69 @@ class BackgroundTasksFrontendTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_overview_counts_instances_preserves_badges_and_stops_only_selected_task(self):
+        self.run_case("""(async()=>{
+          const tasks=WorkspaceBackgroundTasks,callLog=[],token="a".repeat(64);
+          const task=(id,runId)=>({id,runId,state:"running",connectionGeneration:"gen",stopToken:token,startedAt:1});
+          const item={id:"s1",title:"one",state:"approval",backgroundTasks:[task("t1","r1"),task("t2","r2")],backgroundTasksRevision:1};
+          const other={id:"s2",title:"two",backgroundTasks:[{...task("t1","r3"),stopToken:undefined}]};
+          const old={id:"old",backgroundTasks:[{...task("t3","r4"),state:"unknown"}]};
+          const receipt={id:"f".repeat(64),seen:false};
+          sessions=[item,other,old,{id:"s4",kind:"chat",backgroundTasks:[task("unexpected","r5")]}];
+          active=other;$("prompt").value="임시 작성 내용";
+          const label=el("div"),add=$("task-group-create");label.append(add);add.parentElement=label;
+          showDialog=id=>document.body.children.find(node=>node.id===id).showModal();
+          renderSessions=()=>tasks.refreshOverview();
+          api=async(path,body)=>{
+            callLog.push({path,body});
+            return {id:"s1",backgroundTasksRevision:2,backgroundTasks:[{...item.backgroundTasks[0],stopStatus:"pending"},item.backgroundTasks[1]]};
+          };
+          tasks.refreshOverview();
+          const launch=label.firstChild;assert.match(launch.title,/백그라운드 작업/);assert.ok(launch.querySelector("svg"));
+          assert.equal(launch.children[1].textContent,"3");
+          launch.onclick();
+          const dialog=document.body.children.find(node=>node.id==="background-overview"),list=dialog.children[2];
+          assert.equal(list.children.length,4);assert.equal(callLog.length,0);
+          const stop=list.children[0].querySelector(".bg-stop");
+          assert.equal(list.children[2].querySelector(".bg-stop").hidden,true);
+          assert.equal(list.children[3].querySelector(".bg-state").textContent,"상태 확인 필요");
+          confirmAction=async()=>false;await stop.onclick();assert.equal(callLog.length,0);
+          confirmAction=async()=>true;await stop.onclick();
+          assert.equal(callLog.length,1);
+          assert.equal(callLog[0].path,"/api/session/background-stop");
+          assert.equal(callLog[0].body.taskId,"t1");assert.equal(callLog[0].body.id,"s1");
+          assert.equal(callLog[0].body.connectionGeneration,"gen");assert.equal(callLog[0].body.stopToken,token);
+          assert.equal(launch.children[1].textContent,"3");assert.match(list.children[0].querySelector(".bg-state").textContent,/중지 요청 중/);
+          tasks.applySession({id:"s1",backgroundTasksRevision:3,backgroundTasks:[{...item.backgroundTasks[0],state:"cancelled",completionReceipt:receipt},item.backgroundTasks[1]]});
+          assert.equal(launch.children[1].textContent,"2");assert.equal(list.children[0].dataset.state,"cancelled");
+          assert.equal(tasks.unread(item).length,1);assert.equal(callLog.length,1);
+          assert.equal(active,other);assert.equal(item.state,"approval");assert.equal($("prompt").value,"임시 작성 내용");
+          dialog.close();launch.onclick();assert.equal(dialog.children[2].children.length,3);
+          currentMode="chat";tasks.refreshOverview();assert.equal(launch.hidden,true);
+        })()""")
+
+    def test_overview_rechecks_stop_confirmation_and_jumps_to_exact_user_request(self):
+        self.run_case("""(async()=>{
+          const tasks=WorkspaceBackgroundTasks,row={id:"t",runId:"older",state:"running",connectionGeneration:"gen",stopToken:"a".repeat(64)};
+          const item={id:"work",backgroundTasks:[row],state:"running"};
+          sessions=[item];active=item;
+          let requests=0;
+          api=async()=>{requests++;};selectSession=async()=>{throw Error("should not switch")};
+          showDialog=id=>document.body.children.find(node=>node.id===id).showModal();
+          document.querySelector=()=>null;requestAnimationFrame=fn=>fn();renderSessions=()=>tasks.refreshOverview();
+          const user=el("article",null,"message user"),later=el("article",null,"message user"),answer=el("article",null,"message assistant");
+          user.dataset.runId=answer.dataset.runId="older";later.dataset.runId="later";
+          $("conversation").append(user,answer,later);
+          tasks.openOverview();
+          const dialog=document.body.children.find(node=>node.id==="background-overview"),actions=dialog.children[2].firstChild.querySelector(".bg-actions");
+          confirmAction=async()=>{tasks.applySession({id:"work",backgroundTasks:[{...row,state:"completed"}],backgroundTasksRevision:2});return true;};
+          await actions.querySelector(".bg-stop").onclick();
+          assert.equal(requests,0);
+          await actions.querySelector(".bg-jump").onclick();assert.equal(dialog.open,false);
+          assert.equal(document.activeElement,user);assert.equal(user.scrolledIntoView,true);
+          assert.equal(later.scrolledIntoView,undefined);assert.equal(answer.scrolledIntoView,undefined);
+        })()""")
+
     def test_only_explicit_running_receipts_count(self):
         self.run_case("""
           const item={messages:[{text:'완료되면 정리해드릴게요'}],state:'running'};

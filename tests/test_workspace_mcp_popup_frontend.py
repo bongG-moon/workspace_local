@@ -135,11 +135,17 @@ class McpPopupFrontendTests(unittest.TestCase):
 
     def test_server_states_and_unknown_values_are_presented_as_text(self):
         self.run_case(r'''(async()=>{
-          const states=['connected','pending','failed','disabled','needs-auth','needs_auth','not-known'];
+          const states=['connected','pending','failed','disabled','needs-auth','needs_auth','not-known','constructor'];
           inventory=mcpCatalog({rows:states.map((status,index)=>({name:'server-'+index,status})),tools:[]});
           await WorkspaceCustomizations.open('mcp');
-          const expected=['연결됨','연결 중','연결 실패','사용 안 함','인증 필요','인증 필요','상태 미확인'];
+          const expected=['연결됨','연결 중','연결 실패','사용 안 함','인증 필요','인증 필요','상태 미확인','상태 미확인'];
           expected.forEach((label,index)=>assert.ok(flatText(cards()[index]).includes(label)));
+          cards().forEach((card,i)=>assert.equal(flatText(card).includes('Claude Code 터미널을 열고 /mcp'),i===4||i===5));
+          for(const state of ['last-seen','demo']) {
+            inventory={...mcpCatalog({state:state==='demo'?'live':state,rows:[{name:'test',status:'needs-auth'}]}),status:state};
+            await $('customizations-refresh').onclick();
+            assert.doesNotMatch(flatText(cards()[0]),/Claude Code 터미널/);
+          }
           inventory=mcpCatalog({rows:[{name:'<img src=x onerror=alert(1)>',status:'connected'}]});
           await $('customizations-refresh').onclick();
           assert.match(flatText(cards()[0]),/<img src=x onerror=alert\(1\)>/);

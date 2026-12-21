@@ -1,5 +1,6 @@
 """Model ACL failures are recoverable without replaying a business request."""
 import json
+from io import BytesIO
 from pathlib import Path
 import threading
 import unittest
@@ -35,15 +36,29 @@ class ModelErrorTests(unittest.TestCase):
     def test_explicit_model_diagnostics_only_and_bounded(self):
         for text in (DENIAL, 'You do not have access to model Fixture-Big-Latest',
                      'You do not have permission to use this model',
+                     'Failed to authenticate. API Error: 403 This API key does not have access to the model',
+                     "Your token doesn't have permission to use the requested model",
+                     'Your team lacks access to this model',
+                     'The API key cannot access the model',
+                     'Access to model fixture was denied',
+                     'This API key is not authorized to invoke the selected model',
+                     'Model Fixture-Big-Latest is not available for your API key',
+                     'Model Fixture-Big-Latest is not enabled for this team',
+                     '이 API 키는 해당 모델을 사용할 권한이 없습니다.',
+                     'model_access_denied', 'model_not_allowed', 'model_permission_denied',
                      'Model Fixture-Big-Latest: permission denied',
                      'model: Fixture-Big-Latest is not permitted'):
             with self.subTest(text=text):
                 self.assertEqual('model_permission', model_error_code(text))
         for text in ('Model Fixture-Unknown not found', 'unknown model Fixture-Unknown',
+                     'Issue with the selected model (Fixture). It may not exist or you may not have access to it.',
                      'Unsupported model: foo', 'model_not_found'):
             with self.subTest(text=text):
                 self.assertEqual('model_not_found', model_error_code(text))
         for text in ('permission denied for requested file model.py', '403 Forbidden',
+                     'You do not have access to model.py', 'Invalid x-api-key', 'Invalid API key',
+                     '403 invalid API key for the selected model', 'API key is not allowed to use files',
+                     'No access to this tool. Please select a model.',
                      'authentication_failed', 'unknown request set_model',
                      'no permission to read this file', 'x' * 8192 + DENIAL):
             with self.subTest(text=text[:80]):
@@ -70,6 +85,98 @@ class ModelErrorTests(unittest.TestCase):
         self.terminal(session, result='authentication_failed', errors=[DENIAL])
         self.assertFalse(session.closed)
         self.assertEqual('model_permission', events[-1][1]['code'])
+
+    def test_coarse_auth_waits_for_specific_result_without_leaking_provider_details(self):
+        denial = 'The token does not have access to the model. PRIVATE'
+        for terminal in ({'result': denial}, {'errors': [denial]},
+                         {'error': {'error': {'message': denial}}},
+                         {'errors': [{'code': 'model_access_denied', 'message': 'PRIVATE'}]}):
+            with self.subTest(terminal=terminal):
+                session, events = self.session()
+                session._begin_tool_activity_turn()
+                self.assistant(session, 'Failed to authenticate. API Error: 403 PRIVATE')
+                self.assertFalse(session.closed)
+                self.assertTrue(session.busy)
+                self.terminal(session, **terminal)
+                self.assertIsNone(session._pending_auth)
+                self.assertEqual(['model_permission'], [d['code'] for k, d in events if k == 'error'])
+                self.assertFalse(session.closed)
+                self.assertFalse(session.busy)
+                self.assertNotIn('PRIVATE', json.dumps([events, session.last_result]))
+
+    def test_generic_auth_prefix_cannot_replace_model_denial_in_this_turn(self):
+        session, events = self.session()
+        self.assistant(session)
+        self.assistant(session, 'Failed to authenticate. API Error: 403')
+        self.terminal(session, result='Failed to authenticate. API Error: 403')
+        self.assertFalse(session.closed)
+        self.assertEqual(['model_permission'], [d['code'] for k, d in events if k == 'error'])
+
+    def test_explicit_model_denial_survives_eof_before_first_init_or_result(self):
+        session, events = self.session()
+        session.session_id = None
+        session.process = Mock(stdout=BytesIO(), poll=Mock(return_value=1))
+        self.assistant(session, session_id=str(uuid.uuid4()))
+        session._read()
+        self.assertTrue(session.closed)
+        self.assertEqual(['model_permission'], [d['code'] for k, d in events if k == 'error'])
+        self.assertIsNone(session.resume_id)
+        self.assertNotIn('SECRET', json.dumps(events))
+
+    def test_coarse_auth_with_no_result_has_bounded_safe_failure(self):
+        session, events = self.session()
+        with patch('local_app.bridge.threading.Timer') as timer:
+            self.assistant(session, 'API Error: 403 PRIVATE')
+            delay, expire = timer.call_args.args
+            self.assertLessEqual(delay, 5)
+            timer.return_value.start.assert_called_once()
+            expire()
+        self.assertTrue(session.closed)
+        self.assertEqual(['cli_authentication'], [d['code'] for k, d in events if k == 'error'])
+        self.assertIn('허용된 모델', events[-1][1]['message'])
+        self.assertIs(events[-1][1]['diagnostic']['authAmbiguous'], True)
+        self.assertNotIn('PRIVATE', json.dumps(events))
+
+    def test_ambiguous_auth_diagnostic_is_consistent_across_startup_control_and_terminal(self):
+        session, events = self.session()
+        error = session._connection_refusal('authentication_failed PRIVATE')
+        self.assertIs(error.event()['diagnostic']['authAmbiguous'], True)
+        self.terminal(session, result='Failed to authenticate PRIVATE')
+        self.assertIs(events[-1][1]['diagnostic']['authAmbiguous'], True)
+        self.assertNotIn('PRIVATE', json.dumps(events))
+        session, _ = self.session()
+        with self.assertRaises(BridgeError) as caught:
+            session._raise_control_auth_error('authentication_failed PRIVATE')
+        self.assertEqual('authentication_failed', caught.exception.code)
+        self.assertIs(caught.exception.event()['diagnostic']['authAmbiguous'], True)
+
+    def test_coarse_auth_does_not_retire_successful_fallback_or_next_turn(self):
+        session, events = self.session()
+        self.assistant(session, 'Failed to authenticate')
+        timer = session._pending_auth
+        session.handle({'type': 'system', 'subtype': 'model_fallback',
+            'session_id': session.session_id, 'original_model': 'Fixture-Big-Latest',
+            'fallback_model': 'Fixture-Small-Latest', 'trigger': 'permission_denied'})
+        self.assertIsNone(session._pending_auth)
+        self.terminal(session, is_error=False, result='response from fallback')
+        with patch('local_app.bridge.threading.Thread'):
+            session.send('next user question')
+        timer.function()
+        self.assertFalse(session.closed)
+        self.assertFalse(any(k == 'error' for k, _ in events))
+
+    def test_invalid_key_or_undifferentiated_403_does_not_claim_model_denial(self):
+        for diagnostic, code in [('Invalid x-api-key', 'cli_authentication'),
+                                 ('API key has expired', 'cli_authentication'),
+                                 ('API Error: 403 Forbidden', 'task_failed')]:
+            with self.subTest(diagnostic=diagnostic):
+                session, events = self.session()
+                session._begin_tool_activity_turn()
+                self.terminal(session, result=diagnostic + ' PRIVATE')
+                self.assertEqual([code], [d['code'] for k, d in events if k == 'error'])
+                self.assertEqual(code == 'cli_authentication', session.closed)
+                self.assertNotIn('authAmbiguous', events[-1][1].get('diagnostic', {}))
+                self.assertNotIn('PRIVATE', json.dumps([events, session.last_result]))
 
     def test_native_success_subtype_with_error_flag_is_still_a_model_failure(self):
         # Claude 2.1.306 calls this result subtype "success" even when the

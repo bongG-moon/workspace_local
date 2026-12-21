@@ -52,7 +52,7 @@ class ManualRoutingTests(unittest.TestCase):
         guide = GuideLinks()
         guide.feed((ROOT / 'docs/WORKSPACE_USER_GUIDE.html').read_text(encoding='utf-8'))
         help_sections = {v['href'].partition('#')[2] for dialog, v in parser.links if dialog == 'help-dialog'}
-        for anchor in ('saved-work', 'input-compatibility', 'claude-settings-commands', 'background'):
+        for anchor in ('saved-work', 'input-compatibility', 'claude-settings-commands', 'background', 'powershell-recovery'):
             self.assertIn(anchor, help_sections)
             self.assertIn(anchor, guide.anchors)
         self.assertIn('guide-nav', guide.anchors)

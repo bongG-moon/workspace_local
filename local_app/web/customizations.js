@@ -62,8 +62,11 @@ globalThis.WorkspaceCustomizations = (() => {
       const card=el("article", null, "customization-row customization-mcp-row"), text=el("div");
       text.append(el("strong",row.name));
       if(row.description)text.append(el("p",row.description,"composer-note"));
-      const status=mcpStates[row.status] || mcpStates.unknown;
+      const status=Object.hasOwn(mcpStates,row.status) ? mcpStates[row.status] : mcpStates.unknown;
       text.append(el("small",data.runtime?.state === "live" ? status : `마지막 확인: ${status}`));
+      if(data.runtime?.state === "live" && data.status !== "demo" && ["needs-auth","needs_auth"].includes(row.status)) {
+        text.append(el("p","같은 업무 폴더에서 Claude Code 터미널을 열고 /mcp로 인증을 마친 뒤 ‘연결 목록 확인’을 눌러 주세요.","composer-note"));
+      }
       const supplied=(tools?.items||[]).filter(tool=>tool.kind === "mcp" && tool.server === row.name);
       if(!tools?.reported)text.append(el("small","제공 도구 목록은 아직 확인하지 못했어요."));
       else {

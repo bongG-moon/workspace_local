@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-if(!$OutputFile){$OutputFile=Join-Path $repo 'build\AX-Workspace-Freeze-Check-054.exe'}
+if(!$OutputFile){$OutputFile=Join-Path $repo 'build\AX-Workspace-Freeze-Check-055.exe'}
 $AppFile=(Resolve-Path -LiteralPath $AppFile).Path
 $OutputFile=[IO.Path]::GetFullPath($OutputFile)
 if(Test-Path -LiteralPath $OutputFile){throw 'Choose a new output file.'}
@@ -17,8 +17,8 @@ function Get-FreezePayloadHash([string]$File) {
     finally {$sha.Dispose();$stream.Dispose()}
 }
 $digest=Get-FreezePayloadHash $AppFile
-if($digest -ne $ExpectedSha256 -or [Diagnostics.FileVersionInfo]::GetVersionInfo($AppFile).FileVersion -ne '0.23.54.0'){
-    throw 'Expected the verified 0.23.54 standalone executable, not the setup file.'
+if($digest -ne $ExpectedSha256 -or [Diagnostics.FileVersionInfo]::GetVersionInfo($AppFile).FileVersion -ne '0.23.55.0'){
+    throw 'Expected the verified 0.23.55 standalone executable, not the setup file.'
 }
 # Read the exact embedded release inventory without running the app.
 # Mirror the startup digest from local_app/build_identity.py.
@@ -62,7 +62,7 @@ $fw=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319'
 $inputs=@('Program.cs','LocalApp.cs','Recovery.cs','Report.cs','HistoryCheck.cs','WindowCheck.cs','Trials.cs','TrialInput.cs','DialogCheck.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
 [IO.File]::WriteAllLines($reference,[string[]]$code,[Text.Encoding]::UTF8)
 try {
-    & "$fw\csc.exe" /nologo /langversion:5 /codepage:65001 /target:winexe /platform:x64 /optimize+ /warnaserror+ "/out:$OutputFile" "/win32icon:$repo\local_app\web\app-icon.ico" "/win32manifest:$PSScriptRoot\app.manifest" /r:System.Web.Extensions.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$fw\WPF\UIAutomationClient.dll" "/r:$fw\WPF\UIAutomationTypes.dll" "/r:$fw\WPF\WindowsBase.dll" "/resource:$AppFile,AX-Workspace-0.23.54.exe" $reference @inputs
+    & "$fw\csc.exe" /nologo /langversion:5 /codepage:65001 /target:winexe /platform:x64 /optimize+ /warnaserror+ "/out:$OutputFile" "/win32icon:$repo\local_app\web\app-icon.ico" "/win32manifest:$PSScriptRoot\app.manifest" /r:System.Web.Extensions.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$fw\WPF\UIAutomationClient.dll" "/r:$fw\WPF\UIAutomationTypes.dll" "/r:$fw\WPF\WindowsBase.dll" "/resource:$AppFile,AX-Workspace-0.23.55.exe" $reference @inputs
     if($LASTEXITCODE -ne 0){throw 'C# build failed'}
 } finally {Remove-Item -LiteralPath $reference -Force}
 [pscustomobject]@{Algorithm='SHA256';Path=$OutputFile;Hash=(Get-FreezePayloadHash $OutputFile);BuildIdentity=$identity}

@@ -105,9 +105,9 @@ for(const [from,to] of [
   assert.ok(first>=0&&last>first,'Cannot locate shipped helper: '+from);
   vm.runInContext(app.slice(first,last),ctx);
 }
-const sendStart=app.indexOf('async function submit(){');
+const sendStart=app.indexOf('async function submit(');
 assert.ok(sendStart>=0&&sendStart<start,'Cannot locate shipped submission function');
-vm.runInContext(app.slice(sendStart,start).replace('async function submit(){','async function submitActual(){'),ctx);
+vm.runInContext(app.slice(sendStart,start).replace('async function submit(','async function submitActual('),ctx);
 // Exercise the shipped queue submission and its real mutation/ACK boundary.
 // Rendering is outside this check; draft ownership and recovery stay real.
 const workflow=read('workflow.js');

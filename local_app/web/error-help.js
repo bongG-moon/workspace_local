@@ -15,6 +15,7 @@ globalThis.WorkspaceErrorHelp = (() => {
     cli_protocol:'Claude의 연결 응답 형식을 읽지 못했어요.'
   };
   function connectionCause(code) {
+    if(code==='model_permission'||code==='model_not_found')return code;
     if(code==='resume_session_not_found')return 'missing_session';
     if(code==='cli_authentication'||code==='authentication_failed')return 'auth';
     return null;
@@ -60,26 +61,37 @@ globalThis.WorkspaceErrorHelp = (() => {
       ['설정에서 Claude 실행 환경을 열고 원래 쓰던 설정 폴더가 맞는지 확인하세요.',
        '원래 기록을 찾기 어렵다면 이 창을 닫고 업무 화면에 ‘기록으로 새 대화’가 표시되는지 확인하세요. 앱에 남은 대화를 정리해 새 대화에서 이어갈 수 있어요.'],
       '전달할 내용을 확인한 뒤 직접 시작할 수 있어요. 원래 업무 기록은 유지돼요.'],
+    access_unknown: ['모델 권한과 인증을 확인해 주세요', 'Claude Code가 요청을 거절했지만 구체적인 사유를 알려 주지 않았어요.',
+      ['현재 API 키나 계정에 선택한 모델의 사용 권한이 없거나, 로그인 정보가 유효하지 않을 수 있어요.'],
+      ['입력창 아래 모델에서 회사가 허용한 모델을 확인하세요.', '같은 모델을 터미널에서도 사용할 수 없다면 로그인 상태와 모델 권한을 담당자에게 확인하세요.', '터미널에서는 된다면 앱의 실행 파일과 설정 폴더가 같은지 확인하세요.'],
+      'API 키나 토큰 값은 공유하지 마세요.'],
     auth: ['Claude 인증을 확인해 주세요', 'Claude Code가 인증 실패를 알려왔어요.', ['로그인이 만료됐거나, 앱이 평소 쓰는 터미널과 다른 설정 폴더 또는 실행 파일을 사용하고 있을 수 있어요.'], ['같은 Windows 계정에서 평소 쓰는 PowerShell을 열고 claude를 실행해 간단한 질문에 답변이 나오는지 확인하세요.', '터미널에서 답변이 오면 아래의 ‘실행 환경 자동 확인’을 열고 ‘자동으로 찾기’를 누르세요. 찾은 결과에서 평소 쓰는 환경의 ‘이 환경 사용’을 누르면 새 연결부터 사용해요.', '해결되지 않으면 ‘자동 찾기로 연결되지 않을 때’를 펼쳐 설정하세요. 터미널에서도 인증 오류가 나면 회사의 Claude 로그인 또는 인증 갱신 안내를 따르세요.'], '자동 확인은 실행 여부를 점검해요. 로그인과 모델 권한은 실제 질문을 보낼 때 확인해요.'],
     timeout: ['Claude 연결 준비가 오래 걸려요', 'Claude가 준비 응답을 제시간에 보내지 않았어요.', ['로그인 대기, MCP 연결, 시작 후크 또는 네트워크 지연이 원인일 수 있어요.'], ['같은 Windows 계정에서 PowerShell을 열고 claude를 입력해 정상적으로 시작되는지 확인하세요.', '터미널에서도 오래 걸리면 로그인 안내, 네트워크 및 최근 추가한 MCP 연결을 확인하거나 담당자에게 문의하세요.', '문제를 확인한 뒤 앱의 연결 다시 확인을 누르고 다시 요청하세요.']],
     closed: ['Claude 연결이 종료됐어요', 'Claude 연결이 예상보다 일찍 종료됐어요.', ['인증, 네트워크, CLI 실행 환경이나 보안 프로그램 등 여러 원인이 가능해요.'], ['오류가 나기 전의 안내와 발생 시점을 확인하세요.', '대화와 이번 결과에서 이미 수행된 작업 및 파일 변경을 먼저 확인하세요.', '같은 계정에서 PowerShell을 열고 claude가 정상 실행되는지 확인한 뒤 앱의 연결 다시 확인을 누르세요. 계속되면 오류 내용과 시점을 담당자에게 알려 주세요.']],
     model_rejected: ['모델 변경이 거절됐어요', '연결된 Claude가 모델 변경을 받아들이지 않았어요.', ['모델 이름이나 연결 설정이 맞지 않거나 해당 CLI가 변경을 지원하지 않을 수 있어요.'], ['현재 진행 중인 작업이 끝날 때까지 기다리세요.', '입력창 아래의 모델 버튼을 눌러 회사에서 사용할 수 있는 모델을 고르거나 기존 설정 사용을 선택하세요.', editModelSettings, '계속 거절되면 연결 다시 확인을 누른 뒤 회사 모델 설정과 Claude Code 버전을 확인해 주세요.']],
     model_timeout: ['모델 변경 결과를 확인하지 못했어요', 'Claude의 모델 변경 응답이 제시간에 오지 않았어요.', ['연결이 끊겼거나 CLI 응답이 지연됐을 수 있어요.'], ['계속할 준비가 되면 같은 대화에 필요한 다음 요청을 보내세요. 다시 연결하며 이전 요청은 자동으로 재실행하지 않습니다.', '입력창 아래의 모델 버튼에서 현재 표시된 모델을 확인하세요.', '계속 반복되면 같은 계정의 터미널에서 claude를 실행해 모델 변경이 되는지 확인하거나 담당자에게 문의하세요.']],
-    model_permission: ['모델 사용 권한을 확인해 주세요', '현재 선택한 모델을 사용할 권한이 없다고 응답했어요.', ['선택 모델과 KEY 또는 팀에 허용된 모델이 다를 수 있어요.', '모델 목록은 설정된 후보이며, 목록에 있다고 사용 권한이 확인된 것은 아니에요.'], ['다시 요청하기 전에 현재 대화와 이번 결과에서 이미 수행된 작업과 파일 변경을 확인하세요.', '오류 아래의 모델 선택 또는 입력창 아래의 모델 버튼에서 회사가 허용한 모델을 선택한 뒤 필요한 내용만 요청하세요.', '기존 설정 사용은 처음 연결한 모델로 돌아갑니다. 그 모델에도 권한이 없으면 다른 허용 모델을 선택하세요.', editModelSettings, '계속되면 사내 LLM 서비스 담당자에게 팀과 모델 이름을 알려 주고 접근 권한을 확인해 달라고 요청하세요.'], 'KEY나 토큰 값은 공유하지 않아도 됩니다.'],
+    model_permission: ['모델 사용 권한을 확인해 주세요', '현재 선택한 모델을 사용할 권한이 없다고 응답했어요.', ['현재 API 키나 계정, 소속 팀에 허용된 모델과 선택한 모델이 다를 수 있어요.', '모델 목록은 설정된 후보이며, 목록에 있다고 사용 권한이 확인된 것은 아니에요.'], ['다시 요청하기 전에 현재 대화와 이번 결과에서 이미 수행된 작업과 파일 변경을 확인하세요.', '오류 아래의 모델 선택 또는 입력창 아래의 모델 버튼에서 회사가 허용한 모델을 선택한 뒤 필요한 내용만 요청하세요.', '기존 설정 사용은 처음 연결한 모델로 돌아갑니다. 그 모델에도 권한이 없으면 다른 허용 모델을 선택하세요.', editModelSettings, '계속되면 사내 LLM 서비스 담당자에게 팀과 모델 이름을 알려 주고 접근 권한을 확인해 달라고 요청하세요.'], 'KEY나 토큰 값은 공유하지 않아도 됩니다.'],
     model_not_found: ['사용할 모델을 다시 선택해 주세요', '현재 연결에서 요청한 모델을 찾을 수 없거나 지원하지 않는다고 응답했어요.', ['모델 이름이나 Claude 설정의 별칭이 현재 회사 서비스와 맞지 않을 수 있어요.'], ['현재 대화와 이번 결과에서 이미 수행된 작업과 파일 변경을 확인하세요.', '오류 아래의 모델 선택에서 회사가 안내한 모델을 선택하거나 정확한 모델 이름을 입력하세요.', editModelSettings, '필요한 내용만 다시 요청하세요. 모델 변경만으로 이전 요청이 자동 전송되지는 않습니다.'], '목록에 표시되는 모델의 실제 사용 가능 여부는 회사 서비스의 응답으로 확인됩니다.'],
     diagnostic: ['진행 결과를 먼저 확인해 주세요', 'Claude가 도구 처리 뒤 최종 답변을 완료하지 못했어요.', ['연결 중단이나 요청 전환 등 여러 상황에서 발생할 수 있어 이 안내만으로 원인을 확정할 수 없어요.'], ['이 창을 닫고 현재 대화에서 마지막 진행 내용과 답변을 확인하세요.', '오른쪽 이번 결과와 업무 폴더에서 이미 만들어지거나 변경된 파일을 확인하세요.', '확인한 결과를 바탕으로 필요한 내용만 같은 대화에 적어 보내세요.'], '이전 요청은 자동으로 다시 실행하지 않습니다.'],
     generic: ['오류 내용을 확인해 주세요', '현재 표시된 오류만으로 원인을 확정하기 어려워요.', ['연결, 도구, 설정 또는 저장 위치 등 여러 원인이 있을 수 있어요.'], ['이 창을 닫고 상단의 오류 문구와 발생 시점을 확인하세요.', '작업 중이었다면 대화와 이번 결과에서 이미 수행된 작업과 파일 변경을 먼저 확인하세요.', '필요한 내용만 다시 요청하고, 반복되면 오류 문구와 발생 시점을 담당자에게 알려 주세요.'], 'KEY나 토큰 값은 전달하지 마세요.']
   };
-  function classify(message, code) {
+  function classify(message, code, diagnostic) {
     const s=String(message||'').toLowerCase(), c=String(code||'').toLowerCase();
-    if(c==='resume_session_not_found')return 'missing_session';
+    const explicit=connectionCause(c.replace(/^launch_/,''));
+    const detail=connectionCause(diagnostic?.category);
+    const cause=explicit||detail;
+    if(cause==='missing_session')return cause;
+    if(explicit==='model_not_found'||explicit==='model_permission')return explicit;
+    if(detail==='model_not_found'||detail==='model_permission')return detail;
+    if (/\bmodel_(?:access_denied|permission_denied|not_allowed|forbidden)\b/.test(s) ||
+        /모델(?:을|에 대한|에)?\s*(?:접근|사용|이용)(?:할)?\s*권한이?\s*없/.test(s) ||
+        /\b(?:team|key|token|user)[^\n]{0,200}\bnot allowed[^\n]{0,100}\bmodel\b/.test(s) || /\b(?:no|not have|does not have|do not have)[^\n]{0,40}\b(?:access|permission)[^\n]{0,80}\bmodel\b/.test(s)) return 'model_permission';
+    if(cause==='auth')return diagnostic?.authAmbiguous===true?'access_unknown':'auth';
     if(c.startsWith('launch_')&&Object.hasOwn(launchReasons,c.slice(7)))return 'launch';
-    if (c==='model_permission' || /\b(?:team|key|token|user)[^\n]{0,200}\bnot allowed[^\n]{0,100}\bmodel\b/.test(s) || /\b(?:no|not have|does not have|do not have)[^\n]{0,40}\b(?:access|permission)[^\n]{0,80}\bmodel\b/.test(s)) return 'model_permission';
-    if (c==='model_not_found') return 'model_not_found';
     if (c==='cli_turn_incomplete'||s.includes('ede_diagnostic')) return 'diagnostic';
     if (c==='model_timeout'||s.includes('모델 변경 응답을 확인하지 못해')) return 'model_timeout';
     if (c==='model_rejected'||s.includes('모델 변경이 거절')) return 'model_rejected';
-    if (c==='cli_authentication'||c==='authentication_failed'||s.includes('authentication_failed')||s.includes('인증을 확인하지 못했')||s.includes('failed to authenticate')||s.includes('oauth session expired')||s.includes('invalid authentication credentials')||s.includes('not logged in')) return 'auth';
+    if (s.includes('authentication_failed')||s.includes('인증을 확인하지 못했')||s.includes('failed to authenticate')||s.includes('oauth session expired')||s.includes('invalid authentication credentials')||s.includes('not logged in')) return 'auth';
     if (s.includes('cli 준비 응답이 60초')) return 'timeout';
     if (s.includes('claude code를 찾지 못했')||s.includes('기존 터미널의 claude 실행 명령을 확인하지 못했')) return 'not_found';
     if (s.includes('필요한 대화 연결 기능이 없습니다')) return 'unsupported';
@@ -88,13 +100,18 @@ globalThis.WorkspaceErrorHelp = (() => {
   }
   let current=null;
   const node=id=>document.getElementById(id);
-  function update(message, code, owner, diagnostic){
-    // A generic startup diagnostic may accompany a more specific CLI failure.
+  function resolveFailure(message, code, diagnostic){
+    // The CLI can reject one model during an otherwise valid connection.
+    const kind=classify(message,code,diagnostic);
     const explicit=String(code||'').replace(/^launch_/,'');
-    const category=connectionCause(explicit)?explicit:diagnostic?.category||explicit;
-    const launch=Object.hasOwn(launchReasons,category);
+    const category=kind==='model_permission'||kind==='model_not_found'?kind:
+      connectionCause(explicit)?explicit:diagnostic?.category||explicit;
+    return {category,kind:Object.hasOwn(launchReasons,category)?'launch':kind};
+  }
+  function update(message, code, owner, diagnostic){
+    const {category,kind}=resolveFailure(message,code,diagnostic);
+    const launch=kind==='launch';
     const specific=connectionCause(category);
-    const kind=launch?'launch':classify(message,specific?category:code);
     const guide=launch?classify(message):null;
     const startup=diagnostic?.startupProfile;
     const observed=startup?.stage==='launcher_profile'&&['profile_parse','profile_load'].includes(startup.category);
@@ -123,7 +140,7 @@ globalThis.WorkspaceErrorHelp = (() => {
        '도움이 필요하면 진단 요약을 복사해 담당자에게 전달하세요.']];
     const helpKind=current.kind==='missing_session'&&shellControls?.context()?.taskKind==='chat'?'missing_chat':current.kind;
     const [title,summary,causes,actions,note]=launchHelp||entries[helpKind], dialog=node('error-help-dialog');
-    const comparePaths=current.kind==='auth';
+    const comparePaths=current.kind==='auth'||current.kind==='access_unknown';
     node('error-launch-details').hidden=!d&&!comparePaths;
     node('error-launch-summary').hidden=node('error-launch-copy').hidden=!d;
     node('error-launch-open').textContent=comparePaths?'실행 환경 자동 확인':'실행 환경 확인';
@@ -250,11 +267,10 @@ globalThis.WorkspaceErrorHelp = (() => {
         }
       }catch(err){
         if(!currentTest())return;
-        const explicit=String(err.code||'').replace(/^launch_/,'');
-        const category=connectionCause(explicit)?explicit:err.diagnostic?.category||explicit;
-        const kind=classify(err.message,connectionCause(category)?category:err.code);
+        const {category,kind}=resolveFailure(err.message,err.code,err.diagnostic);
         const reason=Object.hasOwn(launchReasons,category)?launchReasons[category]:null;
         testStatus.textContent=kind==='missing_session'?'Claude가 원래 세션 기록을 찾지 못했어요. 설정을 닫고 업무 화면에 ‘기록으로 새 대화’가 표시되면 이어갈 수 있어요.'
+          :kind==='access_unknown'?'거절 사유가 명확하지 않아요. 선택한 모델의 사용 권한과 로그인 상태를 확인하세요.'
           :kind==='auth'?'Claude에서 인증 실패를 알려 왔어요. 평소 쓰던 실행 환경과 로그인 상태를 확인하세요.'
           :kind==='model_permission'||kind==='model_not_found'?entries[kind][1]
           :err.code==='stop_cleanup_unverified'?'연결 종료를 확인하지 못했어요. 종료 상태를 먼저 확인하세요.'

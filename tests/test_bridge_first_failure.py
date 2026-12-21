@@ -120,6 +120,9 @@ class FirstFailure(unittest.TestCase):
 
     def test_provider_refusals_from_stderr_and_assistant_do_not_become_session_errors(self):
         for mode, text, code in [('stderr', 'not logged in', 'cli_authentication'),
+                                 ('initialize', 'authentication_error: API key does not have access to the model',
+                                  'model_permission'),
+                                 ('stderr', 'Token does not have permission to use this model', 'model_permission'),
                                  ('assistant', 'not allowed to use this model', 'model_permission')]:
             with self.subTest(mode=mode):
                 self.events.clear()

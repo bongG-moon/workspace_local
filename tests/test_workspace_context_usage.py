@@ -143,6 +143,61 @@ class ContextUsageTests(unittest.TestCase):
                              dict(usedTokens=360000, windowTokens=400000, modelWindowTokens=1000000, percent=36))
             write.assert_not_called()
 
+    def test_structured_context_keeps_only_display_fields_for_the_current_session(self):
+        self.start_turn('/context')
+        self.frame('assistant', message=self.message(None, '<synthetic>'), context_usage={
+            'model': 'sonnet', 'total_tokens': 300, 'max_tokens': 500,
+            'categories': [{'name': 'System prompt', 'tokens': 40},
+                           {'id': 'mcp_tools', 'kind': 'used', 'tokens': 75},
+                           {'name': 'MCP tools', 'tokens': 250, 'is_deferred': True},
+                           {'kind': 'used', 'name': 'new private category', 'tokens': 13}],
+            'memory_files': [{'path': 'C:\\Users\\secret\\CLAUDE.md', 'type': 'User', 'tokens': 7,
+                              'body': 'private'}, {'path': '/work/CLAUDE.md', 'type': 'Project', 'tokens': 9}]})
+        with patch.object(self.bridge, '_write') as write:
+            usage = self.result({'sonnet': {'contextWindow': 1000}})
+            write.assert_not_called()
+        self.assertEqual(usage['breakdown'], {
+            'groups': {'system': 40, 'tools': 75, 'other': 13},
+            'files': [{'name': 'CLAUDE.md', 'scope': 'user', 'tokens': 7},
+                      {'name': 'CLAUDE.md', 'scope': 'project', 'tokens': 9}]})
+        self.assertEqual(normalize_snapshot(usage, live=True), usage)
+        self.assertEqual(normalize_snapshot(usage), dict(usedTokens=300, windowTokens=500,
+                                                         modelWindowTokens=1000, percent=30))
+
+    def test_summary_grouping_never_adds_buffer_deferred_or_free_to_the_usage(self):
+        self.reply(self.request_summary(), maxTokens=1000000, categories=[
+            dict(id='system_tools', kind='used', tokens=14642),
+            dict(id='mcp_tools', kind='used', tokens=200),
+            dict(id='mcp_instructions', kind='used', tokens=15),
+            dict(id='system_tools_deferred', kind='deferred', tokens=13085, isDeferred=True),
+            dict(id='autocompact_buffer', kind='buffer', tokens=33000),
+            dict(id='free_space', kind='free', tokens=947047),
+            dict(id='messages', kind='used', tokens=449),
+            dict(id='memory_files', kind='used', tokens=13),
+            dict(id='skills', kind='used', tokens=2147),
+            dict(id='system_prompt', kind='used', tokens=2700),
+        ], memoryFiles=[dict(path='/work/private.md', type='Project', tokens=13)])
+        self.assertEqual(self.events[-1][0], 'context_usage')
+        usage = self.events[-1][1]['contextUsage']
+        self.assertEqual((usage['usedTokens'], usage['windowTokens'], usage['modelWindowTokens'], usage['percent']),
+                         (85000, 1000000, 1000000, 9))
+        self.assertEqual(usage['breakdown']['groups'], dict(tools=14857, messages=449,
+                                                           memory=13, skills=2147, system=2700))
+        self.assertEqual(usage['breakdown']['files'], [dict(name='private.md', scope='project', tokens=13)])
+
+    def test_bad_or_absent_breakdown_does_not_replace_counts_or_publish_unsanitized_strings(self):
+        fields = dict(totalTokens=37, maxTokens=100, categories=[
+            None, dict(name='secret', tokens=3), dict(id=[], tokens=18), dict(id='messages', tokens=False),
+            dict(id='messages', tokens=-1), dict(id='mcp_tools', tokens=30, isDeferred=True)],
+            memoryFiles=[{}, dict(path='private\ntext.md', tokens=4), dict(path='body text', tokens=5),
+                         dict(path='file.md', tokens=True), dict(path='malformed\u202e.md', tokens=5)])
+        self.assertEqual(reported_usage(fields), dict(usedTokens=37, windowTokens=100, percent=37))
+        fields['memoryFiles'] = [dict(path='a/file.md', type='sensitive', tokens=8)] * 1000
+        result = reported_usage(fields)['breakdown']
+        self.assertTrue(result['limited'])
+        self.assertEqual(len(result['files']), 32)
+        self.assertEqual(result['files'][0], dict(name='file.md', scope='unknown', tokens=8))
+
     def start_turn(self, prompt):
         self.bridge.busy = False
         with patch('local_app.bridge.threading.Thread'):

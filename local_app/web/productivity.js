@@ -12,6 +12,7 @@ globalThis.WorkspaceProductivityActions = (() => {
   const meter = $("context-meter"), panel = $("context-panel"), notice = $("context-notice");
   const control = $("context-control"), check = $("context-check");
   let checkOwner = null, meterOwner = null, noticeOwner = null, introOwner = null;
+  let detailHost = null, displayedBreakdown = null;
   let expanded = false, pinned = false, leaveTimer;
   const switching = () => typeof pendingSelection !== "undefined" && !!pendingSelection;
   const isContinuing = sid => pendingContinuations.has(sid);
@@ -55,8 +56,115 @@ globalThis.WorkspaceProductivityActions = (() => {
     clearTimeout(leaveTimer);
     expanded = pinned = false;
     panel.hidden = true;
+    clearBreakdown();
     delete notice.dataset.detail;
     meter.setAttribute("aria-expanded","false");
+    meter.setAttribute("aria-controls",noticeOwner ? "context-notice" : "context-panel");
+  }
+  const groupLabels = {messages:"대화와 결과", tools:"도구 정의", system:"시스템 지침",
+    skills:"스킬", memory:"지침 파일", other:"기타"};
+  const scopeLabels = {user:"사용자 공통", project:"업무 폴더", managed:"조직 공통", auto:"자동 기억", unknown:"출처 미확인"};
+  function clearBreakdown() {
+    if (!displayedBreakdown) return;
+    displayedBreakdown = null;
+    detailHost.hidden = true;
+    detailHost.replaceChildren();
+    panel.scrollTop = 0;
+  }
+  function liveBreakdown() {
+    if (switching() || active?.trusted !== true || active.connection?.connected !== true ||
+        active.connectionStopped || active.pendingRunId || !["idle","done"].includes(active.state)) return null;
+    const detail = active.contextUsage?.breakdown;
+    return detail && (Object.keys(detail.groups || {}).length || detail.files?.length) ? detail : null;
+  }
+  function breakdownSection(id, icon, title, description) {
+    const section = el("details"), summary = el("summary"), label = el("span",title);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    const use = document.createElementNS(svg.namespaceURI,"use");
+    section.id = id;
+    svg.setAttribute("class","icon");
+    svg.setAttribute("aria-hidden","true");
+    use.setAttribute("href","#i-" + icon);
+    svg.append(use);
+    label.append(el("small",description));
+    summary.append(svg,label);
+    const body = el("div",null,"context-detail-body");
+    section.append(summary,body);
+    detailHost.append(section);
+    return body;
+  }
+  function instructionFiles(detail) {
+    // The controller supplies display names only. Never show a path in their place.
+    return Array.isArray(detail?.files) ? detail.files.filter(file =>
+      typeof file?.name === "string" && file.name && !/[\\/:]/.test(file.name) &&
+      Number.isSafeInteger(file.tokens) && file.tokens >= 0) : [];
+  }
+  function renderInstructions(body,detail) {
+    const files = instructionFiles(detail);
+    body.replaceChildren();
+    if (!files.length) {
+      body.append(el("p","현재 연결에서 지침 파일 목록을 받지 못했어요.","context-detail-note"));
+      return;
+    }
+    body.append(el("p","현재 대화에 포함된 지침 파일과 예상 토큰 수예요. 각 규칙이 답변에 반영됐는지는 알 수 없어요.","context-detail-note"));
+    for (const file of files) {
+      const row = el("div",null,"context-file"), label = el("span");
+      label.append(el("bdi",file.name),el("small",scopeLabels[file.scope] || scopeLabels.unknown));
+      row.append(label,el("span",file.tokens.toLocaleString("ko-KR") + " 토큰"));
+      body.append(row);
+    }
+    if (detail.limited) body.append(el("p","일부 파일만 표시해요.","context-detail-note"));
+  }
+  function renderUsageItems(body,detail,sample) {
+    const groups = Object.keys(groupLabels).filter(key => Number.isSafeInteger(detail.groups?.[key]) &&
+      detail.groups[key] > 0).sort((a,b) => detail.groups[b] - detail.groups[a]);
+    body.replaceChildren();
+    const note = text => body.append(el("p",text,"context-detail-note"));
+    if (!groups.length) { note("현재 연결에서 항목별 사용량을 확인할 수 없어요."); return; }
+    for (const key of groups) {
+      const tokens = detail.groups[key], row = el("div",null,"context-group");
+      const track = el("span",null,"context-track"), fill = el("span");
+      track.setAttribute("aria-hidden","true");
+      fill.style.width = Math.min(100,100 * tokens / sample.used) + "%";
+      track.append(fill);
+      row.append(el("span",groupLabels[key]),track,el("span",tokens.toLocaleString("ko-KR")));
+      body.append(row);
+    }
+    note("대기 중인 도구와 압축용 여유 공간은 제외한 추정치예요.");
+    if (detail.groups.tools > sample.used / 2 && globalThis.WorkspaceCustomizations?.open) {
+      const tools = el("button","연결 도구 보기","context-show-tools");
+      tools.type = "button";
+      tools.onclick = () => {
+        if (!expanded || displayedBreakdown?.items !== body || liveBreakdown() !== detail ||
+            !sameReading(sample,reading())) return;
+        closeContextPanel();
+        return globalThis.WorkspaceCustomizations.open("mcp",sample.id);
+      };
+      body.append(tools);
+    } else if (detail.groups.messages > sample.used / 2) {
+      note("대화와 결과가 절반 이상이에요. 아래에서 대화를 압축하거나 새 업무로 이어갈 수 있어요.");
+    }
+  }
+  // Keep the native disclosures and their keyboard focus across same-turn
+  // refinements. Opening either section uses only the already-received reading.
+  function renderBreakdown(sample, detail) {
+    if (!detail) return clearBreakdown();
+    if (displayedBreakdown?.detail === detail && sameReading(displayedBreakdown.sample,sample)) return;
+    if (!detailHost) {
+      detailHost = el("div",null,"context-details");
+      $("context-recent-auto").after(detailHost);
+    }
+    if (!displayedBreakdown) {
+      detailHost.hidden = false;
+      displayedBreakdown = {
+        items:breakdownSection("context-usage-items","report","사용 항목","항목별 예상 토큰 수"),
+        rules:breakdownSection("context-instructions","book-open","적용 지침","AI가 참고하는 업무 규칙과 메모")
+      };
+    }
+    displayedBreakdown.sample = sample;
+    displayedBreakdown.detail = detail;
+    renderUsageItems(displayedBreakdown.items,detail,sample);
+    renderInstructions(displayedBreakdown.rules,detail);
   }
   function hideNotice() {
     if (noticeOwner) closeContextPanel();
@@ -146,6 +254,7 @@ globalThis.WorkspaceProductivityActions = (() => {
       return;
     }
     if (expanded || noticeOwner) updateContextButtons();
+    if (expanded && !panel.hidden) renderBreakdown(sample,liveBreakdown());
     if (meterOwner) return;
     meterOwner = sample;
     meter.disabled = false;
@@ -166,16 +275,22 @@ globalThis.WorkspaceProductivityActions = (() => {
     $("context-remaining").textContent = percent === 0 ? "99% 초과 남음" : (100 - percent) + "% 남음";
     $("context-fill").style.width = $("context-notice-fill").style.width = ratio + "%";
   }
-  function showContextPanel() {
+  function showContextPanel(clicked = false) {
     if (switching() || meter.disabled || !sameReading(meterOwner,reading())) return;
     clearTimeout(leaveTimer);
     updateContextButtons();
     expanded = true;
     meter.setAttribute("aria-expanded","true");
-    // When the banner already exposes both actions, show the numbers in
-    // place so the popover cannot obscure the controls underneath.
-    if (noticeOwner) notice.dataset.detail = "true";
-    else panel.hidden = false;
+    // Hovering the warning still shows the totals inline. A deliberate
+    // click can also open the full breakdown and the same two actions.
+    const detail = liveBreakdown();
+    if (noticeOwner && !(detail && (clicked || pinned))) notice.dataset.detail = "true";
+    else {
+      delete notice.dataset.detail;
+      meter.setAttribute("aria-controls","context-panel");
+      renderBreakdown(meterOwner,detail);
+      panel.hidden = false;
+    }
   }
   function leaveContextPanel() {
     if (!expanded || pinned) return;
@@ -196,7 +311,7 @@ globalThis.WorkspaceProductivityActions = (() => {
   };
   meter.onclick = () => {
     if (pinned) return closeContextPanel();
-    showContextPanel();
+    showContextPanel(true);
     pinned = expanded;
   };
   function outsidePanel(e) {
@@ -284,8 +399,11 @@ globalThis.WorkspaceProductivityActions = (() => {
       body.replaceChildren();
       const recovered = info.source === "app-history";
       const fromHistory = info.summaryMethod === "history-summary";
-      renderText(body, info.summary, {workspaceDetached:recovered || fromHistory});
-      if($("handoff-origin-label"))$("handoff-origin-label").textContent = recovered
+      const answer = info.summaryMethod === "answer-excerpt";
+      if(answer) body.append(el("div",info.summary,"answer-branch-text"));
+      else renderText(body, info.summary, {workspaceDetached:recovered || fromHistory});
+      if($("handoff-origin-label"))$("handoff-origin-label").textContent = answer
+        ? "선택한 답변까지 가져온 AX 대화 발췌" : recovered
         ? "앱에 남은 기록에서 이어받은 내용" : fromHistory
         ? "이전 업무의 앱 대화 기록으로 만든 요약" : "이전 업무에서 가져온 요약 (handoff)";
       intro.open = !active.messages?.length;
@@ -685,5 +803,13 @@ globalThis.WorkspaceProductivityActions = (() => {
     if(source) selectSession(source).catch(e => toast(e.message));
   };
   update();
-  return {openChanges, openBranch, canBranch, contextChanged, update, close, closeContextPanel, resetContextNotices, isContinuing};
+  function instructionNames() {
+    const detail = liveBreakdown();
+    const files = instructionFiles(detail);
+    if (!files.length) return [];
+    const names = files.map(file => (scopeLabels[file.scope] || scopeLabels.unknown) + "   " + file.name);
+    if (detail.limited) names.push("일부 지침만 표시합니다.");
+    return names;
+  }
+  return {openChanges, openBranch, canBranch, contextChanged, update, close, closeContextPanel, resetContextNotices, isContinuing, instructionNames};
 })();

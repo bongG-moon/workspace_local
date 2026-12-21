@@ -87,7 +87,7 @@ globalThis.WorkspaceComposer = (() => {
       else title.append(document.createTextNode(label.slice(0, match)), el("mark", label.slice(match, match + query.length)), document.createTextNode(label.slice(match + query.length)));
       copy.append(title);
       if (row.description) copy.append(el("small", row.description));
-      button.append(symbol, copy, el("span", row.supported === false ? "터미널" : current?.kind === "file" ? "파일" : row.source === "workspace" ? "설정" : row.source === "installed" ? (row.scope === "folder" ? "폴더 스킬" : "공통 스킬") : "Claude", "completion-kind"));
+      button.append(symbol, copy, el("span", row.supported === false ? "터미널" : current?.kind === "file" ? "파일" : row.source === "ax" ? (row.axKind || "앱") : row.source === "workspace" ? "설정" : row.source === "installed" ? (row.scope === "folder" ? "폴더 스킬" : "공통 스킬") : "Claude", "completion-kind"));
       if (row.source === "installed") button.title = "설치 정보에서 찾은 스킬입니다. 선택하면 이름만 입력하며, 실행 가능 여부는 전송 시 Claude가 확인합니다.";
       if (row.supported === false) button.append(el("small", row.reason || "이 앱에서 실행 지원을 확인하지 못했습니다.", "completion-unavailable"));
       button.onmousedown = event => event.preventDefault();
@@ -116,14 +116,20 @@ globalThis.WorkspaceComposer = (() => {
         if (request.kind === "file" ? typeof row.path !== "string" : typeof row.invocation !== "string") return false;
         seen.add(row.id); return true;
       }).map(row => ({...row, supported:request.kind === "file" ? row.supported !== false : row.supported === true}));
+      if(request.kind==="slash" && request.start===0 && globalThis.WorkspaceChatTools){
+        rows=WorkspaceChatTools.suggest(request.query,rows);
+      }
       render({...response,limited:response.limited === true || (Array.isArray(response.items) && response.items.length > 40)});
       if (request.kind === "slash" && response.connectRequired === true && active?.trusted
+          && !(request.start===0 && globalThis.WorkspaceChatTools?.isLocal?.(request.query))
           && !currentPreparation() && !preparationAttempts.has(active.id) && !busyStates.has(active.state)) {
         return prepareConnection({automatic:true});
       }
     } catch (err) {
       if (err.name === "AbortError" || ticket !== generation || !same(request)) return;
-      rows = []; render({message:err.message});
+      rows = request.kind==="slash" && request.start===0 && globalThis.WorkspaceChatTools
+        ? WorkspaceChatTools.suggest(request.query,[]) : [];
+      render({message:err.message});
     }
   }
   function schedule() {

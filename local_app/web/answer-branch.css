@@ -1,0 +1,23 @@
+#conversation .answer-branch-action {
+  display:inline-flex;align-items:center;gap:4px;vertical-align:middle;
+  margin:-5px 0 -5px 6px;padding:3px 7px;min-height:26px;
+  background:transparent;border:0;border-radius:6px;box-shadow:none;
+  color:var(--theme-text-secondary,#526277);font-size:12px;font-weight:500;
+}
+#conversation .answer-branch-action .icon {width:14px;height:14px}
+#conversation .answer-branch-action:is(:hover,:focus-visible) {
+  color:var(--accent-ink);background:var(--theme-surface-raised,#f9fbff);text-decoration:underline;
+}
+#conversation .answer-branch-action[aria-busy=true] {cursor:progress}
+.answer-branch-dialog {overflow-wrap:anywhere}
+.answer-branch-dialog h2 {margin:0 0 12px;font-size:21px}
+.answer-branch-dialog p {margin:10px 0;line-height:1.65;color:var(--theme-text-secondary,#526277)}
+.answer-branch-text {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+.answer-branch-dialog .answer-branch-text {
+  max-height:26dvh;overflow:auto;overscroll-behavior:contain;padding:12px 15px;
+  background:var(--theme-surface-raised,#f9fbff);border:1px solid var(--line);
+  border-radius:10px;font-size:13px;
+}
+.answer-branch-warning {display:grid;gap:4px;border-left:3px solid var(--accent);padding-left:12px;font-size:13px;line-height:1.65}
+.answer-branch-warning span:first-of-type {color:var(--theme-text-secondary,#526277);font-size:12px}
+.answer-branch-dialog .dialog-actions {margin-top:18px;padding-top:16px;flex-wrap:wrap}

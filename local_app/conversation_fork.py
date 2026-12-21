@@ -1,8 +1,8 @@
-"""Bounded, read-only planning for native Claude conversation forks.
+"""Bounded, read-only planning for Claude forks and AX answer handoffs.
 
-The app stores only a display mirror and a source fingerprint. Claude owns the
-actual transcript copy through --resume/--fork-session/--session-id. No prompt,
-tool request, trust decision, queue, schedule or control override is copied.
+Claude owns native latest-session copies via --resume/--fork-session/--session-id.
+An AX entry ID is not a Claude message UUID. A selected-answer handoff therefore
+uses only reviewed AX text and never resumes or rewrites the native session.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import time
 import unicodedata
 import uuid
 
-from .history import safe
+from .history import normalize_run_timing, safe
 from .session_import import MAX_FILE_BYTES, SessionImporter, SessionImportError, session_uuid
 from .windows_paths import workspace_path
 
@@ -35,6 +35,46 @@ def fork_capability(info):
     return {'available': available, 'scope': 'latest', 'atMessage': False,
             'reason': ('완료된 대화의 마지막 기록에서 독립된 Claude 세션으로 나눕니다. 파일은 같은 폴더를 사용합니다.'
                        if available else '현재 Claude Code에서 독립 대화 분기 옵션을 확인하지 못했습니다.')}
+
+
+def prepare_answer(parent, entry_id, config_root):
+    """Require positive completion evidence and bind the exact reviewed snapshot."""
+    from . import recovery_handoff, task_handoff
+    from .workspace_preferences import identity
+    if not isinstance(entry_id, str) or not re.fullmatch('[0-9a-f]{32}', entry_id):
+        raise ValueError('가져올 답변을 다시 선택해 주세요.')
+    messages = parent['messages']
+    matches = [i for i, row in enumerate(messages) if row.get('entryId') == entry_id]
+    if len(matches) != 1:
+        raise ValueError('선택한 답변을 찾을 수 없어요. 대화를 다시 확인해 주세요.')
+    index = matches[0]
+    answer = messages[index]
+    run = answer.get('runId')
+    turn = [row for row in messages if row.get('runId') == run and not row.get('backgroundReply')]
+    if (not run or not turn or answer is not turn[-1] or answer['role'] != 'assistant'
+            or answer.get('interrupted') or answer.get('pending') or not answer['text'].strip()
+            or parent.get('pendingRunId') == run
+            or run == parent.get('lastRunId') and parent.get('state') in ('starting', 'running', 'question', 'approval')
+            or not any((normalize_run_timing(m.get('runTiming'), run) or {}).get('status') == 'done' for m in turn)):
+        raise ValueError('완료된 요청의 마지막 답변을 선택해 주세요.')
+    # Respect the most recent /clear and folder boundary even when the user
+    # clicks an older answer still displayed above it. Never seed later rows.
+    current = recovery_handoff.current_conversation(parent)
+    start = len(messages) - len(current)
+    prefix = messages[start:index + 1]
+    question = next((i for i, row in enumerate(prefix) if row['role'] == 'user' and row.get('runId') == run), None)
+    if question is None or task_handoff.is_command(prefix[question]['text'].strip()):
+        raise ValueError('현재 대화에 요청과 답변이 함께 남아 있는 항목을 선택해 주세요.')
+    note = task_handoff.normalize_handoff(dict(
+        sourceTaskId=parent['id'], sourceTitle=parent['title'], sourceEntryId=entry_id,
+        summaryMethod='answer-excerpt', configRoot=config_root,
+        summary=task_handoff.answer_excerpt(current[:len(prefix)], question)))
+    # Only the server holds this identity. No transcript or later message text
+    # is cached with the confirmation token, returned to the UI or sent to AI.
+    snapshot = (parent.get('sessionId'), parent.get('lastRunId'), parent['title'], config_root,
+                identity(parent['workspace']), recovery_handoff._message_digest(messages),
+                recovery_handoff._ordinary_controls(parent), bool(parent.get('_inheritPermissionMode')))
+    return note, snapshot
 
 
 def _root(value):

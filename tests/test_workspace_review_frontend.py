@@ -49,10 +49,12 @@ const nodes=new Map();
 const get=id=>{if(!nodes.has(id))nodes.set(id,new Element(id==='changes-run'?'select':id.endsWith('-dialog')?'dialog':'div'));return nodes.get(id);};
 get('context-notice').hidden=true;get('handoff-origin').hidden=true;
 get('context-meter').hidden=get('context-control').hidden=get('context-panel').hidden=true;
+get('context-recent-auto').after=node=>get('context-panel').append(node);
 const context={assert,console,encodeURIComponent,Date,Event,clearTimeout,setTimeout,
   active:{id:'A',title:'업무 A',workspace:'C:/fixture/A',state:'done',sessionId:'native-session-A'},
   boot:{demo:false},sending:false,appClosed:false,sessions:[],selectedSessions:[],toasts:[],renderCount:0,
-  document:{activeElement:new Element('button'),createDocumentFragment:()=>new Element('fragment')},
+  document:{activeElement:new Element('button'),createDocumentFragment:()=>new Element('fragment'),
+    createElementNS:(namespaceURI,tag)=>Object.assign(new Element(tag),{namespaceURI})},
   $:get,el:(tag,text,kind)=>{const node=new Element(tag);node.textContent=text||'';node.className=kind||'';return node;},
   when:stamp=>'시각 '+stamp,showDialog:id=>get(id).showModal(),
   api:async()=>{throw new Error('Unexpected API request');},
@@ -517,6 +519,109 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal($('context-model').textContent,'자동 압축 기준 220,000 토큰');
           assert.equal($('context-notice').hidden,true);
           assert.deepEqual(calls,[]);
+        })()""")
+
+    def test_live_context_views_are_local_and_preserve_warning_basis_and_actions(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter'), panel=$('context-panel');
+          const calls=[];api=async path=>calls.push(path);
+          globalThis.WorkspaceCustomizations={open:(kind,id)=>calls.push([kind,id])};
+          Object.assign(active,{trusted:true,connection:{connected:true},lastRunId:'turn',
+            contextUsage:{usedTokens:86000,windowTokens:220000,modelWindowTokens:1000000}});
+          update();meter.onclick();assert.equal(panel.children.length,0);
+          // A late response may add detail without changing any of the totals.
+          active.contextUsage.breakdown={groups:{tools:62000,messages:18000,memory:720},
+            files:[{name:'CLAUDE.md',scope:'project',tokens:720},{name:'CLAUDE.md',scope:'user',tokens:280}]};
+          update();
+          const details=panel.children[0], [counts,rules]=details.children, body=counts.children[1];
+          assert.equal($('context-percent').textContent,'9%');
+          assert.equal($('context-model').textContent,'자동 압축 기준 220,000 토큰');
+          for (const section of [counts,rules]) {
+            assert.equal(section.tagName,'DETAILS');assert.equal(section.open,false);
+            assert.equal(section.firstElementChild.tagName,'SUMMARY');
+            assert.equal(section.firstElementChild.firstElementChild.attributes['aria-hidden'],'true');
+          }
+          assert.match(flatText(counts.firstElementChild),/사용 항목.*토큰 수/);
+          assert.match(flatText(rules.firstElementChild),/적용 지침.*참고하는 업무 규칙/);
+          assert.match(flatText(body),/도구 정의.*62,000.*대화와 결과.*18,000/);
+          assert.equal(body.children[0].children[1].children[0].style.width,100*62000/86000+'%');
+          // Native details handles input. Refreshes must keep both sections and their focus.
+          counts.open=rules.open=true;rules.firstElementChild.focus();
+          for(let i=0;i<100;i++)update();
+          assert.match(flatText(rules.children[1]),/CLAUDE.md.*업무 폴더.*720.*CLAUDE.md.*사용자 공통.*280/);
+          assert.match(flatText(rules.children[1]),/규칙이 답변에 반영됐는지는 알 수 없어요/);
+          const staleLink=body.children.at(-1);
+          active.contextUsage.usedTokens=90000;update();
+          assert.equal(body.children[0].children[1].children[0].style.width,100*62000/90000+'%');
+          active.contextUsage.breakdown={...active.contextUsage.breakdown,
+            files:[{name:'PROJECT.md',scope:'managed',tokens:800}],limited:true};
+          update();staleLink.onclick();assert.deepEqual(calls,[]);
+          assert.equal(details.children[0],counts);assert.equal(details.children[1],rules);
+          assert.ok(counts.open&&rules.open);assert.equal(document.activeElement,rules.firstElementChild);
+          assert.match(flatText(rules),/PROJECT.md.*조직 공통.*800.*일부 파일/);
+          assert.doesNotMatch(flatText(rules),/CLAUDE.md/);
+          rules.open=false;update();assert.ok(counts.open&&!rules.open);
+          const link=body.children.at(-1);link.onclick();
+          assert.deepEqual(calls,[['mcp','A']]);assert.equal(panel.hidden,true);
+          assert.equal(details.children.length,0);
+          meter.onclick();assert.equal(panel.hidden,false);
+          assert.ok(details.children.every(section=>!section.open));
+          active.connection.connected=false;update();
+          assert.equal(details.hidden,true);assert.equal(details.children.length,0);
+          assert.equal($('context-percent').textContent,'9%');
+          active={...active,id:'B',connection:{connected:true},sessionId:'B',contextUsage:null};update();
+          assert.equal(panel.hidden,true);link.onclick();
+          assert.deepEqual(calls,[['mcp','A']]);
+        })()""")
+
+    def test_context_sections_clear_on_switch_and_never_display_file_paths_or_contents(self):
+        self.run_case(r"""(async()=>{
+          const actions=WorkspaceProductivityActions, meter=$('context-meter'), panel=$('context-panel');
+          const calls=[];api=async path=>calls.push(path);
+          Object.assign(active,{trusted:true,connection:{connected:true},lastRunId:'turn',
+            contextUsage:{usedTokens:100,windowTokens:1000,breakdown:{files:[
+              {name:'A.md',scope:'project',tokens:84,path:'C:/private/A.md',content:'secret text'},
+              {name:'C:\\private\\ignore.md',scope:'user',tokens:1},
+              {name:'/private/ignore.md',scope:'managed',tokens:3}
+            ]}}});
+          actions.update();meter.onclick();
+          const details=panel.children[0];
+          details.children[1].open=true;
+          assert.match(flatText(details),/항목별 사용량을 확인할 수 없어요/);
+          assert.match(flatText(details),/A.md.*업무 폴더.*84/);
+          assert.doesNotMatch(flatText(details),/secret|private|ignore/);
+          assert.deepEqual(actions.instructionNames(),['업무 폴더   A.md']);
+          pendingSelection='B';actions.update();
+          assert.equal(details.hidden,true);assert.equal(details.children.length,0);
+          assert.deepEqual(actions.instructionNames(),[]);
+          pendingSelection=null;actions.update();
+          assert.equal(details.children[1].open,false);details.children[1].open=true;
+          active={...active,id:'B',sessionId:'B',contextUsage:{usedTokens:100,windowTokens:1000,
+            breakdown:{files:[{name:'B.md',scope:'auto',tokens:50}]}}};
+          actions.update();
+          assert.equal(panel.hidden,true);assert.equal(details.children.length,0);
+          meter.onclick();assert.equal(details.children[1].open,false);
+          assert.match(flatText(details),/B.md.*자동 기억/);assert.doesNotMatch(flatText(details),/A\.md/);
+          active.trusted=false;actions.update();
+          assert.equal(details.hidden,true);assert.deepEqual(calls,[]);
+        })()""")
+
+    def test_context_warning_hover_stays_inline_and_click_shows_available_details(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update, meter=$('context-meter'), panel=$('context-panel');
+          const calls=[];api=async path=>{calls.push(path);return {show:true,contextNoticeShown:true};};
+          Object.assign(active,{trusted:true,connection:{connected:true},lastRunId:'turn',
+            contextUsage:{usedTokens:700,windowTokens:1000,breakdown:{groups:{messages:681},files:[]}}});
+          update();await flush();
+          meter.dispatchEvent({type:'pointerenter',pointerType:'mouse',buttons:0});
+          assert.equal($('context-notice').dataset.detail,'true');assert.equal(panel.hidden,true);
+          meter.onclick();assert.equal(panel.hidden,false);assert.match(flatText(panel),/대화를 압축/);
+          const rules=panel.children[0].children[1];
+          assert.equal(rules.open,false);rules.open=true;
+          assert.match(flatText(rules),/지침 파일 목록을 받지 못했어요/);
+          active.contextUsage=null;update();
+          assert.equal(panel.hidden,true);assert.equal(flatText(panel).trim(),'');
+          assert.deepEqual(calls,['/api/session/context-notice']);
         })()""")
 
     def test_model_thresholds_and_inline_details_use_model_totals(self):

@@ -86,6 +86,15 @@ class CLIProbeTests(unittest.TestCase):
                 with self.assertRaises(BridgeError):
                     cli_arguments(['fixture-cli'], info, runtime_profile=CHAT_RUNTIME_PROFILE)
 
+    def test_partial_messages_capability_matches_the_exact_launch_flag(self):
+        flag = '--include-partial-messages'
+        for advertised, expected in (('', False), (flag, True), (flag + '-extra', False), ('x' + flag, False)):
+            with self.subTest(advertised=advertised):
+                info = self.probe(VERSION, HELP + ' ' + advertised)
+                session = ClaudeSession(['fixture-cli'], info, Path.cwd(), lambda *_: None)
+                self.assertIs(flag in cli_arguments(session.command, info), expected)
+                self.assertIs(session.capabilities['partialMessages'], expected)
+
     def test_chat_uses_advertised_aliases_with_all_isolation_arguments(self):
         info = self.probe(VERSION, '-p ' + HELP.replace('--disallowedTools', '--disallowed-tools <tools...>'))
         args = cli_arguments(['fixture-cli'], info, runtime_profile=CHAT_RUNTIME_PROFILE)

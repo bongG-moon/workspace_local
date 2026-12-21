@@ -29,6 +29,7 @@ globalThis.WorkspaceRequestTiming = (() => {
     const reading=typeof requestReadingAnchor==="function"?requestReadingAnchor():null;
     if(typeof syncRequestRecordLayout==="function")syncRequestRecordLayout(runId);
     const conversation=$("conversation"),children=[...conversation.children],anchors=new Map(),slots=new Map();
+    globalThis.WorkspaceAnswerBranch?.sync(children,records);
     for(const child of children){
       if((child.classList.contains("assistant")||child.classList.contains("user"))&&child.dataset.runId)anchors.set(child.dataset.runId,child);
       else if(child.classList.contains("request-record-slot"))slots.set(child.dataset.runId,child);

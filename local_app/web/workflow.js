@@ -506,6 +506,10 @@ globalThis.WorkspaceWorkflow = (() => {
     event.preventDefault();const context=editor;if(!context||!current(context)||mutations.has(context.id))return;
     const text=$("request-editor-text").value.trim();if(!text)return $("request-editor-text").focus();
     if(/^\/effort(?:\s|$)/u.test(text)){$("request-editor-error").textContent="현재 요청이 끝난 뒤 Effort를 변경해 주세요. 입력은 그대로 유지합니다.";return;}
+    if(globalThis.WorkspaceChatTools?.localCommand?.(text) || /^\/(?:skills?|plugin|mcp|model|permissions)(?:\s|$)/i.test(text)){
+      $("request-editor-error").textContent="이 명령은 대기하거나 예약할 수 없어요. 업무 입력창에서 직접 확인해 주세요.";
+      return;
+    }
     let schedule;
     if(context.kind!=="queue") {
       try {schedule={...scheduleTiming(),enabled:!pausedByUser(context.item)};}
@@ -523,7 +527,8 @@ globalThis.WorkspaceWorkflow = (() => {
     if($("workflow-dialog").open)$("workflow-dialog").close();
     render();
   }
-  $("followup-now").onclick=()=>send("steer");
+  // Resolve local commands before any interruption or queue mutation.
+  $("followup-now").onclick=()=>submit({steer:true});
   $("workflow-open").onclick=()=>{$("workflow-message").textContent="";showDialog("workflow-dialog");render();refresh();};
   $('inline-queue-manage').onclick=$('inline-queue-more').onclick=$('inline-queue-review').onclick=()=>{if(active&&!appClosed)return $('workflow-open').onclick();};
   $("workflow-close").onclick=() => $("workflow-dialog").close();

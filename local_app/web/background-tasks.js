@@ -18,6 +18,10 @@ globalThis.WorkspaceBackgroundTasks = (() => {
       const id=text(value.id||value.taskId,200),runId=text(value.runId,100);
       if(!id)continue;
       const record={id,runId,connectionGeneration:text(value.connectionGeneration||item.backgroundTasksGeneration,200),toolUseId:text(value.toolUseId,200),state:Object.hasOwn(labels,value.state)?value.state:"unknown",description:text(value.description,1000)||"백그라운드 작업",startedAt:stamp(value.startedAt),updatedAt:stamp(value.updatedAt),finishedAt:stamp(value.finishedAt)};
+      if(record.state==="running"){
+        if(["pending","unconfirmed"].includes(value.stopStatus))record.stopStatus=value.stopStatus;
+        else if(typeof value.stopToken==="string"&&/^[a-f0-9]{64}$/.test(value.stopToken))record.stopToken=value.stopToken;
+      }
       const receipt=value.completionReceipt;
       if(["completed","error","cancelled"].includes(record.state)&&receipt&&typeof receipt.id==="string"&&/^[a-f0-9]{64}$/.test(receipt.id)&&typeof receipt.seen==="boolean")record.completionReceipt={id:receipt.id,seen:receipt.seen};
       unique.set(recordKey(record),record);
@@ -80,7 +84,13 @@ globalThis.WorkspaceBackgroundTasks = (() => {
     const end=record.state==="running"?Date.now()/1000:record.finishedAt;
     return record.startedAt&&end&&end>=record.startedAt?duration(end-record.startedAt)+(record.state==="running"?" 경과":""):"";
   }
+  function updateRowTime(view){
+    setText(view.state,[view.label,timing(view.record)].filter(Boolean).join("  "));
+  }
   function updateClock(){
+    if(overview?.dialog.open)for(const view of overviewRows.values()){
+      if(view.record.state==="running")updateRowTime(view);
+    }
     if(!current())return;
     for(const view of views.values()){
       const record=view.record;setText(view.time,timing(record));view.time.hidden=!view.time.textContent;
@@ -90,7 +100,9 @@ globalThis.WorkspaceBackgroundTasks = (() => {
     }
   }
   function syncClock(){
-    const needed=current()&&!document.hidden&&[...views.values()].some(view=>view.record.state==="running");
+    const running=view=>view.record.state==="running";
+    const needed=!document.hidden&&((current()&&[...views.values()].some(running))||
+      (overview?.dialog.open&&[...overviewRows.values()].some(running)));
     if(needed&&clock===null)clock=setInterval(updateClock,1000);
     else if(!needed&&clock!==null){clearInterval(clock);clock=null;}
   }
@@ -210,7 +222,135 @@ globalThis.WorkspaceBackgroundTasks = (() => {
     if(changed){if(active?.id===id)sync();renderSessions();}
     globalThis.WorkspaceBackgroundReceipts?.changed();return changed;
   }
+  // The overview is a projection of the existing session snapshots. It does
+  // not select sessions, fetch transcripts or acknowledge their receipts.
+  const overviewRows=new Map(),stopping=new Set();
+  let launcher=null,launcherCount=null,overview=null;
+  const overviewKey=(id,row)=>JSON.stringify([id,row.connectionGeneration,row.id,row.startedAt]);
+  function makeOverview(){
+    const dialog=el("dialog",null,"background-overview"),head=el("div",null,"dialog-head");
+    dialog.id="background-overview";dialog.setAttribute("aria-labelledby","background-overview-title");
+    const title=el("h2","백그라운드 작업"),close=el("button",null,"icon-button");
+    close.setAttribute("aria-label","닫기");close.append(materialIcon("close"));
+    title.id="background-overview-title";close.type="button";close.onclick=()=>dialog.close();
+    const status=el("p",null,"background-overview-status"),list=el("div",null,"background-overview-list");
+    status.setAttribute("role","status");head.append(materialIcon("layers"),title,close);dialog.append(head,status,list);document.body.append(dialog);
+    dialog.onclose=()=>{
+      if(dialog.open)return;
+      overviewRows.clear();list.replaceChildren();syncClock();
+      globalThis.WorkspaceBackgroundReceipts?.changed();
+    };
+    return {dialog,status,list};
+  }
+  function openOverview(){
+    if(appClosed||currentMode!=="work")return false;
+    overview ||= makeOverview();
+    if(!overview.dialog.open){
+      overviewRows.clear();overview.list.replaceChildren();
+      showDialog(overview.dialog.id);
+      globalThis.WorkspaceBackgroundReceipts?.changed();
+    }
+    refreshOverview();return true;
+  }
+  async function showRequest(view){
+    const {id,record}=view,run=record.runId;
+    if(!run||appClosed||!overview.dialog.open)return;
+    const missing=()=>toast("원래 요청이 현재 대화의 표시 범위에 없어요.");
+    if(active?.id!==id||pendingSelection||secondaryViewOpen()){
+      let clipped=false;
+      try{
+        const opened=await selectSession(id,{canActivate:item=>{
+          if(!overview.dialog.open||item.id!==id||sessionKind(item)!=="work")return false;
+          clipped=!item.messages?.some(row=>row.role==="user"&&row.runId===run);
+          return !clipped;
+        }});
+        if(!opened){if(clipped)missing();return;}
+      }catch(error){if(!appClosed)toast(error.message);return;}
+    }
+    if(active?.id!==id||!overview.dialog.open||pendingSelection||appClosed)return;
+    const target=()=>[...$("conversation").children].find(node=>node.dataset.runId===run&&node.classList.contains("user")&&isRequestMessage(node));
+    if(!target()){missing();return;}
+    const ticket=selectionGeneration;
+    overview.dialog.close();globalThis.WorkspaceStream?.pause();
+    requestAnimationFrame(()=>{
+      if(appClosed||pendingSelection||selectionGeneration!==ticket||active?.id!==id||secondaryViewOpen()||document.querySelector("dialog[open]"))return;
+      const node=target();
+      if(!node){missing();return;}
+      node.scrollIntoView({block:"center",behavior:"instant"});node.tabIndex=-1;node.focus({preventScroll:true});
+      if(!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
+        node.animate?.([{backgroundColor:"var(--accent-tint)"},{backgroundColor:"transparent"}],{duration:1100});
+    });
+  }
+  async function stopOne(view){
+    const {id,key,record,stop}=view;
+    if(!record.stopToken||stopping.has(key)||appClosed||!overview.dialog.open)return;
+    const confirmed=await confirmAction({title:"이 작업만 중지할까요?",danger:true,confirmLabel:"이 작업만 중지",returnFocus:stop,
+      message:view.title.textContent+"\n"+record.description+"\n\n같은 업무의 다른 작업은 계속 실행됩니다."});
+    if(!confirmed||appClosed||!overview.dialog.open||stopping.has(key)||overviewRows.get(key)!==view||
+       view.record.stopToken!==record.stopToken||view.record.state!=="running")return;
+    stopping.add(key);refreshOverview();
+    try{
+      const reply=await api("/api/session/background-stop",{id,taskId:record.id,connectionGeneration:record.connectionGeneration,stopToken:record.stopToken});
+      if(!appClosed&&reply?.id===id)applySession(reply);
+    }catch(error){if(!appClosed)toast(error.message||"중지 결과를 확인하지 못했어요.");}
+    finally{stopping.delete(key);if(!appClosed)refreshOverview();}
+  }
+  function overviewRow(id,key){
+    const card=el("article"),name=el("strong"),title=el("span",null,"bg-owner"),state=el("span",null,"bg-state");
+    const copy=el("div",null,"bg-identity"),meta=el("div",null,"bg-meta"),actions=el("div",null,"bg-actions");
+    const jump=el("button","요청 보기","bg-jump"),stop=el("button","중지","bg-stop");
+    jump.type=stop.type="button";jump.append(materialIcon("arrow"));actions.append(jump,stop);
+    meta.append(title,state);copy.append(name,meta);card.append(copy,actions);overview.list.append(card);
+    const view={id,key,card,name,title,state,jump,stop};
+    jump.onclick=()=>showRequest(view);stop.onclick=()=>stopOne(view);overviewRows.set(key,view);
+    return view;
+  }
+  function refreshOverview(){
+    const open=overview?.dialog.open;
+    let amount=0,unknown=0;
+    const seen=open?new Set():null;
+    if(!appClosed&&currentMode==="work")for(const item of sessions){
+      if(sessionKind(item)!=="work"||item.backgroundTasksMetadataOnly||!item.backgroundTasks?.length||hiddenSessionIds.has(item.id))continue;
+      if(!open){amount+=count(item);continue;}
+      for(const record of records(item)){
+        const key=overviewKey(item.id,record),running=record.state==="running";
+        if(running)amount++;
+        else if(record.state==="unknown")unknown++;
+        else if(!overviewRows.has(key))continue;
+        seen.add(key);
+        const view=overviewRows.get(key)||overviewRow(item.id,key);
+        view.record=record;view.card.dataset.state=record.state;
+        setText(view.name,record.description);setText(view.title,item.title||"업무");
+        const pending=running&&(record.stopStatus==="pending"||stopping.has(key));
+        view.label=record.state==="unknown"?"상태 확인 필요":record.stopStatus==="unconfirmed"?"중지 결과 확인 필요":pending?"중지 요청 중":labels[record.state].replace("백그라운드 ","");
+        updateRowTime(view);
+        view.jump.disabled=!record.runId;view.jump.title=record.runId?"원래 요청으로 이동":"원래 요청을 확인할 수 없어요.";
+        view.stop.hidden=!running||!record.stopToken||pending;
+        view.card.dataset.pending=String(!!pending);
+      }
+    }
+    if(!launcher&&amount){
+      const add=$("task-group-create");
+      if(add?.parentElement){
+        launcher=el("button",null,"background-overview-open");launcher.type="button";
+        launcherCount=el("span");
+        launcher.append(materialIcon("layers"),launcherCount);
+        launcher.title="백그라운드 작업\n실행 중인 작업을 모아 보고 원래 요청으로 이동합니다.";
+        launcher.setAttribute("aria-haspopup","dialog");launcher.onclick=openOverview;
+        add.parentElement.insertBefore(launcher,add);
+      }
+    }
+    if(launcher){
+      launcher.hidden=!amount;setText(launcherCount,String(amount));
+      launcher.setAttribute("aria-label","백그라운드 작업 "+amount+"개 실행 중");
+    }
+    if(!open)return;
+    for(const [key,view]of overviewRows)if(!seen.has(key)){view.card.remove();overviewRows.delete(key);}
+    syncClock();
+    setText(overview.status,!overviewRows.size?"실행 중인 백그라운드 작업이 없어요.":
+      "실행 중 "+amount+"개"+(unknown?"  /  상태 확인 필요 "+unknown+"개":""));
+  }
   document.addEventListener("visibilitychange",()=>{updateClock();syncClock();});
   globalThis.addEventListener("pagehide",()=>reset());
-  return {records,running,count,unread,badge,status,summary,details,reconcile,reset,restore,sync,applySession,acknowledge};
+  return {records,running,count,unread,badge,status,summary,details,reconcile,reset,restore,sync,applySession,acknowledge,openOverview,refreshOverview};
 })();

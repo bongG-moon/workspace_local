@@ -111,7 +111,7 @@ internal static class HistoryCheck
             string actual = Prefix(root, pair.Key);
             if (actual != pair.Value) differences.Add(Path.GetFileName(pair.Key) + "=" + actual);
         }
-        output.AppendFormat("0.23.54 기준 " + Reference.Build + " | 주요 파일 {0}/{1} 일치", Reference.Files.Count - differences.Count, Reference.Files.Count);
+        output.AppendFormat("0.23.55 기준 " + Reference.Build + " | 주요 파일 {0}/{1} 일치", Reference.Files.Count - differences.Count, Reference.Files.Count);
         if (differences.Count > 0) output.Append(" | 차이 또는 미확인(?) " + String.Join(" ", differences));
         output.AppendLine();
     }

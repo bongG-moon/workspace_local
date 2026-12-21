@@ -163,7 +163,7 @@ internal sealed class ProgressWindow:Form {
     }
     [STAThread]private static void Main(){
         bool first;
-        using(var mutex=new Mutex(true,@"Local\AX-Workspace-Freezing-Check-054",out first)){
+        using(var mutex=new Mutex(true,@"Local\AX-Workspace-Freezing-Check-055",out first)){
             if(!first)return;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);

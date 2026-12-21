@@ -1,0 +1,314 @@
+"use strict";
+// One transient pane. Local replies never become Claude messages or completion receipts.
+globalThis.WorkspaceChatTools = (() => {
+  const prompt = $("prompt"), composer = $("composer"), endpoint = "/api/session/side-question";
+  const launcher = el("button",null,"ax-aside-launch");
+  launcher.append(materialIcon("quick-ask"),el("span","빠른 질문"));
+  launcher.type = "button";
+  launcher.title = "빠른 질문  /btw\n진행 중인 작업을 멈추지 않고 따로 물어봅니다.";
+  launcher.setAttribute("aria-expanded","false");
+  launcher.setAttribute("aria-controls","ax-chat-tools");
+  $("composer-input-hints").querySelector(".composer-trigger-hints").append(launcher);
+  const pane = el("section",null,"ax-chat-tools");
+  pane.id = "ax-chat-tools";
+  pane.hidden = true;
+  pane.setAttribute("role","region");
+  pane.setAttribute("aria-labelledby","ax-chat-tools-title");
+  document.body.append(pane);
+  let view = null;
+  const labels = {
+    "ax-help":"업무 채팅에서 쓸 수 있는 기능", btw:"빠른 질문으로 따로 묻기",
+    tasks:"실행 중인 백그라운드 작업 모아보기", recap:"현재 업무를 한 줄로 요약",
+    export:"화면의 질문과 답변을 확인하고 복사", memory:"적용된 지침 파일 확인",
+    goal:"조건을 만족할 때까지 작업", loop:"일정 간격으로 요청 반복", verify:"개발한 앱의 실행 검증",
+    ultracode:"복잡한 작업을 나눠 처리하는 설정", "add-dir":"추가 작업 폴더 권한 안내",
+    diff:"요청으로 달라진 파일 확인", rewind:"과거 답변에서 다시 시작하는 방법",
+    invisible:"붙여넣은 내용의 숨은 문자 확인", "mcp-skills":"MCP 서버의 스킬 지원 범위",
+    "earlier-results":"백그라운드 작업의 앞선 답변 확인"
+  };
+  const tips = {
+    btw:"입력창의 ‘빠른 질문’을 누르거나 /btw 뒤에 질문을 적어 보세요. 참고할 답변을 고르고 ‘질문하기’를 누르면 별도 AI 요청으로 보냅니다. 본 대화와 대기열에는 추가하지 않아요.",
+    tasks:"/tasks로 이 앱의 실행 중인 백그라운드 작업을 확인하세요. ‘요청 보기’는 원래 업무로 이동합니다. 개별 중지는 지원되는 작업에만 표시됩니다.",
+    recap:"/recap으로 현재 세션의 한 줄 요약을 요청합니다. 지원 여부를 확인할 수 없으면 최근 답변을 발췌해 보여 드립니다.",
+    export:"/export로 이 업무 화면에 남은 최근 메시지 150개에서 질문과 답변을 확인하고 복사할 수 있어요. 첨부와 도구 기록은 제외합니다.",
+    memory:"Claude가 답변할 때 참고하는 작업 규칙과 작성 방식이 담긴 파일입니다. 상단 컨텍스트 사용량에서 ‘적용 지침’을 펼치면 현재 연결이 알려 준 파일을 확인할 수 있어요. 여기서 파일을 수정하지는 않습니다.",
+    goal:"예시  /goal 검토표의 누락 항목이 없을 때까지 확인해 줘\n완료 조건에 도달할 때까지 여러 차례 실행될 수 있어요. 중단할 때는 /goal clear를 사용하세요.",
+    loop:"예시  /loop 10m 진행 파일을 확인해 줘\n현재 Claude 세션에서 반복합니다. 앱에서 관리할 일정은 ‘실행 예약’을 사용하세요. 같은 작업을 두 곳에 등록하지 마세요.",
+    verify:"예시  /verify 로그인 화면의 취소 동작을 검증해 줘\n개발 프로젝트를 빌드하고 실행해 동작을 확인하는 스킬입니다. 문서 검토는 확인할 기준을 적어 일반 요청으로 보내세요.",
+    ultracode:"Ultracode는 여러 단계의 작업을 나눠 처리하는 Claude 설정입니다. Effort와 별개이고 모델과 조직 정책에 따라 달라집니다. 지원 환경의 원본 Claude Code에서 /effort를 열어 설정하세요. 여기서는 설정을 바꾸지 않습니다.",
+    "add-dir":"폴더 추가는 파일 수정 권한까지 넓힐 수 있어요. 필요한 문서만 참고할 때는 ‘자료 추가’를 사용하세요. 별도 업무라면 원하는 폴더로 새 업무를 만들고 신뢰 범위를 확인하세요. 폴더 권한은 변경하지 않았습니다.",
+    diff:"/diff로 최근 요청의 변경 파일을 확인하세요. 폴더에서 감지한 변경에는 다른 프로그램에서 수정한 파일도 포함될 수 있어요. 변경 전 기록이 있는 텍스트 파일은 내용을 비교할 수 있습니다.",
+    rewind:"답변에서 ‘여기까지 새 업무로’를 선택하면 그 시점까지의 대화 발췌로 다시 시작할 수 있어요. 파일과 외부 처리 결과는 되돌리지 않습니다. 공유 폴더의 파일은 현재 상태로 유지됩니다.",
+    invisible:"/invisible 뒤에 확인할 문장을 붙여 넣으세요. 방향 제어 문자와 일부 폭 없는 문자를 이 화면에서만 검사합니다. 한글과 이모지를 포함한 원문은 수정하지 않습니다.",
+    "mcp-skills":"기존 MCP 연결은 /mcp, 설치한 스킬은 /skills에서 확인하세요. MCP 서버가 직접 제공하는 스킬은 현재 AX의 Claude 실행 방식에서 사용할 수 없습니다.",
+    "earlier-results":"백그라운드 작업이 추가로 답변한 경우 원래 업무의 요청 기록과 후속 답변을 확인하세요. /tasks로 실행 중인 작업을 찾을 수 있습니다. earlier_results는 일괄 JSON 출력용 항목입니다."
+  };
+  const native = new Set(["recap","goal","loop","verify"]);
+  function button(label,fn,cls="quiet-button") {
+    const b=el("button",label,cls);
+    b.type="button";b.onclick=fn;return b;
+  }
+  function current(v) {
+    return v===view && !appClosed && !pendingSelection && v.id===active?.id &&
+      v.epoch===selectionGeneration && v.workspace===active?.workspace && !isGeneralChat() && !secondaryViewOpen();
+  }
+  function position() {
+    if (!view) return;
+    const box=composer.getBoundingClientRect();
+    const w=Math.min(view.wide?560:464,innerWidth-24);
+    pane.style.width=w+"px";
+    const anchor=!view.wide && !launcher.hidden ? launcher.getBoundingClientRect?.() : null;
+    const left=anchor?.width ? Math.max(box.left,Math.min(box.right-w,anchor.left+anchor.width/2-w/2)) : box.right-w;
+    pane.style.left=Math.round(Math.max(12,Math.min(innerWidth-w-12,left)))+"px";
+    const y=Math.max(Math.min(innerHeight-12,box.top-8),Math.min(innerHeight-12,340));
+    pane.style.bottom=(innerHeight-y)+"px";
+    pane.style.maxHeight=Math.min(y-12,innerHeight*0.72)+"px";
+  }
+  function close() {
+    const old=view;
+    if (!old) return;
+    view=null;
+    old.resize?.disconnect();
+    window.removeEventListener("resize",position);
+    pane.hidden=true;pane.replaceChildren();
+    launcher.setAttribute("aria-expanded","false");
+    if(old.request && !appClosed) api(endpoint,{id:old.id,action:"cancel",requestId:old.request}).catch(()=>{});
+  }
+  function sync() {
+    launcher.hidden=!active || isGeneralChat() || boot.demo || !active.trusted;
+    if (view && !current(view)) close();
+  }
+  function begin(title,wide=false,shortcut="") {
+    close();globalThis.WorkspaceComposer?.close();globalThis.WorkspaceInlineControls?.close();
+    const v=view={id:active.id,workspace:active.workspace,epoch:selectionGeneration,wide};
+    const heading=el("h3",title);heading.id="ax-chat-tools-title";
+    if(shortcut)heading.append(el("span"," ("+shortcut+")","ax-aside-shortcut"));
+    pane.dataset.mode=wide?"command":"question";
+    const dismiss=button("",()=>{close();prompt.focus({preventScroll:true});},"icon-button");
+    dismiss.append(materialIcon("close"));
+    dismiss.setAttribute("aria-label","닫기");
+    const head=el("div",null,"ax-aside-head");
+    head.append(materialIcon(wide?"terminal":"quick-ask"),heading,dismiss);pane.append(head);pane.hidden=false;pane.scrollTop=0;
+    position();window.addEventListener("resize",position);
+    if(globalThis.ResizeObserver){v.resize=new ResizeObserver(position);v.resize.observe(composer);}
+    return v;
+  }
+  function editDraft(value) {
+    prompt.value=value;saveDraft();globalThis.WorkspaceDraftPersistence?.changed(active.id);
+    prompt.focus({preventScroll:true});prompt.setSelectionRange(value.length,value.length);
+    globalThis.WorkspaceComposer?.close();
+  }
+  function insert(v,answer) {
+    if(!current(v)||prompt.disabled||prompt.readOnly||sending||choiceSubmission||globalThis.WorkspaceUpgrade?.isLocked())return;
+    const before=prompt.value===v.command?"":prompt.value;
+    const text=(before.trim()?before+"\n\n":"")+answer;
+    if(text.length>(prompt.maxLength>0?prompt.maxLength:32000))return toast("입력 한도를 넘어 추가하지 못했어요. 답변의 일부만 복사해 주세요.");
+    close();editDraft(text);
+  }
+  async function openSide(question="",command=null) {
+    if(!active||pendingSelection||isGeneralChat()||appClosed)return;
+    const v=begin("빠른 질문",false,"/btw");v.command=command;v.side=true;
+    launcher.setAttribute("aria-expanded","true");
+    const choice=el("select"), input=el("textarea");
+    choice.id="ax-aside-source";choice.setAttribute("aria-label","참고할 완료 답변");choice.disabled=true;
+    input.rows=3;input.maxLength=3000;input.value=question;
+    input.placeholder="지금 하던 일은 계속돼요. 무엇이 궁금하세요?";
+    input.setAttribute("aria-label","빠른 질문 내용");
+    const hint=el("p","완료된 답변을 확인하고 있어요.","ax-aside-hint");
+    const result=el("div",null,"ax-aside-text");
+    result.setAttribute("role","status");result.hidden=true;
+    const actions=el("div",null,"ax-aside-actions");
+    const ask=button("질문하기",send,"primary-button");
+    ask.disabled=true;
+    const cancel=button("취소",()=>{close();prompt.focus();});
+    actions.append(cancel,ask);
+    const label=el("label","참고할 답변");label.htmlFor=choice.id;
+    const source=el("div",null,"ax-aside-source"),field=el("div",null,"ax-aside-field");
+    source.append(label,choice);field.append(input,actions);
+    hint.id="ax-aside-notice";input.setAttribute("aria-describedby",hint.id);
+    pane.append(source,field,hint,result);
+    input.focus({preventScroll:true});
+    function update(){
+      ask.disabled=!!v.request||choice.disabled||!input.value.trim()||input.value.length>3000;
+    }
+    input.oninput=update;
+    input.onkeydown=e=>{
+      if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!e.repeat){
+        e.preventDefault();if(!ask.disabled)void send();
+      }
+    };
+    try{
+      const r=await api(endpoint,{id:v.id,action:"sources"});
+      if(!current(v)||r.id!==v.id)return;
+      for(const row of r.sources)choice.add(new Option((row.clipped?"[앞부분] ":"")+row.label,row.key));
+      choice.add(new Option("답변 없이 질문만 보내기",""));
+      globalThis.WorkspaceAppearance?.enhanceSelect?.(choice);
+      choice.disabled=false;
+      hint.textContent="질문과 선택한 답변만 AI에 보내며 토큰을 사용해요. 파일이나 도구는 사용하지 않고 이 대화에도 남지 않아요.";
+      update();
+    }catch(err){if(current(v))hint.textContent=err.message;}
+    async function send(){
+      if(!current(v)||ask.disabled||!input.value.trim())return;
+      v.request=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+      choice.disabled=input.disabled=ask.disabled=true;
+      ask.textContent="답변 작성 중…";result.hidden=true;
+      try{
+        const r=await api(endpoint,{id:v.id,action:"ask",requestId:v.request,source:choice.value,question:input.value.trim()});
+        if(!current(v)||r.id!==v.id||r.requestId!==v.request)return;
+        pane.dataset.mode="answer";
+        source.hidden=field.hidden=true;
+        hint.textContent=input.value.trim();
+        result.textContent=r.answer;result.hidden=false;
+        const add=button("입력창에 넣기",()=>insert(v,r.answer),"primary-button");
+        actions.replaceChildren(button("닫기",()=>{close();prompt.focus();}),add);
+        pane.append(actions);add.focus({preventScroll:true});
+      }catch(err){
+        if(!current(v))return;
+        result.textContent=err.message;result.hidden=false;
+        choice.disabled=input.disabled=false;ask.textContent="다시 질문";
+      }finally{v.request=null;if(current(v))update();}
+    }
+  }
+  function reported(name) {
+    const connection=active?.connection;
+    return connection?.connected===true && connection?.reported?.commands===true &&
+      Array.isArray(connection.slashCommands) && connection.slashCommands.some(item=>
+        (typeof item==="string"?item:item?.name)?.replace?.(/^\//,"")===name);
+  }
+  function shownRows(){
+    const rows=(active.messages||[]).slice(-150);
+    const cut=rows.findLastIndex(m=>m.workspaceDetached || (m.role==="user" && /^\s*\/clear(?:\s|$)/i.test(m.text)));
+    return rows.slice(cut+1).filter(m=>["user","assistant"].includes(m.role)&&!m.pending&&!m.interrupted&&m.text?.trim());
+  }
+  function commandType(name){
+    if(native.has(name)&&reported(name))return "Claude";
+    return ["ax-help","btw","tasks","export","memory","diff","invisible","recap"].includes(name)?"앱":"안내";
+  }
+  function helpList(){
+    const v=begin("업무 채팅 명령",true);
+    pane.append(el("p","항목을 선택하면 실행하지 않고 사용법만 보여 줍니다.","ax-aside-hint"));
+    const list=el("div",null,"ax-command-list");
+    for(const [key,label] of Object.entries(labels)){
+      if(key==="ax-help")continue;
+      const row=button("",()=>{if(current(v))localAnswer(key,"--help");},"ax-command");
+      const type=commandType(key);
+      row.append(el("code","/"+key),el("span",label),el("small",type));
+      list.append(row);
+    }
+    pane.append(list);
+    list.firstElementChild.focus({preventScroll:true});
+  }
+  function localAnswer(name,arg) {
+    if(name==="ax-help")return helpList();
+    const help=arg==="--help";
+    let text=tips[name]||"",copy=false;
+    if(!help&&name==="memory"){
+      const names=globalThis.WorkspaceProductivityActions?.instructionNames?.()||[];
+      text=(names.length?"현재 적용 지침\n"+names.join("\n"):"현재 연결에서 적용 지침 목록을 확인하지 못했어요.")+"\n\n"+tips.memory;
+    }else if(!help&&name==="diff"){
+      const latest=active.lastRunId;
+      const lines=[];
+      if(latest&&active.trusted)for(const list of [active.artifacts,active.observedChanges]){
+        for(const row of list||[]){
+          if(row.runId!==latest||!row.name||lines.length>=20)continue;
+          const what=row.change==="deleted"?"삭제":row.change==="created"?"생성":"변경";
+          lines.push(what+"   "+row.name+(row.attribution==="observed"?"  (폴더에서 감지)":""));
+        }
+      }
+      text=(lines.length?"최근 요청의 파일 변경 (최대 20개)\n"+lines.join("\n"):"최근 요청에서 확인된 파일 변경이 없어요.")+"\n\n"+tips.diff;
+    }else if(!help&&name==="export"){
+      const rows=shownRows();
+      text=rows.map(m=>(m.role==="user"?"나":"AX Workspace")+"\n"+m.text).join("\n\n");
+      copy=!!text;
+      if(!text)text="현재 화면에 복사할 대화가 없어요.";
+    }else if(!help&&name==="recap"){
+      const answer=shownRows().findLast(m=>m.role==="assistant"&&!m.backgroundReply&&(!busyStates.has(active.state)||m.runId!==active.lastRunId));
+      text=answer?"최근 답변 발췌\n"+answer.text.trim().replace(/\s+/g," ").slice(0,320):"아직 발췌할 완료 답변이 없어요.";
+    }else if(!help&&name==="invisible"&&arg){
+      const matches=[...arg.matchAll(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu)];
+      text=matches.length?"확인할 문자 "+matches.length+"개\n"+matches.slice(0,16).map(m=>
+        (m.index+1)+"번째   U+"+m[0].codePointAt(0).toString(16).padStart(4,"0").toUpperCase()).join("\n")+
+        (matches.length>16?"\n처음 16개 위치만 표시합니다.":""):"검사 대상인 숨은 문자가 없습니다.";
+    }
+    const v=begin("/"+name+"   "+labels[name],true);
+    if(native.has(name))pane.append(el("p",reported(name)?"현재 업무에서 지원하는 명령입니다.":"현재 연결에서 실행 지원을 확인하지 못해 로컬 안내를 표시합니다.","ax-aside-hint"));
+    if(copy)pane.append(el("p","최근 메시지 150개 이내의 질문과 답변입니다. 파일을 저장하거나 전송하지 않았습니다.","ax-aside-hint"));
+    const body=el("div",text,"ax-aside-text");body.setAttribute("role","status");pane.append(body);
+    if(copy)pane.append(button("대화 복사",async()=>{
+      if(!current(v))return;
+      try{await navigator.clipboard.writeText(text);if(current(v))toast("대화를 복사했습니다.");}
+      catch{if(current(v))toast("원하는 부분을 선택해 복사해 주세요.");}
+    }));
+    if(help){
+      const back=button("명령 목록",()=>{if(current(v))helpList();});
+      pane.append(back);back.focus({preventScroll:true});
+    }else if(native.has(name)&&!reported(name)&&!active.connection?.connected&&!busyStates.has(active.state)&&!boot.demo)
+      pane.append(button("연결 확인",()=>{if(current(v)){close();void globalThis.WorkspaceComposer?.prepareConnection();}}));
+  }
+  function localCommand(raw){
+    const match=/^\/([a-z][a-z-]*)(?:\s+([\s\S]*))?$/i.exec(raw.trim());
+    if(!match)return null;
+    const name=match[1].toLowerCase(),arg=match[2]||"";
+    if(!Object.hasOwn(labels,name))return null;
+    // CLI-discovered actions retain the existing send, trust, approval and queue paths.
+    if(native.has(name)&&reported(name)&&arg!=="--help")return null;
+    return {name,arg};
+  }
+  function handle(raw){
+    if(view && !view.side)close();
+    if(!active||isGeneralChat()||appClosed||pendingSelection)return false;
+    const command=localCommand(raw);
+    if(!command)return false;
+    const {name,arg}=command;
+    if(name==="btw"&&arg!=="--help"){
+      if(arg.length>3000){toast("빠른 질문은 3,000자까지 입력해 주세요.");return true;}
+      void openSide(arg,raw);return true;
+    }
+    if(name==="tasks"&&!arg&&globalThis.WorkspaceBackgroundTasks?.openOverview){
+      close();globalThis.WorkspaceComposer?.close();WorkspaceBackgroundTasks.openOverview();
+    }else localAnswer(name,arg);
+    if(prompt.value===raw && (!arg||arg==="--help")){
+      const focus=pane.contains(document.activeElement)?document.activeElement:null;
+      editDraft("");focus?.focus({preventScroll:true});
+    }
+    return true;
+  }
+  function suggest(query,rows){
+    if(!active||isGeneralChat())return rows;
+    const prefix=query.toLowerCase();
+    // Keep one row per AX shortcut, even when the CLI also names that command.
+    const names=new Set(prefix?Object.keys(labels).filter(n=>n.startsWith(prefix)):["btw","tasks","ax-help"]);
+    const existing=[];
+    const shortcuts=[];
+    for(const row of rows){
+      const name=row.invocation.replace(/^\//,"").toLowerCase();
+      if(!Object.hasOwn(labels,name)){existing.push(row);continue;}
+      if(commandType(name)==="Claude"){
+        // Preserve the CLI's support checks and the original spelling.
+        existing.push(row);names.delete(name);
+      }else names.add(name);
+    }
+    for(const name of names){
+      const axKind=commandType(name);
+      shortcuts.push({id:"ax-"+name,label:"/"+name,invocation:"/"+name,
+        description:labels[name],supported:true,source:"ax",axKind});
+    }
+    // Reserve space for local actions without changing the first CLI suggestion on "/".
+    const split=prefix?0:Math.min(existing.length,2);
+    const merged=[...existing.slice(0,split),...shortcuts,...existing.slice(split)];
+    const exact=merged.findIndex(row=>row.invocation.toLowerCase()==="/"+prefix);
+    if(exact>0)merged.unshift(...merged.splice(exact,1));
+    return merged.slice(0,40);
+  }
+  launcher.onclick=()=>{if(view?.side)close();else void openSide();};
+  document.addEventListener("keydown",e=>{
+    if(!view||e.key!=="Escape"||e.isComposing||e.keyCode===229||document.querySelector("dialog[open]"))return;
+    e.preventDefault();e.stopPropagation();close();prompt.focus({preventScroll:true});
+  },true);
+  sync();
+  function isLocal(query){
+    const name=query.toLowerCase();
+    return Object.hasOwn(labels,name)&&!native.has(name);
+  }
+  return {sync,close,handle,suggest,openSide,isLocal,localCommand};
+})();

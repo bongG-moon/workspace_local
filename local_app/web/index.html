@@ -48,6 +48,10 @@
   <script src="/message-targets.js" defer></script>
   <script src="/input-recovery.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/answer-branch.js" defer></script>
+  <link rel="stylesheet" href="/answer-branch.css">
+  <script src="/chat-tools.js" defer></script>
+  <link rel="stylesheet" href="/chat-tools.css">
   <script src="/background-tasks.js" defer></script>
   <script src="/background-receipts.js" defer></script>
   <link rel="stylesheet" href="/background-tasks.css">
@@ -107,6 +111,8 @@
     <symbol id="i-book-open" viewBox="0 0 24 24"><path d="M12 6.5C9 4.5 5.5 4.3 2.5 5v14c3-.7 6.5-.5 9.5 1.5 3-2 6.5-2.2 9.5-1.5V5c-3-.7-6.5-.5-9.5 1.5Z"/><path d="M12 6.5v14"/></symbol>
     <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="i-quick-ask" viewBox="0 0 24 24"><path d="M12 4H7a4 4 0 0 0-4 4v12l4-3h9a4 4 0 0 0 4-4v-1M7 9h4m-4 4h7M18 2l1.1 3L22 6l-2.9 1L18 10l-1.1-3L14 6l2.9-1Z"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4h16v12H8l-4 4Z"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
     <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></symbol>
@@ -536,7 +542,7 @@
       <p><strong>P&amp;T AI Square 메뉴가 보인다면</strong><br>별도로 설치한 스토어 확장입니다. 도구를 골라 상세 안내를 읽고 사용할 업무나 공통 범위를 선택하세요. 설치 방법은 도구마다 다릅니다. <a href="/manual/guide#organization-store-guide" target="_blank" rel="noopener noreferrer">스토어 설치와 업데이트 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>‘LLM 토큰 사용량’은 무엇인가요?</strong><br>팀 예산의 사용 금액과 한도입니다. 토큰 개수는 아니며, 조회가 안 돼도 대화와 업무는 사용할 수 있어요. <a href="/manual/guide#llm-usage-guide" target="_blank" rel="noopener noreferrer">사용량 표시와 조회 오류 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
       <p><strong>클릭이나 드래그가 잘 안 된다면</strong><br>설정에서 ‘클릭 호환성’을 확인하세요. 변경 사항은 선택을 저장하고 앱을 완전히 종료한 뒤 다시 열면 적용됩니다. <a href="/manual/guide#input-compatibility" target="_blank" rel="noopener noreferrer">클릭 호환성 설정 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
-      <p><strong>오류가 나거나 연결이 안 된다면</strong><br>오류 옆에 ‘확인할 사항’이 보이면 눌러 원인과 조치 방법을 읽으세요. 해결되지 않으면 사용 안내서의 ‘도움이 필요할 때’를 확인해 주세요. <a href="/manual/guide#claude-error-help" target="_blank" rel="noopener noreferrer">오류별 해결 방법 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
+      <p><strong>오류가 나거나 연결이 안 된다면</strong><br>오류 옆 ‘확인할 사항’에서 원인과 조치 방법을 확인하세요. <a href="/manual/guide#powershell-recovery" target="_blank" rel="noopener noreferrer">연결 오류와 화면 멈춤 복구 방법 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a> <a href="/manual/guide#claude-error-help" target="_blank" rel="noopener noreferrer">오류별 해결 방법 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p>
     </div>
     <div class="help-start"><p>창의 X를 눌러도 트레이에 앱 아이콘이 남아 있으면 작업은 계속됩니다. 앱을 끝내려면 <strong>설정 → 완전히 종료</strong> 또는 <strong>트레이 아이콘 우클릭 → 완전 종료</strong>를 선택하세요. <a href="/manual/guide#background" target="_blank" rel="noopener noreferrer">창 닫기와 알림 안내 <svg class="manual-link-icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg></a></p><p>입력 방법은 왼쪽 아래 <strong>단축키</strong>에서 빠르게 찾을 수 있어요.</p></div>
     </div></dialog>

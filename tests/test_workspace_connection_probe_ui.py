@@ -72,7 +72,9 @@ class ConnectionProbeUITests(unittest.TestCase):
           const p=$('claude-shell-panel'), test=$('claude-shell-test-connection');
           $('claude-shell-choice').options=[];p.open=$('settings-dialog').open=true;await p.ontoggle();
           for(const [value,action,title] of [['resume_session_not_found',/기록으로 새 대화/,/대화 기록/],
-              ['cli_authentication',/인증 실패/,/인증/]]){
+              ['cli_authentication',/인증 실패/,/인증/],
+              ['model_permission',/모델을 사용할 권한/,/모델 사용 권한/],
+              ['model_not_found',/모델을 찾을 수/,/모델을 다시 선택/]]){
             code=value;await test.onclick();
             assert.deepEqual(failures.at(-1),[code,ctx.taskId]);
             const data=$('claude-shell-diagnostic').textContent;
@@ -86,6 +88,10 @@ class ConnectionProbeUITests(unittest.TestCase):
             assert.doesNotMatch(text+$('error-launch-summary').textContent,/PRIVATE/);
             if(code==='resume_session_not_found')assert.match(text,action);else assert.doesNotMatch(text,/기록으로 새 대화/);
           }
+          code='cli_authentication';diagnostic.authAmbiguous=true;await test.onclick();
+          assert.match($('claude-shell-test-status').textContent,/모델의 사용 권한과 로그인/);
+          assert.doesNotMatch($('claude-shell-test-status').textContent,/인증 실패|PRIVATE/);
+          delete diagnostic.authAmbiguous;
           ctx.taskKind='chat';
           WorkspaceErrorHelp.update('PRIVATE','resume_session_not_found',ctx.taskId,diagnostic);
           WorkspaceErrorHelp.open(()=>$('error-help-dialog').open=true);

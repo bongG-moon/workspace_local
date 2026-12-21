@@ -407,36 +407,41 @@ def commit(app, sid, confirmation_token):
         note = task_handoff.normalize_handoff(dict(sourceTaskId=sid, sourceTitle=entry['sourceTitle'],
             summary=entry['summary'], configRoot=entry['configRoot'], source='app-history', recoveryKey=key,
             summaryMethod=entry.get('summaryMethod', 'claude')))
-        now = time.time()
-        child = dict(id=child_id, kind='work', runtimeProfile='work', workspace=entry['workspace'],
-                     title=app.unique_title(parent['title'][:92] + ' (복구)'), titleSource='manual', titleRevision=0,
-                     created=now, updated=now, lastActivityAt=now, pinned=False, trusted=True,
-                     messages=[], sessionId=None, seq=0, state='idle', events=[], requests={}, bridge=None,
-                     attachments=[], artifacts=[], lastRunId=None, modelOverride=None, handoff=note)
-        if 'workspaceRecovery' in parent:
-            recovery = workspace_recovery.normalize(parent['workspaceRecovery'], parent['workspace'])
-            child['workspaceRecovery'] = dict(previousWorkspace=recovery['previousWorkspace'],
-                workspace=entry['workspace'], requiresTrust=False, nativeSessionId=None)
-            child['_sessionControls'] = {'permissionMode': 'default'}
-        else:
-            child['_sessionControls'] = _ordinary_controls(parent)
-        previous_preferences = app.workspace_preferences.data
-        app.sessions[child_id] = child
-        try:
-            if 'permissionMode' in child['_sessionControls']:
-                app.workspace_preferences.remember_mode(child, child['_sessionControls']['permissionMode'])
-            elif parent.get('_inheritPermissionMode'):
-                child['_inheritPermissionMode'] = True
-                app.workspace_preferences.remember_mode(child, None, inherit=True)
-            app.save(child_id)
-        except (OSError, ValueError):
-            app.sessions.pop(child_id, None)
-            if app.workspace_preferences.data != previous_preferences:
-                try:
-                    app.workspace_preferences._save(previous_preferences)
-                except (OSError, ValueError):
-                    app.workspace_preferences.data = previous_preferences
-            # A body written before a failed index update is never imported into
-            # the session index; preserve it instead of deleting uncertain data.
-            raise
-        return {'ok': True, 'session': app.public(child)}
+        return save_history_child(app, parent, child_id, entry['workspace'], note, '복구')
+
+
+def save_history_child(app, parent, child_id, workspace, note, suffix):
+    """Commit a reviewed handoff under both app and workspace preference locks."""
+    now = time.time()
+    child = dict(id=child_id, kind='work', runtimeProfile='work', workspace=workspace,
+                 title=app.unique_title(parent['title'][:92] + f' ({suffix})'), titleSource='manual', titleRevision=0,
+                 created=now, updated=now, lastActivityAt=now, pinned=False, trusted=parent['trusted'],
+                 messages=[], sessionId=None, seq=0, state='idle', events=[], requests={}, bridge=None,
+                 attachments=[], artifacts=[], lastRunId=None, modelOverride=None, handoff=note)
+    if 'workspaceRecovery' in parent:
+        recovery = workspace_recovery.normalize(parent['workspaceRecovery'], parent['workspace'])
+        child['workspaceRecovery'] = dict(previousWorkspace=recovery['previousWorkspace'],
+            workspace=workspace, requiresTrust=False, nativeSessionId=None)
+        child['_sessionControls'] = {'permissionMode': 'default'}
+    else:
+        child['_sessionControls'] = _ordinary_controls(parent)
+    previous_preferences = app.workspace_preferences.data
+    app.sessions[child_id] = child
+    try:
+        if 'permissionMode' in child['_sessionControls']:
+            app.workspace_preferences.remember_mode(child, child['_sessionControls']['permissionMode'])
+        elif parent.get('_inheritPermissionMode'):
+            child['_inheritPermissionMode'] = True
+            app.workspace_preferences.remember_mode(child, None, inherit=True)
+        app.save(child_id)
+    except (OSError, ValueError):
+        app.sessions.pop(child_id, None)
+        if app.workspace_preferences.data != previous_preferences:
+            try:
+                app.workspace_preferences._save(previous_preferences)
+            except (OSError, ValueError):
+                app.workspace_preferences.data = previous_preferences
+        # A body written before a failed index update is never imported into
+        # the session index; preserve it instead of deleting uncertain data.
+        raise
+    return {'ok': True, 'session': app.public(child)}

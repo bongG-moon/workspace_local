@@ -33,6 +33,8 @@ MAX_TURN_EVIDENCE = 10000
 CONTROL_TIMEOUT = 10
 PREPARE_TIMEOUT = 60
 CLI_EOF_GRACE = 2
+AUTH_RESULT_GRACE = 2
+_PROVIDER_REFUSAL = re.compile(r'\b(?:api error:?\s*(?:401|403)|403 forbidden|permission_error|permission_denied)\b', re.I)
 # EOF grace + taskkill (10s) + two owned-process waits (5s each), with margin.
 CLOSE_WAIT_TIMEOUT = 25
 STOP_RESPONSE_TIMEOUT = 15
@@ -157,6 +159,22 @@ def _text_fingerprint(text):
     return hashlib.sha256(text.encode('utf-8', errors='replace')).digest()
 
 
+def _diagnostic_text(*details):
+    """Read bounded error fields only. Never stringify full frames, headers or config."""
+    fields = []
+    for item in details[:10]:
+        if isinstance(item, dict):
+            for part in (item, item.get('error')):
+                if isinstance(part, dict):
+                    fields.extend(value[:8192] for key in ('code', 'type', 'message', 'detail')
+                                  if isinstance(value := part.get(key), str))
+                elif isinstance(part, str):
+                    fields.append(part[:8192])
+        elif isinstance(item, str):
+            fields.append(item[:8192])
+    return '\n'.join(fields)
+
+
 def model_error_code(*diagnostics):
     """Classify explicit provider diagnostics, never normal assistant prose.
 
@@ -164,26 +182,39 @@ def model_error_code(*diagnostics):
     failures. Bounded text matching distinguishes those without retaining or
     displaying provider payloads, which may contain credentials.
     """
-    text = ' '.join(value[:8192] for value in diagnostics[:8] if isinstance(value, str)).casefold()
-    if re.search(r'(?:not allowed|not permitted|not authorized|not authorised)\s+(?:to\s+)?'
-                 r'(?:(?:access|use|request|call)\s+)?(?:(?:the|this|requested|selected)\s+)?models?\b|'
-                 r'(?:no |do not have |don\x27t have )(?:access|permission)\s+(?:to|for)\s+'
-                 r'(?:(?:access|use)\s+)?(?:(?:the|this|requested|selected)\s+)?models?\b|'
-                 r'(?:access|permission) denied[: ]+(?:to |for )?(?:the )?model\b|'
+    text = _diagnostic_text(*diagnostics).casefold().replace('’', "'")
+    if re.search(r'\b(?:(?:not allowed|not permitted|not authori[sz]ed|unauthori[sz]ed)\s+(?:to\s+)?'
+                 r'|(?:key|team|user|token|account)\s+(?:cannot|can\x27t)\s+'
+                 r'|(?:no|(?:do|does) not have|do(?:es)?n\x27t have|lacks?)\s+(?:the\s+)?'
+                 r'(?:access|permissions?)\s+(?:to|for)\s+'
+                 r'|(?:access|permission) denied[: ]+(?:(?:to|for) )?)'
+                 r'(?:(?:access|use|request|call|invoke)\s+)?(?:the |this )?'
+                 r'(?:(?:current|requested|selected|specified|following) )?models?\b(?!\.\w)|'
+                 r'\bmodel_(?:access_denied|permission_denied|not_allowed|forbidden)\b|'
+                 r'\baccess to (?:the |this )?model(?: [^\s:]{1,120})? (?:is |was )?denied\b|'
                  r'\bmodel\s*:?(?:\s+[^\s:]{1,120})?[: ]+(?:access denied|permission denied|'
-                 r'(?:is )?not (?:allowed|permitted|authorized|authorised))', text):
+                 r'(?:is )?not (?:allowed|permitted|authori[sz]ed)|'
+                 r'(?:is )?not (?:available|enabled) (?:to|for) (?:this |your |the )?(?:api[ _-]?key|token|team|account))\b|'
+                 r'모델(?:을|에 대한|에)?\s*(?:접근|사용|이용)(?:할)?\s*권한이?\s*없', text):
         return 'model_permission'
     if re.search(r'\b(?:unknown|unsupported|invalid) model\b|\bmodel\s*:?(?:\s+[^\s:]{1,120})?\s+'
                  r'(?:was |is )?(?:not found|does not exist|doesn\x27t exist|is not supported|not supported)|'
-                 r'\bmodel_not_found\b', text):
+                 r'\bmodel_not_found\b|\bselected model\b[^\n]{0,160}\bmay not exist\b', text):
         return 'model_not_found'
     return None
 
 
+def _credential_error(text):
+    """A generic 'Failed to authenticate' prefix can also wrap model denials."""
+    return bool(re.search(r'\b(?:oauth session expired|not logged in|invalid authentication credentials|'
+                          r'(?:invalid|incorrect|expired|missing)[ _-](?:x-)?api[ _-]?key|'
+                          r'(?:x-)?api[ _-]?key (?:is |has )?(?:invalid|expired|missing))\b', text, re.I))
+
+
 def model_error_message(code):
     if code == 'model_permission':
-        return ('선택한 모델을 현재 인증 정보로 사용할 권한이 없습니다. 입력창 아래 모델에서 '
-                '회사에서 허용한 모델을 선택한 뒤 다시 보내 주세요. Claude 로그인 오류와는 다를 수 있습니다.')
+        return ('현재 API 키나 계정에 이 모델의 사용 권한이 없어요. '
+                '‘모델 선택’에서 허용된 모델을 골라 다시 보내 주세요.')
     return ('선택한 모델을 현재 연결에서 찾거나 사용할 수 없습니다. 입력창 아래 모델에서 '
             '사용할 모델을 선택하거나 모델 이름을 확인한 뒤 다시 보내 주세요.')
 
@@ -681,6 +712,7 @@ class ClaudeSession:
         self.pending = {}
         self.tasks = set()
         self._background_tasks = BackgroundTaskRegistry(lambda value: self.emit('background_tasks', value))
+        self._background_stop_session = None
         self._message_runs = OrderedDict()
         self._turn_message_uuid = None
         self._native_reply_background = False
@@ -727,6 +759,7 @@ class ClaudeSession:
         self._context_auto_turn = False
         self._compact_boundary = None
         self._turn_model_error = None
+        self._pending_auth = None
         self.original_model = None
         self.model_override = None
         self.effort = None
@@ -800,7 +833,7 @@ class ClaudeSession:
 
     @property
     def capabilities(self) -> dict:
-        return {"partialMessages": "--include-partial-messages" in self.info.get("help", ""),
+        return {"partialMessages": bool(cli_option(self.info.get("help", ""), "--include-partial-messages")),
                 "setModel": bool(self._initialized and self.original_model and
                                  self._model_control_supported and not self.closed),
                 "setPermissionMode": bool(self._initialized and self._permission_control_supported
@@ -849,10 +882,11 @@ class ClaudeSession:
                 self._runtime_settings_error = 'connection_closed'
                 return False
             if response.get('subtype') != 'success':
-                error = str(response.get('error', ''))
-                model_error = model_error_code(error)
+                error = _diagnostic_text(response.get('error'))
+                model_error = model_error_code(response.get('error'))
                 if model_error or self._auth_error(error):
-                    self._runtime_settings_error = model_error or 'authentication_failed'
+                    self._runtime_settings_error = model_error or (
+                        'authentication_failed' if _credential_error(error) else 'authentication_ambiguous')
                     return False
             detail = response.get('response') if isinstance(response, dict) and response.get('subtype') == 'success' else None
             applied = detail.get('applied') if isinstance(detail, dict) else None
@@ -890,6 +924,8 @@ class ClaudeSession:
             self.close()
             if code in {'model_permission', 'model_not_found'}:
                 raise self._provider_error(code, model_error_message(code), '모델 선택')
+            if code == 'authentication_ambiguous':
+                raise self._ambiguous_auth_error('authentication_failed')
             raise self._provider_error(code, '현재 CLI 설정 응답을 확인하지 못했습니다. 연결과 인증 상태를 확인한 뒤 다시 시도해 주세요.', '연결과 인증 상태 확인')
 
     def _raise_control_auth_error(self, error):
@@ -898,6 +934,8 @@ class ClaudeSession:
             raise self._provider_error(model_error, model_error_message(model_error), '모델 선택')
         if self._auth_error(error):
             self.close()
+            if not _credential_error(error):
+                raise self._ambiguous_auth_error('authentication_failed')
             raise self._provider_error('authentication_failed', '현재 CLI 인증을 확인하지 못했습니다. 기존 Claude 실행 환경의 인증 상태를 확인해 주세요.', '기존 Claude 인증 상태 확인')
 
     def can_accept_current_control(self, control):
@@ -1040,7 +1078,7 @@ class ClaudeSession:
             if self.closed or response is None:
                 raise BridgeError("connection_closed", "모델을 변경하기 전에 업무 연결이 종료되었습니다.", "다음 요청으로 다시 연결")
             if response.get("subtype") != "success":
-                error = str(response.get("error", "")).casefold()
+                error = _diagnostic_text(response.get('error')).casefold()
                 self._raise_control_auth_error(error)
                 if any(word in error for word in ("unsupported", "unknown request", "unknown subtype")):
                     self._model_control_supported = False
@@ -1102,7 +1140,7 @@ class ClaudeSession:
             if self.closed or response is None:
                 raise BridgeError('connection_closed', '추론 수준을 변경하기 전에 업무 연결이 종료되었습니다.', '다음 요청으로 다시 연결')
             if response.get('subtype') != 'success':
-                error = str(response.get('error', '')).casefold()
+                error = _diagnostic_text(response.get('error')).casefold()
                 self._raise_control_auth_error(error)
                 if any(word in error for word in ('unsupported', 'unknown request', 'unknown subtype')):
                     self._effort_control_supported = False
@@ -1182,7 +1220,7 @@ class ClaudeSession:
                     raise BridgeError("permission_mode_timeout", "승인 모드 변경 응답을 아직 확인하지 못했습니다. 진행 중인 작업과 확인 요청은 유지합니다. 늦게 도착한 응답을 기다리거나 작업을 마친 뒤 연결을 다시 시작해 주세요.", "승인 모드 응답 기다리기")
                 state, error = self._complete_permission_mode(response, pending)
             if error is not None:
-                self._raise_control_auth_error(str(response.get('error', '')))
+                self._raise_control_auth_error(_diagnostic_text(response.get('error')))
                 raise error
             self.emit("permission_mode_changed", state)
             return state
@@ -1228,8 +1266,31 @@ class ClaudeSession:
 
     def _auth_error(self, text: str) -> bool:
         text = text.casefold()
-        return any(value in text for value in ("failed to authenticate", "oauth session expired",
-            "authentication_failed", "not logged in", "invalid authentication credentials"))
+        return _credential_error(text) or any(value in text for value in (
+            "failed to authenticate", "authentication_failed", "authentication_error"))
+
+    def _clear_pending_auth(self):
+        with self.lock:
+            timer, self._pending_auth = self._pending_auth, None
+            if timer is not None:
+                timer.cancel()
+            return timer is not None
+
+    def _await_auth_detail(self):
+        """An ambiguous assistant error may be followed by a specific result or native fallback."""
+        def expire():
+            with self.lock:
+                if self._pending_auth is not timer or self.closed or not self.busy:
+                    return
+                self._pending_auth = None
+            self._authentication_failed(ambiguous=True)
+
+        with self.lock:
+            if self._pending_auth is None and not self.closed:
+                timer = threading.Timer(AUTH_RESULT_GRACE, expire)
+                timer.daemon = True
+                self._pending_auth = timer
+                timer.start()
 
     def _provider_error(self, code, message, action):
         error = BridgeError(code, message, action)
@@ -1238,11 +1299,37 @@ class ClaudeSession:
             error.diagnostic = observation
         return error
 
-    def _authentication_failed(self):
+    def _terminal_provider_code(self, data, pending_auth):
+        errors = data.get('errors')
+        details = (data.get('error'), data.get('result'), *(errors[:8] if isinstance(errors, list) else []))
+        model_error = model_error_code(*details)
+        if model_error:
+            return model_error
+        text = _diagnostic_text(*details)
+        # A new concrete credential failure can supersede a prior model
+        # denial. A category or generic gateway prefix cannot.
+        if _credential_error(text):
+            return 'cli_authentication'
+        if self._turn_model_error:
+            return self._turn_model_error
+        if pending_auth or self._auth_error(text):
+            return 'authentication_failed'
+        if data.get('error') or any(isinstance(item, dict) for item in details) or _PROVIDER_REFUSAL.search(text):
+            return 'task_failed'
+        return None
+
+    def _ambiguous_auth_error(self, code='cli_authentication'):
+        error = self._provider_error(code,
+            'Claude Code에서 요청을 거절했습니다. 현재 API 키나 계정에 허용된 모델인지 먼저 확인한 뒤 '
+            '터미널에서 같은 모델의 인증 상태를 확인해 주세요.', '모델 사용 권한과 연결 상태 확인')
+        error.diagnostic = {**getattr(error, 'diagnostic', {}), 'authAmbiguous': True}
+        return error
+
+    def _authentication_failed(self, *, ambiguous=False):
         # The terminal may refresh the shared credential while this child is
         # alive. Drop only our failed child; the next explicit send reloads it.
         # Never replay a business request, copy credentials or initiate a login.
-        error = self._provider_error('cli_authentication',
+        error = self._ambiguous_auth_error() if ambiguous else self._provider_error('cli_authentication',
             '기존 Claude Code의 인증을 확인하지 못했습니다. 이 앱은 터미널과 같은 로그인을 사용하며 별도 계정 설정은 없습니다. '
             '터미널에서 Claude가 정상 응답하는지 확인한 뒤 다시 보내 주세요. 앱은 다음 요청에서 갱신된 인증을 다시 읽습니다.',
             '연결 상태 확인 후 다시 보내기')
@@ -1329,12 +1416,8 @@ class ClaudeSession:
 
     def _connection_refusal(self, *details):
         """Classify only CLI error fields. Never forward their text or an unconfirmed ID."""
-        fields = []
-        for item in details[:10]:
-            values = (item.get('code'), item.get('type'), item.get('message')) if isinstance(item, dict) else (item,)
-            fields.extend(value[:8192] for value in values if isinstance(value, str))
-        detail = '\n'.join(fields)
-        model_error = model_error_code(*fields)
+        detail = _diagnostic_text(*details)
+        model_error = model_error_code(*details)
         if model_error:
             return self._provider_error(model_error, model_error_message(model_error), '모델 선택')
         # An unrelated MCP/OAuth session or a new task with no --resume must
@@ -1369,8 +1452,9 @@ class ClaudeSession:
                 message = 'Claude가 원래 대화의 세션 기록을 찾지 못했습니다. 원래 Claude 설정 폴더와 세션 기록을 확인한 뒤 다시 연결해 주세요.'
                 action = '원래 Claude 세션 기록 확인'
             return BridgeError('resume_session_not_found', message, action)
-        if self._auth_error(detail) or re.search(r'\binvalid (?:x-)?api[ -]key\b|\bauthentication_error\b',
-                                                 detail, re.IGNORECASE):
+        if self._auth_error(detail):
+            if not _credential_error(detail):
+                return self._ambiguous_auth_error()
             return self._provider_error('cli_authentication',
                 'Claude Code 인증을 확인하지 못했습니다. 터미널에서 Claude가 정상 응답하는지 확인한 뒤 다시 연결해 주세요.',
                 '기존 Claude 인증 상태 확인')
@@ -1600,6 +1684,7 @@ class ClaudeSession:
                                        and not (isinstance(prompt, str) and prompt.lstrip().startswith('/')))
             self._compact_boundary = None
             self._turn_model_error = None
+            self._clear_pending_auth()
             self._turn_submitted = False
             self._turn_activity_seen = False
             self._begin_tool_activity_turn()
@@ -1732,6 +1817,12 @@ class ClaudeSession:
                             pass
                         failure = failure or self._stderr_failure
                     self._fail_connection(failure or _launch_error('cli_initialize', 'initialize', self.command))
+                elif self._clear_pending_auth():
+                    self._authentication_failed(ambiguous=True)
+                elif self._turn_model_error and self.busy:
+                    # A child may exit after reporting a refusal without a result.
+                    code = self._turn_model_error
+                    self.emit('error', self._provider_error(code, model_error_message(code), '모델 선택').event())
                 elif failure or not (self.last_result and self.last_result.get('is_error') is True and not self.busy):
                     message = str(failure) if failure else 'CLI 연결이 종료되었습니다. 실행 환경을 확인해 주세요.'
                     self._progress_error(message, failure)
@@ -2071,6 +2162,49 @@ class ClaudeSession:
     def background_tasks_snapshot(self):
         return self._background_tasks.snapshot()
 
+    def supports_background_stop(self, session_id, generation):
+        # Read-only hint for a public snapshot. The actual write repeats these
+        # checks under the connection lock, against the live registry.
+        return bool(self.runtime_profile == 'work' and self._initialized
+                    and session_id and session_id == self.session_id == self._background_stop_session
+                    and generation == self._background_tasks.generation
+                    and not self.closed and not self.stopping and self._conversation_reset_pending is None)
+
+    def stop_background_task(self, session_id, generation, task_id, token):
+        rid = 'background-stop-' + uuid.uuid4().hex
+        waiter = {'event': threading.Event(), 'response': None}
+
+        def send():
+            with self.lock:
+                if not self.supports_background_stop(session_id, generation):
+                    raise ValueError('현재 연결에서는 이 작업을 개별 중지할 수 없습니다.')
+                self._control_waiters[rid] = waiter
+                self._write({'type': 'control_request', 'request_id': rid,
+                             'request': {'subtype': 'stop_task', 'task_id': task_id}})
+
+        try:
+            self._background_tasks.request_stop(generation, task_id, token, send)
+            waiter['event'].wait(CONTROL_TIMEOUT)
+            # Even an already-finished task can get an empty successful ACK.
+            # Only native task events change running into a terminal state.
+            response = waiter['response'] or {}
+            if response.get('subtype') != 'success':
+                reason = str(response.get('error', '')).lower()
+                if any(word in reason for word in ('unknown request', 'unknown subtype', 'unsupported', 'not supported')):
+                    self._background_stop_session = False
+                self._background_tasks.stop_unconfirmed(task_id, token)
+            elif any(row['taskId'] == task_id and row.get('stopStatus') == 'pending'
+                     for row in self._background_tasks.snapshot()['tasks']):
+                # A successful ACK without a terminal event must not leave a
+                # permanent spinner. Recheck this instance once, never resend.
+                timer = threading.Timer(CONTROL_TIMEOUT, self._background_tasks.stop_unconfirmed,
+                                        args=(task_id, token))
+                timer.daemon = True
+                timer.start()
+        finally:
+            with self.lock:
+                self._control_waiters.pop(rid, None)
+
     @property
     def has_background_tasks(self):
         # The process may have finished while its native automatic follow-up
@@ -2392,6 +2526,23 @@ class ClaudeSession:
                 with self.lock:
                     if self.busy and not self.stopping and self._turn_submitted is True:
                         self._turn_activity_seen = True
+        # Classify before projecting terminal details to progress/history.
+        # Only the bounded error code and fixed text may leave the bridge.
+        terminal_code = None
+        expected_stop = False
+        observed = data
+        if kind == 'result' and not data.get('parent_tool_use_id'):
+            pending_auth = self._clear_pending_auth()
+            if data.get('is_error'):
+                expected_stop = self._is_expected_stop_result(data, self.session_id)
+                if not expected_stop:
+                    terminal_code = self._terminal_provider_code(data, pending_auth)
+                if terminal_code:
+                    observed = {k: data[k] for k in ('type', 'subtype', 'is_error', 'session_id',
+                                                      'uuid', 'duration_ms') if k in data}
+                    observed['result'] = (model_error_message(terminal_code)
+                                          if terminal_code in {'model_permission', 'model_not_found'} else
+                                          'Claude가 요청을 완료하지 못했습니다. 대화 화면의 오류 안내를 확인해 주세요.')
         # Detail projection is tied to a submitted root request. Preparing a
         # connection or changing its settings must not create activity history.
         progress = getattr(self, '_progress_capture_state', None)
@@ -2399,7 +2550,7 @@ class ClaudeSession:
             try:
                 if not data.get('parent_tool_use_id') and ((kind == 'assistant' and data.get('error'))
                         or (kind == 'result' and data.get('is_error') is True)):
-                    progress.handle(data, startup_profile=bool(_startup_profile_context(self.command)))
+                    progress.handle(observed, startup_profile=bool(_startup_profile_context(self.command)))
                 else:
                     progress.handle(data)
             except Exception:
@@ -2407,7 +2558,7 @@ class ClaudeSession:
         live = getattr(self, '_run_activity_state', None)
         if live is not None and self.busy and not self.stopping and not background_scope:
             try:
-                live.handle(data)
+                live.handle(observed)
             except Exception:
                 pass
         if kind == "control_response":
@@ -2451,13 +2602,17 @@ class ClaudeSession:
                             self._control_waiters.pop(pending['id'], None)
                 if late_state is not None:
                     try:
-                        if self._auth_error(str(response.get('error', ''))):
-                            self._authentication_failed()
+                        detail = _diagnostic_text(response.get('error'))
+                        model_error = model_error_code(response.get('error'))
+                        if not model_error and self._auth_error(detail):
+                            self._authentication_failed(ambiguous=not _credential_error(detail))
                         else:
                             # Keep admission reserved until the app has stored
                             # the ACK and its queue context. Never hold bridge.lock
                             # during callbacks that take the app's own lock.
                             self.emit('permission_mode_changed', late_state)
+                            if model_error:
+                                late_error = self._provider_error(model_error, model_error_message(model_error), '모델 선택')
                             if late_error is not None:
                                 self.emit('notice', {'message': str(late_error), 'code': late_error.code})
                     finally:
@@ -2533,6 +2688,18 @@ class ClaudeSession:
                     automatic = isinstance(metadata, dict) and metadata.get('trigger') == 'auto'
                     self._compact_boundary = (self.session_id, self._turn_epoch, automatic)
             if subtype == "init":
+                # The 2.1 stream-json control was exercised at .306 and .353.
+                # A changed native session must never inherit stop controls.
+                if not data.get('parent_tool_use_id') and not data.get('isReplay') and data.get('session_id'):
+                    version = data.get('claude_code_version') or self.info.get('version', '')
+                    match = re.fullmatch(r'2\.1\.([0-9]{1,6})(?: \(Claude Code\))?', str(version))
+                    if (self._background_stop_session is not False
+                            and self._background_stop_session in (None, data['session_id'])
+                            and self.session_id in (None, data['session_id'])
+                            and match and int(match[1]) >= 306):
+                        self._background_stop_session = data['session_id']
+                    else:
+                        self._background_stop_session = False
                 # The live CLI can report its version even when a wrapper
                 # suppressed the --version banner. Don't retry a rejected control.
                 if (self._context_version_pending and not data.get('parent_tool_use_id')
@@ -2652,6 +2819,7 @@ class ClaudeSession:
                     # user's selected/default model for the next request.
                     self.turn_model = selected
                     self._turn_model_error = None
+                    self._clear_pending_auth()
                     self.emit('notice', {'code': 'model_fallback', 'actualModel': selected,
                         'originalModel': original, 'trigger': trigger,
                         'message': f'Claude Code가 이번 요청을 {selected} 모델로 전환해 계속 처리하고 있어요.'})
@@ -2669,18 +2837,29 @@ class ClaudeSession:
             if data.get('error') and not data.get('parent_tool_use_id') and not data.get('isReplay'):
                 diagnostics = [block.get('text') for block in blocks[:8]
                                if isinstance(block, dict) and block.get('type') == 'text'] if isinstance(blocks, list) else []
-                model_error = model_error_code(str(data.get('error', '')), *diagnostics)
+                diagnostics.insert(0, data['error'])
+                model_error = model_error_code(*diagnostics)
+                same_session = self.session_id is None or data.get('session_id') in (None, self.session_id)
+                active = self.busy and self._turn_submitted is True and same_session
                 if model_error:
                     # The CLI may still perform its own native fallback. Keep
                     # the turn reserved until its terminal result; never replay
                     # the prompt, close its child or expose the raw diagnostic.
-                    if (self.busy and self._turn_submitted is True
-                            and data.get('session_id') in (None, self.session_id)):
+                    if active:
+                        self._clear_pending_auth()
                         self._turn_model_error = model_error
                     return
-            if data.get("error") == "authentication_failed" and not data.get('parent_tool_use_id') and not data.get('isReplay'):
-                self._authentication_failed()
-                return
+                detail = _diagnostic_text(*diagnostics)
+                if self._auth_error(detail):
+                    if not same_session:
+                        return
+                    if _credential_error(detail):
+                        self._authentication_failed()
+                    elif active and not self._turn_model_error:
+                        self._await_auth_detail()
+                    return
+                if isinstance(data['error'], dict) or _PROVIDER_REFUSAL.search(detail):
+                    return
             if not data.get('parent_tool_use_id'):
                 self.session_id = data.get("session_id") or self.session_id
             parent = data.get("parent_tool_use_id")
@@ -2788,29 +2967,15 @@ class ClaudeSession:
                     'message': '중지 응답의 대화가 현재 업무와 일치하지 않아 연결을 정리합니다.'})
                 return
             self._interrupt_executions(activity=bool(data.get('is_error') or not self.tasks))
-            self.last_result = data
+            self.last_result = observed
             previous_session = self.session_id
             self.session_id = data.get("session_id") or self.session_id
             text = data.get("result", "")
-            error_text = "; ".join(map(str, data.get("errors", []))) or text
-            expected_stop = data.get('is_error') and self._is_expected_stop_result(data, previous_session)
-            model_error = model_error_code(error_text, text) if data.get('is_error') else None
-            # A native retry can fail for a different reason. A new concrete
-            # credential diagnostic supersedes an earlier model ACL failure;
-            # the coarse authentication_failed label alone does not.
-            credential_text = ' '.join(value[:8192] for value in (error_text, text)
-                if isinstance(value, str)).casefold() if data.get('is_error') else ''
-            credential_error = any(phrase in credential_text for phrase in
-                ('failed to authenticate', 'oauth session expired', 'not logged in',
-                 'invalid authentication credentials', 'invalid api key', 'invalid x-api-key'))
-            if data.get('is_error') and not model_error and not credential_error and not expected_stop:
-                model_error = self._turn_model_error
             self._turn_model_error = None
-            if data.get("is_error") and not model_error and (credential_error or self._auth_error(error_text)
-                                        or isinstance(text, str) and self._auth_error(text)):
+            if terminal_code in {'cli_authentication', 'authentication_failed'}:
                 if stop_attempt is not None:
                     stop_attempt['terminal_error'] = True
-                self._authentication_failed()
+                self._authentication_failed(ambiguous=terminal_code == 'authentication_failed')
                 return
             if (isinstance(text, str) and text and not data.get('is_error')
                     and _text_fingerprint(text.rstrip()) not in self._result_echoes):
@@ -2826,13 +2991,15 @@ class ClaudeSession:
                     self.tasks.clear()
                 for rid in pending:
                     self.emit('request_closed', {'id': rid})
-                if model_error:
+                if terminal_code in {'model_permission', 'model_not_found'}:
                     self.resume_id = self.session_id
-                    failure = self._provider_error(model_error, model_error_message(model_error), '모델 선택')
+                    failure = self._provider_error(terminal_code, model_error_message(terminal_code), '모델 선택')
                     self.emit('error', {**failure.event(), 'resumeSessionId': self.resume_id,
                         'terminalDiagnostic': self._terminal_diagnostic(data, stop_attempt)})
                     self._record_stop_terminal(stop_attempt, error=True)
                     return
+                error_text = ('Claude가 요청을 완료하지 못했습니다. 모델과 연결 상태를 확인해 주세요.'
+                              if terminal_code else '; '.join(map(str, data.get('errors') or [])) or text or '')
                 diagnostic = '[ede_diagnostic]' in error_text
                 if diagnostic and self.session_id:
                     self.resume_id = self.session_id
@@ -2969,6 +3136,7 @@ class ClaudeSession:
                     owner = False
             else:
                 self.closed, self.busy = True, False
+                self._clear_pending_auth()
                 self._context_request = None
                 # A task can retain a closed bridge after idle retirement.
                 self.__dict__.pop('_workspace_metadata', None)
@@ -3150,11 +3318,12 @@ class ClaudeSession:
                 return True
             attempt['ack'] = response.get('subtype') == 'success'
             attempt['failed'] = not attempt['ack']
-            auth = self._auth_error(str(response.get('error', '')))
+            detail = _diagnostic_text(response.get('error'))
+            auth = self._auth_error(detail) and not model_error_code(response.get('error'))
             attempt['terminal_error'] = attempt['terminal_error'] or auth
             attempt['changed'].set()
         if auth:
-            self._authentication_failed()
+            self._authentication_failed(ambiguous=not _credential_error(detail))
         return True
 
     def _record_stop_terminal(self, attempt, *, error=False):

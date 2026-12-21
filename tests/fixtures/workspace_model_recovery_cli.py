@@ -68,10 +68,15 @@ for raw in sys.stdin.buffer:
         if model == 'Fixture-Big-Latest':
             message = ('API Error: 404 model Fixture-Big-Latest not found' if denial == 'missing' else
                        'API Error: 403 authentication_failed: team not allowed to access model Fixture-Big-Latest')
+            detail = message
+            if denial == 'late-permission':
+                message = 'Failed to authenticate. API Error: 403 PRIVATE_GATEWAY'
+                detail = {'type': 'authentication_error',
+                          'message': 'This API key does not have access to the requested model. PRIVATE_GATEWAY'}
             emit({'type': 'assistant', 'error': 'authentication_failed',
                   'message': {'content': [{'type': 'text', 'text': message}]}})
             emit({'type': 'result', 'session_id': session, 'is_error': True,
-                  'result': 'authentication_failed', 'errors': [message]})
+                  'result': 'authentication_failed', 'errors': [detail]})
         else:
             emit({'type': 'assistant', 'message': {'content': [{'type': 'text',
                   'text': 'Fixture response from ' + model}]}})

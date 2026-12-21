@@ -120,6 +120,8 @@ def normalize_snapshot(value, *, disconnected=False):
                  'connectionGeneration': row_generation}
         if state != 'running' and _stamp(row.get('finishedAt')):
             clean['finishedAt'] = max(clean['startedAt'], row['finishedAt'])
+        if state == 'running' and row.get('stopStatus') in ('pending', 'unconfirmed'):
+            clean['stopStatus'] = row['stopStatus']
         receipt = normalize_completion_receipt(row.get('completionReceipt'))
         if state in TERMINAL_STATES and receipt:
             clean['completionReceipt'] = receipt
@@ -195,6 +197,31 @@ class BackgroundTaskRegistry:
     @property
     def active(self):
         return not self.closed and self._active_cache
+
+    def request_stop(self, generation, task_id, token, send):
+        """Keep the live identity check and the single targeted write together.
+
+        Caller owns no application lock. The reader may publish a terminal
+        event before the control ACK, so never wait for that ACK in this lock.
+        """
+        with self.lock:
+            row = self.rows.get(_id(task_id))
+            if (self.closed or generation != self.generation or not row
+                    or row['state'] != 'running' or row.get('stopStatus')
+                    or row['type'] != 'local_bash' or completion_identity(row) != token):
+                raise ValueError('선택한 작업의 실행 상태가 바뀌었습니다. 작업 목록을 확인해 주세요.')
+            send()
+            if self.rows.get(task_id) is row:
+                row['stopStatus'] = 'pending'
+                self._publish()
+
+    def stop_unconfirmed(self, task_id, token):
+        with self.lock:
+            row = self.rows.get(task_id)
+            if (not self.closed and row and row['state'] == 'running'
+                    and row.get('stopStatus') == 'pending' and completion_identity(row) == token):
+                row['stopStatus'] = 'unconfirmed'
+                self._publish()
 
     def _publish(self):
         self.revision += 1
@@ -283,6 +310,8 @@ class BackgroundTaskRegistry:
         row['state'] = state
         if state != 'running':
             row['finishedAt'] = now
+            if state in TERMINAL_STATES:
+                row.pop('stopStatus', None)
         else:
             row.pop('finishedAt', None)
         # Repeated progress doesn't grow the transcript or emit a heartbeat.

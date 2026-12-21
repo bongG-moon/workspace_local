@@ -66,6 +66,7 @@ class ModelErrorRecoveryTests(unittest.TestCase):
                     eventually(lambda: item['state'] == 'error')
                     errors = [row['data'] for row in item['events'] if row['type'] == 'error']
                     self.assertEqual([code], [row.get('code') for row in errors])
+                    self.assertNotIn('PRIVATE_GATEWAY', str(item['events']) + str(item['messages']))
                     self.assertFalse(bridge.closed)
                     self.assertTrue(app.public(item)['connection']['capabilities']['setModel'])
                     resume = item['sessionId']
@@ -106,6 +107,11 @@ class ModelErrorRecoveryTests(unittest.TestCase):
 
     def test_chat_model_permission_can_recover_without_login_or_automatic_replay(self):
         self.run_recovery('chat', 'permission', 'model_permission')
+
+    def test_permission_detail_after_auth_category_keeps_same_child_in_work_and_chat(self):
+        for kind in ('work', 'chat'):
+            with self.subTest(kind=kind):
+                self.run_recovery(kind, 'late-permission', 'model_permission')
 
     def test_work_missing_model_can_recover_without_login_or_automatic_replay(self):
         self.run_recovery('work', 'missing', 'model_not_found')

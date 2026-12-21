@@ -104,6 +104,10 @@ globalThis.WorkspaceSessionTooltip = (() => {
     const raw = button === nativeOwner ? nativeTitle : button.getAttribute("title");
     const text = (raw || "").trim();
     if (!text) return null;
+    if (button.classList?.contains("background-overview-open") || button.classList?.contains("ax-aside-launch")) {
+      const [title, description] = text.split("\n");
+      return {icon:button.classList.contains("background-overview-open")?"layers":"quick-ask",title,description};
+    }
     if (button.id === "mini-mode-toggle") {
       const [title, description] = text.split(" · ");
       return {icon:"simple-view", title, description};

@@ -194,6 +194,25 @@ class WorkspaceErrorHelpTests(unittest.TestCase):
           assert.equal(h.classify('API Error 403: invalid authentication credentials','cli_authentication'),'auth');
         })()''')
 
+    def test_model_access_recovery_does_not_assume_invalid_credentials(self):
+        self.run_case(r'''(()=>{active={id:'work-a',state:'error'};appClosed=false;
+          const h=WorkspaceErrorHelp;
+          for(const [message,code,detail,expected] of [
+            ['PRIVATE','model_permission',{category:'cli_initialize'},/모델 사용 권한/],
+            ['모델 사용 권한이 없습니다','cli_authentication',{category:'cli_initialize'},/모델 사용 권한/],
+            ['model_access_denied','launch_cli_initialize',{category:'cli_initialize'},/모델 사용 권한/],
+            ['PRIVATE',null,{category:'model_permission'},/모델 사용 권한/],
+            ['PRIVATE','cli_authentication',{category:'model_permission'},/모델 사용 권한/],
+            ['PRIVATE','cli_authentication',{authAmbiguous:true},/모델 권한과 인증/]
+          ]){
+            error(message,'request',code,detail);
+            assert.equal($('recovery-model').hidden,false);
+            h.open(()=>$('error-help-dialog').open=true);
+            assert.match($('error-help-title').textContent,expected);
+            assert.doesNotMatch($('error-help-summary').textContent+$('error-launch-summary').textContent,/인증 실패|PRIVATE/);
+          }
+        })()''')
+
     def test_model_error_opens_picker_without_resending_or_reconnecting(self):
         self.run_case(r'''(()=>{active={id:'work-a',state:'error'};appClosed=false;let opened=[];
           api=()=>{throw Error('Recovery action must not send API requests itself');};

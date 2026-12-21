@@ -18,7 +18,17 @@ context.setTimeout=fn=>{context.timers.set(++serial,fn);return serial;};
 context.clearTimeout=id=>context.timers.delete(id);
 context.crypto={randomUUID:()=>`request-${++serial}`};
 context.flatText=function flatText(node){return [node.textContent||'',...(node.children||[]).map(flatText)].join(' ');};
-for(const file of JSON.parse(process.argv[4]))vm.runInContext(fs.readFileSync(file,'utf8'),context,{filename:file});
+const modules=JSON.parse(process.argv[4]);
+if(modules.some(file=>file.endsWith('chat-tools.js'))){
+  const hints=new Element();hints.className='composer-trigger-hints';get('composer-input-hints').append(hints);
+  context.window={addEventListener(){},removeEventListener(){}};
+  context.innerWidth=1000;context.innerHeight=600;
+  get('composer').getBoundingClientRect=()=>({top:490,right:990});
+  context.document.createElement=tag=>Object.assign(new Element(tag),{style:{}});
+  context.Option=class extends Element {constructor(label,value){super('option');this.textContent=label;this.value=value;}};
+  Element.prototype.add=Element.prototype.append;
+}
+for(const file of modules)vm.runInContext(fs.readFileSync(file,'utf8'),context,{filename:file});
 const scenario=process.argv[3];
 """)
 SETUP = r"""
@@ -455,6 +465,72 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.equal($('followup-now').hidden,true);
         })()""", ("workflow",))
 
+    def test_apply_now_keeps_local_commands_and_unreported_goals_out_of_work_queue(self):
+        self.run_case(r"""(async()=>{
+          active.connection={connected:true,reported:{commands:true},slashCommands:[]};
+          const state={revision:1,queue:[],schedules:[],steer:{supported:true}};
+          api=async()=>state;await WorkspaceWorkflow.refresh();setStatus('running');
+          const pane=document.body.querySelector('.ax-chat-tools');
+          attachments=['C:/fixture/A/keep.csv'];
+          for(const text of ['/goal 누락 확인','/invisible A\u200bB','/btw 따로 질문']){
+            const calls=[];
+            api=async(path,body)=>{calls.push({path,body});return {id:active.id,sources:[]};};
+            $('prompt').value=text;emit($('prompt'),'input');
+            const button=$('followup-now');
+            assert.equal(button.hidden,false);assert.equal(button.disabled,false);
+            await button.onclick();await settle();
+            if(text.startsWith('/btw')){
+              assert.deepEqual(calls,[{path:'/api/session/side-question',body:{id:active.id,action:'sources'}}]);
+              assert.equal(pane.querySelector('textarea').value,'따로 질문');
+            }else{
+              assert.deepEqual(calls,[],text);
+              assert.match(flatText(pane),text.startsWith('/goal')?/\/goal/:/U\+200B/);
+            }
+            assert.equal(pane.hidden,false);assert.equal($('prompt').value,text);
+            assert.deepEqual(attachments,['C:/fixture/A/keep.csv']);
+            WorkspaceChatTools.close();
+          }
+        })()""", ("chat-tools", "workflow"))
+
+    def test_apply_now_still_steers_reported_goals_and_regular_requests(self):
+        self.run_case(r"""(async()=>{
+          active.connection={connected:true,reported:{commands:true},slashCommands:[{name:'goal'}]};
+          const state={revision:1,queue:[],schedules:[],steer:{supported:true}};
+          api=async()=>state;await WorkspaceWorkflow.refresh();setStatus('running');
+          for(const text of ['/goal 누락 확인','이어서 확인해 줘']){
+            const calls=[];
+            api=async(path,body)=>{calls.push({path,body});return state;};
+            $('prompt').value=text;attachments=['C:/fixture/A/input.csv'];emit($('prompt'),'input');
+            assert.equal($('followup-now').disabled,false);
+            await $('followup-now').onclick();
+            assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/dispatch');
+            const body=calls[0].body;
+            assert.equal(body.action,'steer');assert.equal(body.id,active.id);assert.equal(body.text,text);
+            assert.deepEqual(body.attachments,['C:/fixture/A/input.csv']);
+            assert.equal($('prompt').value,'');assert.equal(attachments.length,0);
+          }
+        })()""", ("chat-tools", "workflow"))
+
+    def test_apply_now_routes_mcp_locally_and_ignores_click_after_completion(self):
+        self.run_case(r"""(async()=>{
+          api=async()=>({revision:1,queue:[],schedules:[],steer:{supported:true}});
+          await WorkspaceWorkflow.refresh();setStatus('running');
+          const calls=[],commands=[],button=$('followup-now');
+          api=async path=>{calls.push(path);return {};};
+          globalThis.WorkspaceCustomizations={handleCommand:async text=>commands.push(text)};
+          $('prompt').value='/mcp';emit($('prompt'),'input');
+          await button.onclick();
+          assert.deepEqual(commands,['/mcp']);assert.deepEqual(calls,[]);
+
+          $('prompt').value='보관할 요청';attachments=['draft.csv'];emit($('prompt'),'input');
+          assert.equal(button.hidden,false);assert.equal(button.disabled,false);
+          const click=button.onclick;
+          active.state='done';setStatus('done');
+          await click();
+          assert.deepEqual(calls,[]);assert.equal($('prompt').value,'보관할 요청');
+          assert.deepEqual(attachments,['draft.csv']);
+        })()""", ("chat-tools", "workflow"))
+
     def test_followup_idempotency_retry_preserves_draft_and_action_semantics(self):
         self.run_case(r"""(async()=>{
           const state={revision:1,queue:[],schedules:[],steer:{supported:true,mode:'interrupt_resume',reason:'현재 요청을 중지한 뒤 같은 대화에서 이어갑니다.'}};
@@ -688,6 +764,44 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           active={id:'B',title:'B',state:'idle'};selectionGeneration++;$('schedule-at').value='2099-01-01T09:00';
           await WorkspaceWorkflow.saveEditor({preventDefault(){}});assert.equal(calls,0);
         })()""", ("workflow",))
+
+    def test_dispatch_editors_reject_local_commands_and_require_live_goal_support(self):
+        self.run_case(r"""(async()=>{
+          $('prompt').value='작성 중 업무';attachments=['draft.csv'];
+          const cases=[
+            ['schedule',null,'schedule'],
+            ['schedule',{id:'s1',text:'이전 예약',kind:'daily',time:'09:00',attachments:['saved.csv']},'schedule_update'],
+            ['queue',{id:'q1',text:'대기 요청',attachments:['saved.csv']},'update']
+          ];
+          for(const [kind,item,action] of cases){
+            const calls=[];
+            api=async(path,body)=>{calls.push({path,body});return {queue:[],schedules:[]};};
+            WorkspaceWorkflow.openEditor(kind,item);
+            if(kind==='schedule')$('schedule-kind').value='daily';
+            const input=$('request-editor-text'),error=$('request-editor-error'),dialog=$('request-editor-dialog');
+            active.connection={connected:true,reported:{commands:true},slashCommands:[]};
+            const goal='/goal 누락 확인';
+            for(const text of ['/invisible A\u200bB','/btw 따로 질문','/mcp',goal]){
+              input.value=text;error.textContent='';
+              await WorkspaceWorkflow.saveEditor({preventDefault(){}});
+              assert.deepEqual(calls,[],text);assert.equal(dialog.open,true);
+              assert.equal(input.value,text);assert.ok(error.textContent.trim());
+              assert.equal(document.body.querySelector('.ax-chat-tools').hidden,true);
+            }
+            active.connection={connected:false,reported:{commands:true},slashCommands:['goal']};
+            input.value=goal;error.textContent='';
+            await WorkspaceWorkflow.saveEditor({preventDefault(){}});
+            assert.deepEqual(calls,[]);assert.equal(dialog.open,true);assert.ok(error.textContent.trim());
+            active.connection.connected=true;
+            await WorkspaceWorkflow.saveEditor({preventDefault(){}});
+            assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/dispatch');
+            const body=calls[0].body;
+            assert.equal(body.action,action);assert.equal(body.requestId,item?.id);
+            assert.equal(body.text,goal);assert.deepEqual(body.attachments,item?.attachments||attachments);
+            assert.equal(dialog.open,false);assert.equal($('prompt').value,'작성 중 업무');
+            assert.deepEqual(attachments,['draft.csv']);
+          }
+        })()""", ("chat-tools", "workflow"))
 
     def test_effort_command_cannot_be_saved_as_new_or_edited_scheduled_or_queued_prompt(self):
         self.run_case(r"""(async()=>{

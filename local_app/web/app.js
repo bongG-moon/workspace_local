@@ -297,7 +297,7 @@ function error(text,kind=null,code=null,diagnostic=null){
   requestErrorOwner=text&&kind==="request"&&active?{id:active.id,runId:active.lastRunId}:null;
   globalThis.WorkspaceErrorHelp?.update(text,code,active?.id,diagnostic);
   $("error-message").textContent=text||"";$("error-banner").hidden=!text||appClosed;$("recovery-actions").hidden=!text||appClosed;
-  const modelIssue=["model_permission","model_not_found","model_rejected"].includes(globalThis.WorkspaceErrorHelp?.classify(text,code));
+  const modelIssue=["model_permission","model_not_found","model_rejected","access_unknown"].includes(globalThis.WorkspaceErrorHelp?.classify(text,code,diagnostic));
   const showModelActions=Boolean(text&&active&&modelIssue&&!appClosed&&kind!=="stop");
   $("recovery-model").hidden=!showModelActions;
   const settingsFile=$("recovery-settings-file");
@@ -752,6 +752,7 @@ document.addEventListener("click",event=>{
   }
 },true);
 function renderSessions(){
+  globalThis.WorkspaceBackgroundTasks?.refreshOverview?.();
   if(pressedListButton?.list&&(!pressedListButton.button.isConnected||pressedListButton.mode!==currentMode||appClosed))cancelSessionListPress();
   if(sessionDragId||globalThis.WorkspaceSessionGroups?.isDragging()){
     if(pressedListButton?.list)pressedListButton.orderPending=true;
@@ -961,6 +962,7 @@ function syncRequestRecords(){
 }
 function messageObservedAt(article,message){
   globalThis.WorkspaceMessageTargets?.mount(article,message);
+  globalThis.WorkspaceAnswerBranch?.mount(article,message);
   const time=message?.createdAt;
   if(typeof time==="number"&&Number.isFinite(time)&&time>0&&time<1e12)article.dataset.createdAt=String(time);
   globalThis.WorkspaceToolActivity?.messageRendered?.(article,message);
@@ -1245,6 +1247,7 @@ async function copyClaudeResumeCommand(){
 }
 $('session-id-copy').onclick=copyClaudeResumeCommand;
 function taskHeader(){
+  globalThis.WorkspaceChatTools?.sync();
   globalThis.WorkspaceBookmarkReferences?.sync();
   reconcileSessionTitle(active);
   globalThis.WorkspaceResultReceipts?.changed();renderSessionSync();
@@ -1258,6 +1261,7 @@ function taskHeader(){
   $("open-workspace-folder").disabled=!!boot.demo||appClosed;
   updateRestartControls();globalThis.WorkspaceSessionImport?.render();globalThis.WorkspaceProductivityActions?.update();$("chat-title").textContent=globalThis.WorkspaceExtensions?.isOpen?.()?globalThis.WorkspaceExtensions.title():globalThis.WorkspaceCapabilities?.isOpen()?"스킬과 기능":active?.title||(isGeneralChat()?"일반 대화":"업무 홈");$("chat-title").title=$("chat-title").textContent;$("task-title").hidden=$("task-pin").hidden=!active||catalog;$("task-pin").setAttribute("aria-pressed",String(!!active?.pinned));$("task-pin").setAttribute("aria-label",active?.pinned?"업무 고정 해제":"업무 고정");$("task-pin").title=$("task-pin").getAttribute("aria-label");$("workspace-summary").textContent=active?basename(active.workspace):"자료와 결과를 한곳에서 관리해요";$("workspace-summary").title=active?.workspace||"새 업무 공간 선택";$("folder-name").textContent=active?basename(active.workspace):"업무 공간";$("folder-name").title=$("folder-name").textContent;$("folder-path").textContent=active?.workspace||"시작할 때 새 공간을 만들거나 기존 폴더를 선택하세요.";$("home-button").setAttribute("aria-current",active||secondaryViewOpen()?"false":"page");document.querySelector(".app").classList.toggle("task-open",!!active);updateModeNavigation();}
 function setPendingSelection(request){
+  if(request)globalThis.WorkspaceChatTools?.close();
   pendingSelection=request;
   if(request)globalThis.WorkspaceProductivityActions?.closeContextPanel?.();
   else if(active?.contextPending)globalThis.WorkspaceProductivityActions?.update?.(false);
@@ -2130,12 +2134,13 @@ function clearFolderTrust(){trustedFolderScope=null;$("trust").checked=false;}
 function folderLocationChanged(){if(trustedFolderScope!==folderScope())clearFolderTrust();}
 function folderMode(){const managed=$("folder-mode-new").checked;$("folder-existing-fields").hidden=managed;$("folder-new-fields").hidden=!managed;$("folder-input").required=!managed;$("new-workspace-location").textContent=managedRootChoice||boot.managedWorkspaceRoot||boot.workspaceLocationError||"저장 위치를 선택해 주세요.";$("managed-location-note").textContent="이 위치 아래에 이번 업무 전용 폴더를 만듭니다. 기존 업무는 이동하지 않아요.";}
 function chooseFolder(resume=false,{fresh=false}={}){if(appClosed)return;if(resume&&globalThis.WorkspaceRecovery?.needsRecovery()){void WorkspaceRecovery.open();return;}if(isGeneralChat())return ensureChatSession();folderContext={id:active?.id||null,generation:selectionGeneration,fresh};$("import-open").hidden=resume;$("folder-title").textContent=resume?"이전 업무 폴더에서 이어갈까요?":"새 업무를 시작해 볼까요?";$("folder-description").textContent=resume?"기존 대화와 폴더를 그대로 사용합니다. 이 폴더의 Claude 설정·후크·MCP 실행을 확인해 주세요.":"업무를 시작할 폴더를 고르세요.";$("folder-dialog").setAttribute("aria-label",resume?"기존 업무 폴더 확인":"새 업무 시작");$("confirm-folder-label").textContent=resume?"확인하고 이어가기":"업무 시작";folderChoiceGeneration++;$("confirm-folder").disabled=false;$("confirm-folder").setAttribute("aria-busy","false");managedRootChoice=null;$("folder-input").value=(!fresh&&active?.workspace)||boot.defaultWorkspace||"";clearFolderTrust();$("folder-form").dataset.resume=resume?"yes":"no";$("folder-form").dataset.afterTrust=resume&&globalThis.WorkspaceRecovery?.awaitingTrust()?"recovery":"";$("folder-input").readOnly=resume;$("browse-folder").disabled=resume;$("choose-managed").disabled=resume;$("folder-mode-new").disabled=$("folder-mode-existing").disabled=resume;$("folder-mode-new").checked=!resume;$("folder-mode-existing").checked=resume;$("task-name").value=resume?active.title:"";$("task-name").disabled=resume;folderMode();showDialog("folder-dialog");globalThis.WorkspaceInputRecovery?.watch();}
-async function submit(){
-  if(pendingSelection)return;
+async function submit({steer=false}={}){
+  if(pendingSelection || (steer && (isGeneralChat() || !busyStates.has(active?.state))))return;
   if(contextCompacting()||(active&&taskOperations.get(active.id)?.has("session-sync")))return;
   if(sending||choiceSubmission||modelChanging||permissionChanging||active?.connection?.permissionModeChangePending===true||effortChanging||connectionPreparing||globalThis.WorkspaceConnectionRestart?.isCurrent()||globalThis.WorkspaceAttachments?.isUploading()||globalThis.WorkspaceWorkflow?.isSubmitting()||appClosed)return;
   if(globalThis.WorkspaceStop?.blocked()){saveDraft();toast(stopState()==="failed"?"중지 상태를 정리한 뒤 다시 보내 주세요. 작성한 요청은 유지됩니다.":"현재 작업의 중지가 끝난 뒤 다시 보내 주세요. 작성한 요청은 유지됩니다.");return;}
   if(!composerText().trim())return $("prompt").focus();
+  if(globalThis.WorkspaceChatTools?.handle($("prompt").value))return;
   if(globalThis.WorkspaceBookmarkReferences?.canSend()===false)return;
   if(!isGeneralChat()&&/^\/(?:skills?|plugin|mcp)(?:\s|$)/i.test($("prompt").value.trim())){
     if(globalThis.WorkspaceCustomizations)await WorkspaceCustomizations.handleCommand($("prompt").value);
@@ -2147,7 +2152,7 @@ async function submit(){
     else toast("Effort 선택 화면을 불러오지 못했어요. 앱을 다시 열어 주세요. 요청은 전송하지 않았습니다.");
     return;
   }
-  if(busyStates.has(active?.state)){if(isGeneralChat()){saveDraft();toast("답변이 끝난 뒤 보내 주세요. 작성한 내용은 유지됩니다.");return;}if(globalThis.WorkspaceWorkflow)return WorkspaceWorkflow.send("enqueue");return;}
+  if(busyStates.has(active?.state)){if(isGeneralChat()){saveDraft();toast("답변이 끝난 뒤 보내 주세요. 작성한 내용은 유지됩니다.");return;}if(globalThis.WorkspaceWorkflow)return WorkspaceWorkflow.send(steer?"steer":"enqueue");return;}
   if(!active){if(isGeneralChat()){try{if(!await ensureChatSession())return;}catch(e){error(e.message);return;}}else return chooseFolder();}if(!isGeneralChat()&&!active.trusted)return chooseFolder(true);
   if(controlRestoreState()){
     saveDraft();

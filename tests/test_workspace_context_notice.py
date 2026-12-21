@@ -247,6 +247,29 @@ class ContextNoticeTests(unittest.TestCase):
         self.assertFalse(self.app.public(self.item)['contextCriticalNoticeShown'])
         self.assertFalse(self.app.public(self.item)['contextNoticeShown'])
 
+    def test_live_breakdown_expires_on_reconnect_and_never_enters_saved_history(self):
+        self.item.update(state='running', sessionId='native', lastRunId='turn', trusted=True)
+        self.app.emit(self.sid, 'result', dict(sessionId='native',
+                      contextUsage=dict(usedTokens=500, windowTokens=1000)))
+        details = dict(groups=dict(tools=450, secret=13),
+                       files=[dict(name='fixture-only.md', scope='project', tokens=5, body='hidden')])
+        update = dict(runId='turn', sessionId='native', contextUsage=dict(
+            usedTokens=500, windowTokens=1000, modelWindowTokens=1000, breakdown=details))
+        self.app.emit(self.sid, 'context_usage', dict(update, runId='older'))
+        self.assertNotIn('breakdown', self.item['contextUsage'])
+        self.app.emit(self.sid, 'context_usage', update)
+        event = self.item['events'][-1]['data']['contextUsage']
+        self.assertEqual(event['breakdown'], dict(groups=dict(tools=450), files=[
+            dict(name='fixture-only.md', scope='project', tokens=5)]))
+        self.assertNotIn('breakdown', self.app.public(self.item)['contextUsage'])  # disconnected
+        self.assertTrue(self.app._progress_history.flush())
+        path = self.app.state / 'history-sessions' / (self.sid + '.json')
+        self.assertNotIn('fixture-only', path.read_text(encoding='utf-8'))
+        self.app.emit(self.sid, 'connected', dict(sessionId='native', model='sample'))
+        self.assertNotIn('breakdown', self.item['contextUsage'])
+        self.assertNotIn('breakdown', event)
+        self.assertEqual(self.item['contextUsage']['percent'], 50)
+
     def test_async_measurement_persists_and_cannot_reopen_a_previous_turn(self):
         self.item.update(state='running', sessionId='native', lastRunId='new')
         self.app.emit(self.sid, 'result', dict(sessionId='native',

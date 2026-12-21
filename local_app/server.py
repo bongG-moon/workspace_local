@@ -60,7 +60,7 @@ from .chat_attachments import prepare_chat_content, chat_attachment_policy, vali
 ASSETS = Path(__file__).parent / "web"
 SAFE_FILES = REFERENCE_FILE_TYPES
 MAX_BODY = 256 * 1024
-WORKSPACE_VERSION = "0.23.54"
+WORKSPACE_VERSION = "0.23.55"
 from .execution_mode import EXECUTION_MODE_PROTOCOL
 MANUAL_FILENAME = "WORKSPACE_USER_GUIDE.html"
 STORY_FILENAME = "AX_WORKSPACE_STORY.html"
@@ -279,6 +279,8 @@ class LocalApp:
         self.dialog_lock = threading.Lock()
         self._picker_cancel = threading.Event()
         self._handoff_jobs = {}
+        self._side_question = None
+        self._answer_branch_previews = {}
         self._recovery_handoff_previews = {}
         self._recovery_handoff_cancelled = {}
         self.shell_preference = ShellPreference(state)
@@ -983,6 +985,23 @@ class LocalApp:
                 receipt = updated
             return {'id': sid, 'resultReceipt': dict(receipt)}
 
+    def stop_background_task(self, sid, generation, task_id, token):
+        if not all(isinstance(value, str) and 0 < len(value) <= 160 for value in (sid, generation, task_id, token)):
+            raise ValueError('중지할 작업 정보를 다시 확인해 주세요.')
+        with self.lock:
+            item = self._session_entry_locked(sid)
+            bridge, session_id = item.get('bridge'), item.get('sessionId')
+            state = self._background_public(item)
+            if (state['backgroundTasksGeneration'] != generation
+                    or not any(row['taskId'] == task_id and row.get('stopToken') == token
+                               for row in state['backgroundTasks'])):
+                raise ValueError('중지할 작업을 확인하지 못했습니다. 현재 작업 목록을 확인해 주세요.')
+        # Never hold the app lock across a control request. The native reader
+        # needs it to deliver the terminal event, which can precede the ACK.
+        bridge.stop_background_task(session_id, generation, task_id, token)
+        with self.lock:
+            return {'id': sid, **self._background_public(self._session_entry_locked(sid))}
+
     def read_background_results(self, sid, receipt_ids):
         """Acknowledge only the exact background cards the client displayed."""
         if (not isinstance(sid, str) or not isinstance(receipt_ids, list)
@@ -1353,12 +1372,21 @@ class LocalApp:
 
     @staticmethod
     def _background_public(item):
-        from .background_tasks import completion_unread, normalize_unread_counts
+        from .background_tasks import completion_identity, completion_unread, normalize_unread_counts
         bridge = item.get('bridge')
         state = normalize_background_tasks(item.get('backgroundTaskState'),
             disconnected=bridge is None or getattr(bridge, 'closed', False) is True)
         metadata_only = bool(item.get('_historyUnloaded') and item.get('_historyIndexOnly'))
         counts = normalize_unread_counts(item.get('backgroundUnread')) if metadata_only else completion_unread(state)
+        generation = state['connectionGeneration']
+        if (generation and not metadata_only and item.get('kind') == 'work' and item.get('trusted') is True
+                and not any(item.get(key) for key in ('_restarting', '_connecting', '_idleReleasing', '_stopAdmission'))
+                and callable(getattr(bridge, 'supports_background_stop', None))
+                and bridge.supports_background_stop(item.get('sessionId'), generation) is True):
+            for row in state['tasks']:
+                if (row['connectionGeneration'] == generation and row['state'] == 'running'
+                        and row['type'] == 'local_bash' and not row.get('stopStatus')):
+                    row['stopToken'] = completion_identity(row)
         return {'backgroundTasks': state['tasks'], 'backgroundTasksRevision': state['revision'],
                 'backgroundTasksGeneration': state['connectionGeneration'],
                 'backgroundTasksLimited': state['limited'],
@@ -1375,14 +1403,16 @@ class LocalApp:
             **({'displayError': item['_displayError'], 'displayFailure': item['_displayFailure']}
                if item.get('_displayError') and item.get('_displayFailure') and item.get('state') == 'error' else {}),
             'resultReceipt': normalize_result_receipt(item.get('resultReceipt')),
-            'contextUsage': context_snapshot(item.get('contextUsage')),
+            'contextUsage': context_snapshot(item.get('contextUsage'), live=(
+                item.get('kind') == 'work' and item.get('trusted') is True and
+                item.get('bridge') is not None and not getattr(item.get('bridge'), 'closed', False))),
             'contextPending': self._context_pending(item),
             **({'contextCompacted': True} if compaction else {}),
             **({'contextAutoCompacted': True} if compaction and compaction.get('auto') else {}),
             'pendingRunId': item.get('pendingRunId'),
             'contextNoticeShown': item.get('contextNoticeShown') is True,
             'contextCriticalNoticeShown': item.get('contextCriticalNoticeShown') is True,
-            **({'handoff': {key: item['handoff'][key] for key in ('sourceTaskId', 'sourceTitle', 'summary', 'source', 'summaryMethod') if key in item['handoff']}}
+            **({'handoff': {key: item['handoff'][key] for key in ('sourceTaskId', 'sourceTitle', 'summary', 'source', 'summaryMethod', 'sourceEntryId') if key in item['handoff']}}
                if item.get('handoff') else {}),
             'runStartedAt': self._run_started_at(item),
             **self._work_title_metadata(item),
@@ -2062,6 +2092,7 @@ class LocalApp:
         self.sessions.pop(sid, None)
         self._history_access.pop(sid, None)
         self._external_sync_probe_cache.pop(sid, None)
+        self._answer_branch_previews.pop(sid, None)
         for key, row in list(self._recovery_handoff_previews.items()):
             if row['sourceTaskId'] == sid:
                 self._recovery_handoff_previews.pop(key)
@@ -2513,6 +2544,48 @@ class LocalApp:
                 self.sessions.pop(item['id'], None)
                 raise
             return {'ok': True, 'session': self.public(item)}
+
+    def answer_branch(self, sid, entry_id, *, preview=False, confirmation_token=None):
+        """A completed AX answer is a handoff boundary, never a native resume."""
+        from . import conversation_fork, recovery_handoff
+        with self.lock, self.workspace_preferences.lock:
+            self._require_running()
+            if self.demo or not self.command:
+                raise ValueError('실제 Claude Code에서 진행한 업무를 선택해 주세요.')
+            self._require_cli_ready()
+            self._check_session_capacity()
+            parent = self.require_work(sid)
+            self._check_stopping(parent)
+            self._validate_remembered_trust(parent)
+            self._check_import_context(parent)
+            folder_path = str(workspace_folder(parent))
+            if not parent.get('trusted') or not parent.get('sessionId') or parent.get('branch', {}).get('status') == 'pending':
+                raise ValueError('원래 업무의 폴더와 Claude 연결을 확인해 주세요.')
+            config = str(Path(runtime_context(self.command)['configRoot']).resolve())
+            if (self._session_command(parent) != self.command
+                    or 'branch' in parent and Path(parent['branch']['configRoot']).resolve() != Path(config)
+                    or any(parent.get(k) for k in ('_restarting', '_permissionUpdating', '_modelUpdating'))):
+                raise ValueError('원래 업무의 Claude 실행 환경과 설정을 확인해 주세요.')
+            # A later request may still run. We read the completed answer only,
+            # without touching that request, its approvals, queue, or bridge.
+            note, snapshot = conversation_fork.prepare_answer(parent, entry_id, config)
+            signature = (entry_id, snapshot, tuple(self.command))
+            previews = self._answer_branch_previews
+            now = time.monotonic()
+            if preview:
+                token = secrets.token_hex(32)
+                previews.pop(sid, None)
+                if len(previews) >= recovery_handoff.MAX_PREVIEWS:
+                    previews.pop(next(iter(previews)))
+                previews[sid] = (token, signature, now + recovery_handoff.PREVIEW_SECONDS)
+                return dict(id=sid, entryId=entry_id, confirmationToken=token, workspace=folder_path,
+                            summary=note['summary'], sourceTitle=parent['title'], summaryMethod=note['summaryMethod'])
+            review = previews.get(sid)
+            if (not review or not isinstance(confirmation_token, str) or not re.fullmatch('[0-9a-f]{64}', confirmation_token)
+                    or not hmac.compare_digest(confirmation_token, review[0]) or review[1] != signature or now >= review[2]):
+                raise ValueError('대화나 설정이 바뀌었거나 확인 시간이 지났어요. 답변을 다시 선택해 주세요.')
+            previews.pop(sid)
+            return recovery_handoff.save_history_child(self, parent, str(uuid.uuid4()), folder_path, note, '답변부터')
 
     def _handoff_source(self, sid):
         self._require_running()
@@ -3669,7 +3742,11 @@ class LocalApp:
 
     @staticmethod
     def _clear_context_usage(item):
-        item.pop('contextUsage', None)
+        previous = item.pop('contextUsage', None)
+        if isinstance(previous, dict):
+            # The event buffer and task share this one reading. Retire the
+            # ephemeral labels there too, without changing old meter totals.
+            previous.pop('breakdown', None)
         item.pop('_contextPending', None)
 
     @staticmethod
@@ -3777,7 +3854,7 @@ class LocalApp:
                         return
                     data = dict(runId=item['lastRunId'], sessionId=item['sessionId'])
                 else:
-                    current = context_snapshot(data.get('contextUsage'))
+                    current = context_snapshot(data.get('contextUsage'), live=item.get('trusted') is True)
                     if not current:
                         return
                     expected = data.get('previousUsedTokens', current['usedTokens'])
@@ -3785,6 +3862,7 @@ class LocalApp:
                                      or previous['windowTokens'] != current.get('modelWindowTokens')):
                         return
                     item.pop('_contextInvalidated', None)
+                    self._clear_context_usage(item)
                     item['contextUsage'] = current
                     data = dict(runId=item['lastRunId'], sessionId=item['sessionId'], contextUsage=current)
                     if previous and expected != current['usedTokens']:
@@ -4009,11 +4087,11 @@ class LocalApp:
                 if (seed_run and seed_run == item.get('lastRunId') and item.get('handoff')
                         and re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', item['sessionId'] or '')):
                     item['handoff']['deliveredTo'] = item['sessionId']
-                context = (context_snapshot(data.get('contextUsage'))
+                context = (context_snapshot(data.get('contextUsage'), live=item.get('trusted') is True)
                            if item.get('kind', 'work') == 'work' and item['sessionId'] else None)
                 # A late first measurement needs an explicit, memory-only grant
                 # for this result. Missing usage alone never authorizes an update.
-                item.pop('_contextPending', None)
+                self._clear_context_usage(item)
                 run = item.get('lastRunId')
                 if (data.pop('contextPending', None) is True and data.get('contextUsage') is None
                         and not data.get('contextCompacted') and item.get('kind') == 'work'
@@ -4758,7 +4836,10 @@ class LocalApp:
                 self._picker_cancel.set()
                 for event in self._handoff_jobs.values():
                     event.set()
+                if self._side_question:
+                    self._side_question[2].set()
                 self._recovery_handoff_previews.clear()
+                self._answer_branch_previews.clear()
                 self.customizations.cancel.set()
         with self._close_lock:
             with self._lifecycle:
@@ -5189,6 +5270,10 @@ class Handler(BaseHTTPRequestHandler):
                       "/rendering.js": ("rendering.js", "text/javascript; charset=utf-8"),
                       "/conversation-nav.js": ("conversation-nav.js", "text/javascript; charset=utf-8"),
                       "/background-tasks.js": ("background-tasks.js", "text/javascript; charset=utf-8"),
+                      "/answer-branch.js": ("answer-branch.js", "text/javascript; charset=utf-8"),
+                      "/answer-branch.css": ("answer-branch.css", "text/css; charset=utf-8"),
+                      "/chat-tools.js": ("chat-tools.js", "text/javascript; charset=utf-8"),
+                      "/chat-tools.css": ("chat-tools.css", "text/css; charset=utf-8"),
                       "/background-receipts.js": ("background-receipts.js", "text/javascript; charset=utf-8"),
                       "/bookmark-picker.js": ("bookmark-picker.js", "text/javascript; charset=utf-8"),
                       "/bookmark-picker.css": ("bookmark-picker.css", "text/css; charset=utf-8"),
@@ -5457,6 +5542,9 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch_post(self, route, data):
         app = self.server.app
         sid = data.get("id")
+        if route == '/api/session/side-question':
+            from .side_question import dispatch
+            return self.reply(dispatch(app, data, workspace_folder))
         if route in ('/api/message-search', '/api/bookmarks'):
             page = app.message_library.page(app, data, saved=route == '/api/bookmarks',
                                             disconnected=self._wait_for_event_disconnect)
@@ -5612,6 +5700,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(browse_paths(data))
         if route == '/api/session/branch':
             return self.reply(app.fork_session(sid))
+        if route == '/api/session/answer-branch-preview':
+            if set(data) != {'id', 'entryId'}:
+                raise ValueError('가져올 답변을 선택해 주세요.')
+            return self.reply(app.answer_branch(sid, data['entryId'], preview=True))
+        if route == '/api/session/answer-branch':
+            if set(data) != {'id', 'entryId', 'confirmationToken'}:
+                raise ValueError('가져올 대화를 확인한 뒤 새 업무를 시작해 주세요.')
+            return self.reply(app.answer_branch(sid, data['entryId'], confirmation_token=data['confirmationToken']))
         if route == '/api/session/continue':
             if set(data) != {'id'}:
                 raise ValueError('이어갈 업무를 선택해 주세요.')
@@ -5662,6 +5758,10 @@ class Handler(BaseHTTPRequestHandler):
             if set(data) != {'id', 'receiptIds'}:
                 raise ValueError('확인한 백그라운드 결과 요청의 항목을 확인해 주세요.')
             return self.reply(app.read_background_results(sid, data['receiptIds']))
+        if route == '/api/session/background-stop':
+            if set(data) != {'id', 'connectionGeneration', 'taskId', 'stopToken'}:
+                raise ValueError('중지할 작업 정보를 다시 확인해 주세요.')
+            return self.reply(app.stop_background_task(sid, data['connectionGeneration'], data['taskId'], data['stopToken']))
         if route == '/api/session/hide':
             return self.reply(app.hide_session(sid, data.get('confirmed')))
         if route == '/api/session/reorder':
