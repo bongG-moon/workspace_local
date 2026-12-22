@@ -18,6 +18,7 @@ _GROUPS = {
 _SCOPES = {'project': 'project', 'local': 'project', 'user': 'user',
            'managed': 'managed', 'automem': 'auto', 'auto': 'auto'}
 _FILE_LIMIT = 32
+_PENDING_MODEL_LIMIT = 8
 
 
 def _instructions(rows, *, native):
@@ -144,7 +145,7 @@ def models_match(left, right):
 
 
 def _model_window(models, name):
-    if not name or not isinstance(models, dict):
+    if not isinstance(name, str) or not name or not isinstance(models, dict):
         return None
     if name in models:
         model = models[name]
@@ -160,6 +161,18 @@ def _model_window(models, name):
     return None
 
 
+def _resolved_model(active_model, models):
+    # Only follow a unique alias explicitly supplied by this controller.
+    if not active_model or not models:
+        return None
+    matches = (row for row in models if isinstance(row, dict)
+               and models_match(row.get('value'), active_model))
+    row = next(matches, None)
+    if row and next(matches, None) is None:
+        return row.get('resolvedModel')
+    return None
+
+
 class ContextSample(NamedTuple):
     session: str
     model: str
@@ -170,14 +183,52 @@ class ContextSample(NamedTuple):
     input_counts: tuple[int, int, int] | None = None
     inline_window: int | None = None
     breakdown: dict | None = None
+    pending_windows: dict | None = None
+
+    def with_result_windows(self, data, active_model, models):
+        """Keep only possible root limits until this turn's summary identifies its model."""
+        rows = data.get('modelUsage', data.get('model_usage'))
+        if self.session != data.get('session_id') or data.get('isReplay') or not isinstance(rows, dict):
+            return self
+        names = [_model_parts(name) for name in (self.model, active_model, _resolved_model(active_model, models))]
+        windows = {}
+        for key in rows:
+            # An unsuffixed assistant name must not mask a different
+            # explicit variant selected by the active controller.
+            base, size = _model_parts(key)
+            variants = [variant for name, variant in names if name == base]
+            if not base or not variants or (size and any(v and v != size for v in variants)):
+                continue
+            if len(windows) >= _PENDING_MODEL_LIMIT:
+                return self
+            value = _model_window(rows, key)
+            # Preserve ambiguous keys, never the cumulative usage or response body.
+            windows[key] = {'contextWindow': value if _count(value) and value else None}
+        return self._replace(pending_windows=windows or None)
 
     def for_summary(self, detail, capacity, active_model, models):
         """Use a self-contained reading for this turn, or refine its model limit."""
-        usage = reported_usage(detail, capacity)
-        if not usage:
+        if not isinstance(detail, dict):
             return None
         source = detail.get('model')
         same_model = models_match(source, self.model)
+        resolved = _resolved_model(active_model, models)
+        # capacity denotes a reading already published. A limit without a
+        # count must not suppress the first reading or its failure event.
+        limit = capacity
+        if limit is None:
+            limit = _model_window(self.pending_windows, self.model if source is None else source)
+            # A self-alias cannot override a conflicting capacity suffix.
+            if limit is None and resolved and _model_parts(active_model)[0] != _model_parts(resolved)[0]:
+                if models_match(source, resolved):
+                    limit = _model_window(self.pending_windows, active_model)
+                elif models_match(source, active_model):
+                    limit = _model_window(self.pending_windows, resolved)
+            if limit is None and (same_model or source is None):
+                limit = self.inline_window
+        usage = reported_usage(detail, limit)
+        if not usage:
+            return None
         same_count = self.used is None or usage['usedTokens'] == self.used
         if capacity is not None and (usage['windowTokens'] > capacity or
                 (usage['windowTokens'] == capacity and not usage.get('breakdown'))):
@@ -185,17 +236,11 @@ class ContextSample(NamedTuple):
         if same_model and same_count:
             return usage
         # Gateways may return a backend deployment name and input-only
-        # counts on assistant frames. Use BOTH counts from the correlated
-        # controller reply, never a capacity guessed from a model name.
-        if models_match(source, active_model):
+        # counts on assistant frames. Use the controller's total and session
+        # window, never a capacity guessed from a model name.
+        if models_match(source, active_model) or models_match(source, resolved):
             return usage
         if source is None and models_match(active_model, self.model) and same_count:
-            return usage
-        # Only follow a unique alias explicitly supplied by this controller.
-        matches = (row for row in models if isinstance(row, dict)
-                   and models_match(row.get('value'), active_model))
-        row = next(matches, None)
-        if row and next(matches, None) is None and models_match(source, row.get('resolvedModel')):
             return usage
         return None
 

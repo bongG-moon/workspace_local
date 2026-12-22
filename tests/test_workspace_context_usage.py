@@ -314,8 +314,9 @@ class ContextUsageTests(unittest.TestCase):
                 if total:
                     self.assertEqual(self.events[-1][0], 'context_usage')
                     self.assertEqual(self.events[-1][1]['contextUsage'],
-                                     dict(usedTokens=16700, windowTokens=220000, percent=8))
+                                     dict(usedTokens=16700, windowTokens=220000, modelWindowTokens=1000000, percent=2))
                 else:
+                    self.assertEqual(self.events[-1][0], 'context_unavailable')
                     self.assertFalse(self.events[-1][1].get('contextUsage'))
 
     def test_no_initial_summary_on_wrong_model_count_compaction_or_stale_turn(self):
@@ -358,8 +359,64 @@ class ContextUsageTests(unittest.TestCase):
                 self.assertEqual(request['request'], {'subtype': 'get_context_usage', 'detail': 'summary'})
             self.reply(request['request_id'], totalTokens=16700+n, maxTokens=220000, model='Test-Gateway')
             self.assertEqual(self.events[-1], ('context_usage', dict(sessionId=self.session, runId='current-run',
-                             contextUsage=dict(usedTokens=16700+n, windowTokens=220000, percent=8))))
+                             contextUsage=dict(usedTokens=16700+n, windowTokens=220000, modelWindowTokens=1000000, percent=2))))
             self.assertIsNone(bridge._context_request)
+
+    def test_first_summary_uses_only_this_turns_confirmed_model_limit(self):
+        b = self.bridge
+        b._context_summary_enabled = b._initialized = True
+        b.model = 'custom'
+        b.available_models = [dict(value='custom', resolvedModel='gateway')]
+        for source, windows, expected in [
+            ('gateway', {'worker': 2000000, 'custom': 512000}, 512000),
+            ('custom', {'gateway': 1000000}, 1000000),
+            ('gateway', {'gateway': 220000}, None),
+            ('gateway', {'gateway': '1000000'}, None),
+            ('gateway', {'gateway[1m]': 1000000, 'gateway[500k]': 500000}, None),
+            ('gateway[500k]', {'gateway[1m]': 1000000}, None),
+            ('gateway', {'worker': 1000000}, None),
+        ]:
+            with self.subTest(source=source, windows=windows):
+                self.start_turn('ordinary question')
+                self.frame('assistant', message=self.message(None, model='internal-v3'))
+                with patch.object(b, '_write') as write:
+                    self.frame('result', model_usage={k: dict(context_window=v) for k, v in windows.items()})
+                    self.assertTrue(self.events[-1][1]['contextPending'])
+                    write.assert_called_once()
+                self.reply(write.call_args.args[0]['request_id'], model=source, totalTokens=198000, maxTokens=220000)
+                event, data = self.events[-1]
+                self.assertEqual(event, 'context_usage')
+                self.assertNotIn('previousUsedTokens', data)
+                self.assertEqual(data['contextUsage'].get('modelWindowTokens'), expected)
+                self.assertEqual(data['contextUsage']['percent'], {None: 90, 512000: 39, 1000000: 20}[expected])
+
+    def test_pending_limit_cannot_cross_explicit_variants_through_a_short_name(self):
+        b = self.bridge
+        b._context_summary_enabled = b._initialized = True
+        for active, resolved, source in [('gateway', 'gateway', 'gateway[500k]'),
+                                         ('gateway', 'gateway[1m]', 'gateway[500k]'),
+                                         ('gateway[500k]', None, 'gateway')]:
+            with self.subTest(active=active, resolved=resolved, source=source):
+                b.model = active
+                b.available_models = [dict(value=active, resolvedModel=resolved)] if resolved else []
+                self.start_turn('ordinary question')
+                self.frame('assistant', message=self.message({'input_tokens': 0}, model='gateway'))
+                with patch.object(b, '_write') as write:
+                    self.assertIsNone(self.result({'gateway[1m]': {'contextWindow': 1000000}}))
+                self.reply(write.call_args.args[0]['request_id'], model=source, totalTokens=16700, maxTokens=220000)
+                self.assertEqual(self.events[-1][1]['contextUsage'], dict(usedTokens=16700, windowTokens=220000, percent=8))
+
+    def test_inline_full_limit_survives_missing_count_but_does_not_override_controller_model(self):
+        b = self.bridge
+        b._context_summary_enabled = b._initialized = True
+        b.model = 'gateway'
+        for source, expected in [('gateway', None), ('backend', 1000000)]:
+            self.start_turn('question')
+            self.frame('assistant', message=self.message({'context_window': 1000000}, model='backend'))
+            with patch.object(b, '_write') as write:
+                self.assertIsNone(self.result({}))
+            self.reply(write.call_args.args[0]['request_id'], model=source, maxTokens=220000)
+            self.assertEqual(self.events[-1][1]['contextUsage'].get('modelWindowTokens'), expected)
 
     def test_controller_alias_is_explicit_and_model_switch_invalidates_reading(self):
         b = self.bridge

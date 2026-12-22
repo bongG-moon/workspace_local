@@ -388,6 +388,20 @@ class ContextNoticeTests(unittest.TestCase):
             self.app.emit(self.sid, 'context_usage', dict(update, contextUsage=usage))
         self.assertEqual(self.item['seq'], seq)
 
+    def test_first_pending_summary_preserves_full_limit_without_premature_notice(self):
+        self.item.update(state='running', sessionId='native', lastRunId='new')
+        self.app.emit(self.sid, 'result', dict(sessionId='native', contextPending=True))
+        counts = dict(usedTokens=198000, windowTokens=220000, modelWindowTokens=1000000)
+        self.app.emit(self.sid, 'context_usage', dict(runId='new', sessionId='native', contextUsage=counts))
+        self.assertFalse(self.app.public(self.item)['contextPending'])
+        self.assertEqual(self.item['contextUsage'], dict(counts, percent=20))
+        self.assertFalse(self.post(critical=True, runId='new')['show'])
+        self.assertFalse(self.post()['show'])
+        self.assertTrue(self.app._progress_history.flush())
+        restarted = LocalApp(self.app.state, demo=True)
+        self.addCleanup(restarted.close)
+        self.assertEqual(restarted.public(restarted.get(self.sid))['contextUsage'], dict(counts, percent=20))
+
     def test_missing_measurement_does_not_accept_unsolicited_or_retired_updates(self):
         update = dict(runId='new', sessionId='native', contextUsage=dict(usedTokens=16700, windowTokens=220000))
         for fields in ({}, dict(contextPending=1), dict(contextPending=True, contextCompacted=True),

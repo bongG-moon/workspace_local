@@ -3224,6 +3224,9 @@ class ClaudeSession:
                 query_summary = (sample is not None and sample.window is None and not compacted
                                  and (context_usage is not None or bool(run_id))
                                  and self._can_request_context_summary(sample, epoch))
+                if query_summary and context_usage is None:
+                    active_model = self.model if self._context_auto_turn else None
+                    sample = sample.with_result_windows(data, active_model, self.available_models)
                 self.emit("result", {"sessionId": self.session_id, "durationMs": data.get("duration_ms"),
                     "usage": data.get("usage", {}), "costUsd": data.get("total_cost_usd"),
                     "verification": verification, "contextUsage": context_usage,

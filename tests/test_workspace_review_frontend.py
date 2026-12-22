@@ -498,6 +498,22 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           assert.deepEqual(calls,[]);
         })()""")
 
+    def test_pending_first_answer_shows_full_model_limit_without_a_manual_command(self):
+        self.run_case(r"""(async()=>{
+          const update=WorkspaceProductivityActions.update,calls=[];
+          api=async(path,body)=>calls.push(body);
+          canRequestContextUsage=()=>true;requestContextUsage=()=>calls.push('/context');
+          active.lastRunId='first';active.contextPending=true;update();
+          assert.equal($('context-percent').textContent,'확인 중');
+          active.contextUsage={usedTokens:16700,windowTokens:220000,modelWindowTokens:1000000};
+          active.contextPending=false;update();await flush();
+          assert.equal($('context-percent').textContent,'2%');
+          $('context-meter').onclick();
+          assert.equal($('context-count').textContent,'16,700 / 1,000,000 토큰');
+          assert.equal($('context-model').textContent,'자동 압축 기준 220,000 토큰');
+          assert.deepEqual(calls,[]);
+        })()""")
+
     def test_small_auto_compact_window_does_not_trigger_model_warnings(self):
         self.run_case(r"""(async()=>{
           const update=WorkspaceProductivityActions.update,calls=[];

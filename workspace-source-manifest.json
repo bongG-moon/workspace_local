@@ -177,13 +177,13 @@
     },
     {
       "path": "deploy/workspace-previous-notes.json",
-      "sha256": "4232437f3489bf913e9eac18ad504a7a2e595e5e02f699943f5c697ff47b1662",
-      "size": 261
+      "sha256": "2ef1f55465eca535320f804b95813ec9a52ef231dc83bc03787b52570a84e7f4",
+      "size": 333
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "f43f94f615f061058dce89d557624d1ff73f4a6679345a79443a9aa0ebb6e597",
-      "size": 123638
+      "sha256": "195608c955e275dc205c3a7a489e6656ebad5fb8c16b52fd0d4f71a130f683a9",
+      "size": 123860
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -417,8 +417,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.55.md",
-      "sha256": "ed1ba25879660ef9d05c94ae86a5a999e453727d6a8fcfdf3dad87a2466b0326",
-      "size": 3296
+      "sha256": "fe3e485be800ae934c09fa230682b39e27f28eee96d047419eee9784f206b5bd",
+      "size": 3517
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1367,8 +1367,8 @@
     },
     {
       "path": "local_app/bridge.py",
-      "sha256": "d1d45ce3eb50fea291f7ce04c0dee96024430235ad9177ac6df392dbed60ba28",
-      "size": 213535
+      "sha256": "7486cdb792a1439e9fe34d14f38f6ebef67ccdb2721bc38bbd5b32be42a225db",
+      "size": 213777
     },
     {
       "path": "local_app/build_identity.py",
@@ -1417,8 +1417,8 @@
     },
     {
       "path": "local_app/context_usage.py",
-      "sha256": "ce7c693959835c2b1fede670a737b2043574db8945ca8873ed9d1da9fbae9ae6",
-      "size": 13372
+      "sha256": "15c4151e00d4f6eac9d6e617d444b9ce359ac9fe1f3d3a4b4f3083ba482c4568",
+      "size": 15765
     },
     {
       "path": "local_app/conversation_fork.py",
@@ -3932,8 +3932,8 @@
     },
     {
       "path": "tests/test_workspace_context_notice.py",
-      "sha256": "ec439016057474bf1b06561798d456edabf76b47021df4613ee1f9871caa4739",
-      "size": 26849
+      "sha256": "8e0922818ae84e62c49362f3631055d0d967b36254bdddae09f79f067c27a1ea",
+      "size": 27838
     },
     {
       "path": "tests/test_workspace_context_report.py",
@@ -3942,8 +3942,8 @@
     },
     {
       "path": "tests/test_workspace_context_usage.py",
-      "sha256": "ada1c5481b29709792cd272f0cac071190697d20f25e2ec0bf38295c59c6bea5",
-      "size": 35596
+      "sha256": "773a210e85e8516c812808444043fc4fe84629da7eced4159288e3c7b86af215",
+      "size": 39366
     },
     {
       "path": "tests/test_workspace_continuity_frontend.py",
@@ -4872,8 +4872,8 @@
     },
     {
       "path": "tests/test_workspace_review_frontend.py",
-      "sha256": "a8c24357814326faced7e6d4fc8a6bb6bfcb9d423331dbcfddc5579f703c0221",
-      "size": 60713
+      "sha256": "49677b8c27817cf1b8fd75d42af5a0428dc302e1af63961d1b33ae93b75b3729",
+      "size": 61687
     },
     {
       "path": "tests/test_workspace_rich_content_frontend.py",
