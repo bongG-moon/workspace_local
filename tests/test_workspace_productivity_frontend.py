@@ -482,7 +482,8 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
           api=async()=>state;await WorkspaceWorkflow.refresh();setStatus('running');
           const pane=document.body.querySelector('.ax-chat-tools');
           attachments=['C:/fixture/A/keep.csv'];
-          for(const text of ['/goal 누락 확인','/invisible A\u200bB','/btw 따로 질문']){
+          $('prompt').setSelectionRange=(start,end)=>assert.deepEqual([start,end],[0,0]);
+          for(const text of ['/goal 누락 확인','/autocompact 500k','/fast on','/status','/invisible A\u200bB','/btw 따로 질문']){
             const calls=[];
             api=async(path,body)=>{calls.push({path,body});return {id:active.id,sources:[]};};
             $('prompt').value=text;emit($('prompt'),'input');
@@ -494,9 +495,10 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
               assert.equal(pane.querySelector('textarea').value,'따로 질문');
             }else{
               assert.deepEqual(calls,[],text);
-              assert.match(flatText(pane),text.startsWith('/goal')?/\/goal/:/U\+200B/);
+              if(text.startsWith('/invisible'))assert.match(flatText(pane),/U\+200B/);
+              else assert.ok(flatText(pane).includes(text.split(' ')[0]));
             }
-            assert.equal(pane.hidden,false);assert.equal($('prompt').value,text);
+            assert.equal(pane.hidden,false);assert.equal($('prompt').value,text==='/status'?'':text);
             assert.deepEqual(attachments,['C:/fixture/A/keep.csv']);
             WorkspaceChatTools.close();
           }
@@ -504,10 +506,10 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
 
     def test_apply_now_still_steers_reported_goals_and_regular_requests(self):
         self.run_case(r"""(async()=>{
-          active.connection={connected:true,reported:{commands:true},slashCommands:[{name:'goal'}]};
+          active.connection={connected:true,reported:{commands:true},slashCommands:[{name:'goal'},'/autocompact']};
           const state={revision:1,queue:[],schedules:[],steer:{supported:true}};
           api=async()=>state;await WorkspaceWorkflow.refresh();setStatus('running');
-          for(const text of ['/goal 누락 확인','이어서 확인해 줘']){
+          for(const text of ['/goal 누락 확인','/autocompact','이어서 확인해 줘']){
             const calls=[];
             api=async(path,body)=>{calls.push({path,body});return state;};
             $('prompt').value=text;attachments=['C:/fixture/A/input.csv'];emit($('prompt'),'input');

@@ -47,7 +47,8 @@ class SlashProtocolTests(unittest.TestCase):
     def test_stdout_only_reports_wait_for_the_current_successful_result(self):
         text = '## Context Usage\n\n**Model:** Example\n\n**Tokens:** 16.7k / 220k (8%)'
         envelope = '<local-command-stdout>' + text + '</local-command-stdout>'
-        for command, content in [('/context', envelope), ('/usage', [{'type': 'text', 'text': envelope}])]:
+        for command, content in [('/context', envelope), ('/usage', [{'type': 'text', 'text': envelope}]),
+                                 ('/autocompact', envelope), ('/fast', envelope)]:
             with self.subTest(command=command):
                 self.events.clear()
                 self.start_turn(command)
@@ -91,6 +92,7 @@ class SlashProtocolTests(unittest.TestCase):
         self.frame('result', subtype='success', result='')
         self.assertFalse(self.by_kind('assistant'))
         for prompt in ('normal question', '/context something', '/usage-custom', '/unknown', '/clear',
+                       '/autocompact-test', '/autocompact ' + envelope, '/fast ' + envelope,
                        '/compact ' + envelope):
             self.start_turn(prompt)
             self.frame('user', message={'content': envelope})
@@ -136,6 +138,7 @@ class SlashProtocolTests(unittest.TestCase):
         self.frame('system', subtype='compact_boundary', compact_metadata={'trigger': 'manual'})
         for name, model, source in [('usage', '<synthetic>', 'old'), ('context', '<synthetic>', 'old'),
                                     ('goal', '<synthetic>', 'old'), ('recap', '<synthetic>', 'old'),
+                                    ('autocompact', '<synthetic>', 'old'), ('fast', '<synthetic>', 'old'),
                                     ('compact', '<synthetic>', 'old'), ('usage', 'real', 'old'),
                                     ('context', '<synthetic>', 'different')]:
             self.frame('assistant', uuid=str(uuid.uuid4()), local_command_run={'command': name, 'args': ''},
@@ -153,7 +156,7 @@ class SlashProtocolTests(unittest.TestCase):
             self.frame('assistant', uuid=row, message={'id': str(uuid.uuid4()),
                        'content': [{'type': 'text', 'text': text}]})
 
-        for command in ('/usage', '/context'):
+        for command in ('/usage', '/context', '/autocompact', '/autocompact 500k', '/autocompact auto', '/fast'):
             self.events.clear()
             row = str(uuid.uuid4())
             self.start_turn(command)

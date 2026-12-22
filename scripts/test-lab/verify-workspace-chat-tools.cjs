@@ -35,7 +35,8 @@ async function checkBranchMemory(page){
 // session is touched. Outgoing commands stop at the mocked HTTP boundary.
 async function checkCommandReference(browser){
   const f=await fixture(browser),{page,rows,calls}=f,[a]=rows,runId='1'.repeat(32);
-  const native=['context','usage','clear','recap','goal','loop','verify','compact'];
+  const native=['context','usage','clear','recap','goal','loop','verify','autocompact','fast','compact'];
+  const terminal=['status'];
   const help=['ultracode','add-dir','rewind','mcp-skills','earlier-results'];
   const local=['btw','tasks','branch','skills','plugin','mcp','model','effort','permissions',
     'ax-help','export','memory','diff','invisible'];
@@ -65,7 +66,13 @@ async function checkCommandReference(browser){
     const p=page.locator('#prompt'),list=page.locator('#commands-list details');
     await page.locator('#shortcuts-open').click();
     const entries=await list.evaluateAll(nodes=>nodes.map(n=>[n.dataset.command,n.dataset.type]));
-    assert.deepEqual(entries.sort(),[...local.map(n=>[n,'앱']),...help.map(n=>[n,'안내']),...native.map(n=>[n,'Claude'])].sort());
+    assert.deepEqual(entries.sort(),[...local.map(n=>[n,'앱']),...help.map(n=>[n,'안내']),
+      ...terminal.map(n=>[n,'터미널']),...native.map(n=>[n,'Claude'])].sort());
+    for(const [name,note] of [['autocompact',/사용자 설정/],['goal',/8,000자/],['fast',/추가 비용/],['status',/터미널/]]){
+      const detail=page.locator('#commands-list [data-command="'+name+'"]');
+      await detail.locator('summary').click();
+      assert.match(await detail.innerText(),note);
+    }
     await page.locator('#shortcuts-close').click();
     const aside=page.locator('#ax-chat-tools');
     const checkText=async name=>{
@@ -85,7 +92,7 @@ async function checkCommandReference(browser){
       await checkText(name);
     }
     assert.deepEqual(sent,[]);
-    for(const name of [...local,'skill',...help,...native]){
+    for(const name of [...local,'skill',...help,...terminal,...native]){
       try{
         await p.fill('/'+name);
         await page.locator('#composer-suggestions .composer-suggestion').first().waitFor();
@@ -116,7 +123,7 @@ async function checkCommandReference(browser){
     // There is no CLI in this fixture to finish /compact. Exercise the
     // unreported/empty state on an independent, untouched task.
     await page.evaluate(id=>selectSession(id),rows[1].id);
-    for(const name of ['goal','loop','verify','recap']){
+    for(const name of ['goal','loop','verify','recap','autocompact','fast']){
       await p.fill('/'+name);
       await p.press('Enter');
       if(name==='recap')assert.match(await aside.innerText(),/최근 답변 발췌|아직 발췌할/);
@@ -129,7 +136,7 @@ async function checkCommandReference(browser){
     }
     assert.deepEqual(sent,native.map(n=>'/'+n));
     assert.equal(calls.filter(c=>['/api/session/branch','/api/session/continue','/api/stop'].includes(c.path)).length,0);
-    console.log(JSON.stringify({commandReference:{app:local.length,help:help.length,claude:sent,alias:'/skill'}}));
+    console.log(JSON.stringify({commandReference:{app:local.length,help:help.length,terminal,claude:sent,alias:'/skill'}}));
   }finally{await f.finish();}
 }
 async function run(browser){
@@ -263,6 +270,12 @@ async function run(browser){
     await reference.locator('details[data-command="btw"] summary').click();
     assert.match(await reference.innerText(),/글로만/);
     await shot('commands');await crop(reference,'commands-panel');
+    await search.fill('/autocompact');
+    const auto=reference.locator('details[data-command="autocompact"]');
+    await auto.locator('summary').click();
+    assert.equal(await auto.getAttribute('data-type'),'안내');
+    assert.match(await auto.innerText(),/사용자 설정/);
+    await crop(reference,'autocompact-help');
     await search.fill('/branch');
     await reference.locator('details[data-command="branch"] summary').click();
     assert.match(await reference.innerText(),/업무 분기/);

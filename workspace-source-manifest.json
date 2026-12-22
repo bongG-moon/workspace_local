@@ -177,13 +177,13 @@
     },
     {
       "path": "deploy/workspace-previous-notes.json",
-      "sha256": "5eca7fe22045cda4d315272e0381f991ab00d34d47f9e47c9b21fe563816bec1",
-      "size": 189
+      "sha256": "4232437f3489bf913e9eac18ad504a7a2e595e5e02f699943f5c697ff47b1662",
+      "size": 261
     },
     {
       "path": "deploy/workspace-release-notes.json",
-      "sha256": "541f768b95ad5dc513917e26d0b64ee2d108cdce60e9700994db4c3c43c4156e",
-      "size": 123404
+      "sha256": "f43f94f615f061058dce89d557624d1ff73f4a6679345a79443a9aa0ebb6e597",
+      "size": 123638
     },
     {
       "path": "docs/APP_REGISTRATION.md",
@@ -202,13 +202,13 @@
     },
     {
       "path": "docs/CLAUDE_CODE_COMMANDS.md",
-      "sha256": "ce93b1d95d8a0e398bbb3f2ee3c4e8246d642d9fe6899203a3290bdfbfd5227b",
-      "size": 7993
+      "sha256": "fd3fae1641dbbc44cc5a989406bbca1df3b01888a3def8ab634960b1c95266f0",
+      "size": 9495
     },
     {
       "path": "docs/CLAUDE_CODE_COMPATIBILITY.md",
-      "sha256": "2be7e502df4a8650f72359d99003317736bbc93d2dea5f72288b0d0bcbe186c3",
-      "size": 4303
+      "sha256": "86f105855ddaecc88e4fea7042fa2cd3396e0d7c7de11d1850389eea34e5375e",
+      "size": 5567
     },
     {
       "path": "docs/COMPANY_AGENT_HANDBOOK.md",
@@ -417,8 +417,8 @@
     },
     {
       "path": "docs/RELEASE_NOTES_0.23.55.md",
-      "sha256": "ebfce3fb9488d15d9d9a4ca319880e707e646c04b0f044283f9d741ffa3c9a6d",
-      "size": 3063
+      "sha256": "ed1ba25879660ef9d05c94ae86a5a999e453727d6a8fcfdf3dad87a2466b0326",
+      "size": 3296
     },
     {
       "path": "docs/REV2_FIRST_KEY_INPUT_20261202.md",
@@ -1142,8 +1142,8 @@
     },
     {
       "path": "docs/WORKSPACE_USER_GUIDE.html",
-      "sha256": "d35d59475d32e9df4509860cc472b965f130fcfaccba208533245f22cd443228",
-      "size": 166665
+      "sha256": "68dc03c8a2f94422e30c2bd88628e99ae9ba4175a3bba20b7ed8487452afaad7",
+      "size": 167835
     },
     {
       "path": "docs/WORKSPACE_VERSION_MANAGEMENT.md",
@@ -1367,8 +1367,8 @@
     },
     {
       "path": "local_app/bridge.py",
-      "sha256": "36b53d516e7c5a8e6e2cb3689fa425661794d88fc11c79cc8837f5c0470b86e7",
-      "size": 213350
+      "sha256": "d1d45ce3eb50fea291f7ce04c0dee96024430235ad9177ac6df392dbed60ba28",
+      "size": 213535
     },
     {
       "path": "local_app/build_identity.py",
@@ -1792,8 +1792,8 @@
     },
     {
       "path": "local_app/web/app.js",
-      "sha256": "08964ca7da5e1b78d19c32bfb7df69f6aad50567202f02564db312310a3a9c6f",
-      "size": 286072
+      "sha256": "a18fa04d9505486b66af46c5eeded58f8696a1a03c52881c656be3679dc26c8b",
+      "size": 286068
     },
     {
       "path": "local_app/web/appearance.css",
@@ -1892,8 +1892,8 @@
     },
     {
       "path": "local_app/web/chat-tools.js",
-      "sha256": "451490e5be60ccc986a290cde07dd9d604cc63449404d822e11f5010c7d943c8",
-      "size": 26017
+      "sha256": "7b042123b6884152d56911e1dad328b31a6459120312b64813f3b314e76c08ad",
+      "size": 27394
     },
     {
       "path": "local_app/web/companion.js",
@@ -1997,8 +1997,8 @@
     },
     {
       "path": "local_app/web/index.html",
-      "sha256": "aba6e04df6adcdf8430c46644ad75aae8c1f5005ef8c08ca8ce6121d11b15220",
-      "size": 138609
+      "sha256": "ca46380062189c59876d2f168a410b42cf3fbe0e17e11aca0f4f9c0cd201a4f8",
+      "size": 138623
     },
     {
       "path": "local_app/web/inline-controls.js",
@@ -3172,8 +3172,8 @@
     },
     {
       "path": "scripts/test-lab/verify-workspace-chat-tools.cjs",
-      "sha256": "f0f3cb0adc303474b5114da71bd0072246360e5001de6225873b33f7238fb89f",
-      "size": 32961
+      "sha256": "00ce6fee58c55180c7b8eaaef517010cfde9b10fc77c5c74413c33644b97b034",
+      "size": 33740
     },
     {
       "path": "scripts/test-lab/verify-workspace-click-intervals.cjs",
@@ -4547,8 +4547,8 @@
     },
     {
       "path": "tests/test_workspace_productivity_frontend.py",
-      "sha256": "ba22eb8df2ed76d1a3008933fb69c89cec471efa9620ae901689ab104eb4c0e7",
-      "size": 76639
+      "sha256": "88f28e990118f99935ef7f7dc1fa9a5b0d279c43d642dbbca29a8fe2c0ceef45",
+      "size": 76896
     },
     {
       "path": "tests/test_workspace_productivity_routes.py",
@@ -4997,8 +4997,8 @@
     },
     {
       "path": "tests/test_workspace_slash_protocol.py",
-      "sha256": "8ca4bb77ee37ee1ea27a1b00b1d9fc655b8efc5c0e620de6387785c598ed2107",
-      "size": 25327
+      "sha256": "0460e55f4f29f716eab78c960fec969d89e997cac60a481a7ef7636c223451cc",
+      "size": 25676
     },
     {
       "path": "tests/test_workspace_standalone_bootstrap.py",

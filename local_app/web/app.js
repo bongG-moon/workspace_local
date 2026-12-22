@@ -2501,7 +2501,7 @@ function selectReferenceTab(tab,focus=false){
     $(key+"-panel").hidden=$(key+"-note").hidden=!selected;
   }
   $("shortcuts-description").textContent=commands?"항목을 펼치면 실행하지 않고 사용법을 확인할 수 있어요.":"채팅 입력과 화면 이동에 사용하는 키를 확인하세요.";
-  $("commands-note").textContent=isGeneralChat()?"명령어는 업무 채팅에서 사용하세요. 일반 대화에서도 /ax-help로 이 목록을 열 수 있어요.":"‘앱’은 화면에서 열리고 ‘안내’는 사용법만 보여 줍니다. ‘Claude’와 ‘확인 전’은 Claude에 전달되며, ‘확인 전’은 지원 여부가 확인되지 않은 명령입니다.";
+  $("commands-note").textContent=isGeneralChat()?"명령어는 업무 채팅에서 사용하세요. 일반 대화에서도 /ax-help로 이 목록을 열 수 있어요.":"‘앱’은 여기서 열리고 ‘안내’와 ‘터미널’은 설명만 보여 줍니다. ‘Claude’와 ‘확인 전’은 전송됩니다. ‘확인 전’은 지원 여부가 확인되지 않았어요.";
   search.value=referenceSearch[tab];
   search.placeholder=commands?"명령어나 기능으로 검색":"키 이름이나 기능으로 검색";
   search.setAttribute("aria-label",commands?"명령어 검색":"단축키 검색");

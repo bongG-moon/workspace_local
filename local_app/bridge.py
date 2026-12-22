@@ -168,6 +168,10 @@ def _single_text(content):
     return content if isinstance(content, str) else ''
 
 
+# Older CLIs can repeat the last local report on a manual /compact.
+_LOCAL_REPORTS = frozenset({'/context', '/usage', '/autocompact', '/fast'})
+
+
 def _command_stdout(content):
     """Only accept a complete CLI output envelope, never mixed user/tool text."""
     text = _single_text(content)
@@ -1774,10 +1778,10 @@ class ClaudeSession:
             self._local_command = None
             if self.runtime_profile == 'work' and isinstance(prompt, str):
                 command = prompt.strip().casefold()
-                if command in {'/context', '/usage', '/recap', '/goal', '/loop', '/verify', '/compact'}:
+                if command in _LOCAL_REPORTS or command in {'/recap', '/goal', '/loop', '/verify', '/compact'}:
                     self._local_command = command
                 elif ('<local-command-' not in command
-                      and (with_args := re.match(r'^/(compact|goal|loop|verify)\s', command))):
+                      and (with_args := re.match(r'^/(compact|autocompact|fast|goal|loop|verify)\s', command))):
                     self._local_command = '/' + with_args[1]
             if self._local_command != '/compact':
                 self._last_command_report = None
@@ -2651,7 +2655,7 @@ class ClaudeSession:
             # A resumed connection may have no earlier UUID in memory. The
             # CLI still identifies the synthetic report's original command.
             run = data.get('local_command_run')
-            if (isinstance(run, dict) and run.get('command') in ('context', 'usage', 'goal', 'recap')
+            if (isinstance(run, dict) and run.get('command') in ('context', 'usage', 'autocompact', 'fast', 'goal', 'recap')
                     and body.strip()
                     and message.get('model') == '<synthetic>'
                     and (_command_stdout(data.get('local_command_source')) or '').strip() == body.strip()):
@@ -3014,7 +3018,7 @@ class ClaudeSession:
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "text" and not parent:
-                    local_report = (self._local_command in {'/context', '/usage'} and len(blocks) == 1
+                    local_report = (self._local_command in _LOCAL_REPORTS and len(blocks) == 1
                                     and self.session_id and data.get('session_id') == self.session_id
                                     and self.busy and self._turn_submitted is True and not self.stopping
                                     and not background_scope and not data.get('isReplay') and not data.get('error'))
