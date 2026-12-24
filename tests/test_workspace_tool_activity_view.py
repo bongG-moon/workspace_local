@@ -30,6 +30,55 @@ class ToolActivityViewTests(unittest.TestCase):
           assert.equal(label.querySelector('.tool-category-label').textContent,'스킬');
         """)
 
+    def test_agent_indicator_follows_only_the_selected_request_and_defers_to_input(self):
+        self.run_case(r"""
+          const strip=$('agent-progress'),tasks=WorkspaceToolActivity;
+          const groups=new Map([
+            ['prior',{runId:'prior',rows:[{state:'running'}]}],
+            ['now',{runId:'run-a',rows:[{state:'running',mode:'foreground'},{state:'running',mode:'background'},
+              {state:'completed'},{state:'error'},{state:'cancelled'},{state:'unknown'}]}]
+          ]);
+          tasks.syncAgentGroups(groups);
+          assert.equal(strip.hidden,false);
+          assert.equal($('agent-progress-running').textContent,'2개 실행 중');
+          assert.equal($('agent-progress-done').textContent,'1개 완료');
+          active.choice={id:'pick'};tasks.sync();assert.ok(strip.hidden);
+          active.choice=null;tasks.sync();assert.equal(strip.hidden,false);
+          $('requests').append(el('div'));tasks.sync();assert.ok(strip.hidden);
+          $('requests').replaceChildren();tasks.sync();assert.equal(strip.hidden,false);
+          assert.ok(tasks.runActivity({phase:'compacting',runId:'run-a',label:'대화를 압축하고 있어요',updatedAt:5}));
+          assert.ok(strip.hidden);
+          assert.ok(tasks.runActivity({phase:'answering',runId:'run-a',label:'답변 작성 중',updatedAt:6}));
+          assert.equal(strip.hidden,false);
+          for(const state of ['question','approval','stopping','stopped','error','starting']){
+            setStatus(state);assert.ok(strip.hidden,state);
+          }
+          active.lastRunId='new';setStatus('running',null,'new');tasks.syncAgentGroups(groups);
+          assert.ok(strip.hidden);
+          tasks.reset('B');assert.ok(strip.hidden);
+        """)
+
+    def test_agent_indicator_remains_for_background_work_but_never_owns_receipts(self):
+        self.run_case(r"""
+          const strip=$('agent-progress'),tasks=WorkspaceToolActivity;
+          let opened=0;
+          const row={state:'running',mode:'background',completionReceipt:{id:'a'.repeat(64),seen:false}};
+          const groups=new Map([['request',{runId:'run-a',rows:[row]}]]);
+          setStatus('done');tasks.syncAgentGroups(groups);
+          assert.equal(strip.hidden,false);assert.ok($('agent-progress-done').hidden);
+          globalThis.WorkspaceBackgroundTasks={openOverview(){opened++}};
+          strip.onclick();assert.equal(opened,1);assert.equal(row.completionReceipt.seen,false);
+          for(const state of ['error','completed','cancelled','unknown']){
+            row.state=state;tasks.syncAgentGroups(groups);assert.ok(strip.hidden);
+            assert.equal(row.completionReceipt.seen,false);
+            assert.equal($('status-text').textContent,statusLabels.done);
+          }
+          row.state='running';tasks.syncAgentGroups(groups);
+          active.backgroundTasksMetadataOnly=true;tasks.sync();assert.ok(strip.hidden);
+          active.backgroundTasksMetadataOnly=false;tasks.sync();assert.equal(strip.hidden,false);
+          tasks.syncAgentGroups(new Map());assert.ok(strip.hidden);
+        """)
+
     def test_explicit_cli_status_survives_ui_refresh_until_next_tool_evidence(self):
         self.run_case(r"""
           WorkspaceToolActivity.render({...record,state:'running'});

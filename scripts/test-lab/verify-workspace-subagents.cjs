@@ -166,6 +166,16 @@ async function run(browser){
     backgroundTasks:[{id:'task-three',taskId:'task-three',runId:'report',type:'local_bash',description:'보고서 PDF 변환',
       connectionGeneration:'connection-b',startedAt:now-80,updatedAt:now-60,state:'running',stopToken:'b'.repeat(64)}]});
   const launcher=page.locator('.background-overview-open'),overview=page.locator('#background-overview');
+  const progress=page.locator('.composer-heading button#agent-progress'),status=page.locator('#status-text');
+  const checkProgress=async(running,completed=0)=>{
+    await progress.waitFor({state:running?'visible':'hidden'});
+    assert.equal(await status.isVisible(),!running,'keep just one status in the composer');
+    if(!running)return;
+    const text=await progress.innerText();
+    assert.match(text,new RegExp(running+'개 실행 중'));
+    if(completed)assert.match(text,new RegExp(completed+'개 완료'));
+    else assert.doesNotMatch(text,/\d+개 완료/);
+  };
   const group=page.locator('#conversation .agent-group'),head=group.locator(':scope > details > summary');
   const row=name=>group.locator('details.agent-row').filter({hasText:name});
   const select=id=>page.evaluate(id=>selectSession(id),id);
@@ -188,6 +198,17 @@ async function run(browser){
     assert.equal(await group.count(),1);
     assert.equal(await open(group.locator(':scope > details')),false);
     if(process.argv.includes('--memory'))return await sampleMemory(page);
+    await checkProgress(3);
+    await progress.click();
+    await overview.waitFor({state:'visible'});
+    assert.equal(await overview.locator('.agent-row').count(),3);
+    await page.keyboard.press('Escape');
+    await overview.waitFor({state:'hidden'});
+    await checkProgress(3);
+    await page.evaluate(runId=>handleEvent({type:'status',data:{runId,state:'approval'}}),runId);
+    await checkProgress(0);
+    await page.evaluate(runId=>handleEvent({type:'status',data:{runId,state:'running'}}),runId);
+    await progress.waitFor({state:'visible'});
     await page.evaluate(runId=>{
       for(const [tool,id,parentToolUseId] of [['Agent','one'],['Read','child','one'],['Read','unrelated']]){
         WorkspaceToolActivity.render({id,tool,parentToolUseId,runId,state:'running',startedAt:Date.now()/1000});
@@ -199,7 +220,8 @@ async function run(browser){
       'only matching agent calls and child tools are folded');
     await page.evaluate(runId=>WorkspaceToolActivity.runActivity({runId,phase:'tool_result',tool:'Agent',
       label:'작업 위임 결과를 받았어요',updatedAt:Date.now()/1000}),runId);
-    assert.match(await page.locator('#status-text').innerText(),/2개의 결과를 기다리고/);
+    assert.match(await status.textContent(),/2개의 결과를 기다리고/);
+    await checkProgress(3);
     await head.click();
     assert.equal(await group.locator('details.agent-row').count(),3);
     assert.equal(await page.locator('#conversation > .background-task-card:not(.agent-group)').filter({hasText:'정산 누락 확인'}).count(),0,
@@ -221,16 +243,19 @@ async function run(browser){
       backgroundTasks:[],agentTasks:[]});
     assert.equal(await open(group.locator(':scope > details')),false,'a closed group must stay closed');
     assert.equal(await launcher.innerText(),'3','stale or metadata-only snapshots must not resurrect a completed agent');
+    await checkProgress(2,1);
     await head.click();
     assert.match(await row('출하 수량 대조').innerText(),/완료/);
     assert.match(await delayed.innerText(),/납기표 검색/);
     agents[1].mode='background';
     await publish();
     assert.equal(await launcher.innerText(),'3','foreground-to-background promotion must count once');
+    await checkProgress(2,1);
     assert.equal(await group.locator('details.agent-row').count(),3);
     assert.equal(await delayed.count(),1);
     await select(other.id);
     await page.locator('#prompt').fill('다른 업무에 작성 중인 초안');
+    await checkProgress(0);
     assert.equal(await group.count(),0,'the transcript must not inherit another session’s agents');
     await launcher.click();
     const popupGroup=overview.locator('.agent-group');
@@ -254,6 +279,10 @@ async function run(browser){
     await publish();
     assert.match(await delayed.innerText(),/미확인|확인 필요|확인할 수 없/);
     assert.equal(await launcher.innerText(),'2','unknown is neither running nor a successful completion');
+    await checkProgress(1,1);
+    Object.assign(agents[2],{state:'completed',updatedAt:now,finishedAt:now});
+    await publish();
+    await checkProgress(0);
     await page.waitForTimeout(360); // Include the normal background receipt visibility dwell.
     assert.equal(calls.some(call=>['/api/send','/api/stop','/api/connect','/api/session/background-read',
       '/api/session/background-stop'].includes(call.path)),false,'foreground completions and navigation must stay read-only');
@@ -266,6 +295,7 @@ async function run(browser){
     assert.equal(await open(group.locator(':scope > details')),false);
     assert.equal(await group.locator('.agent-row:visible').count(),0);
     assert.equal(await group.locator('.agent-counts span').count(),5);
+    await checkProgress(3,2);
     await head.click();
     assert.equal(await group.locator('.agent-row:visible').count(),8);
     assert.equal(await group.locator('.agent-latest:visible').count(),0);
@@ -279,8 +309,22 @@ async function run(browser){
       await page.setViewportSize({width,height:810});
       await group.locator('.agent-row>summary').first().click();
       assert.equal(await group.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true,'overflow at '+width);
+      assert.equal(await progress.evaluate(button=>button.scrollWidth<=button.clientWidth+1),true,'progress overflow at '+width);
     }
-    console.log(JSON.stringify({ok:true,agents:3,compactRows:8,modePromotion:true,staleRevision:true,requestJump:true,
+    for(const item of agents)if(item.state==='running')Object.assign(item,{state:'error',updatedAt:now,finishedAt:now});
+    await publish();
+    await checkProgress(0);
+    // A background agent may outlive its parent turn. Its ongoing updates
+    // belong to that turn, even after a new question in the same workspace.
+    agents.push(agent('late','늦게 시작한 자료 검토','background'));
+    await publish();
+    await progress.waitFor({state:'visible'});
+    await page.evaluate(()=>handleEvent({type:'status',data:{runId:'followup',state:'running'}}));
+    agents.at(-1).updatedAt=now;
+    await publish();
+    await checkProgress(0);
+    assert.equal(await launcher.innerText(),'2','earlier agent and other shell remain accessible in the overview');
+    console.log(JSON.stringify({ok:true,agents:3,compactRows:8,modePromotion:true,staleRevision:true,requestJump:true,composerProgress:true,
       expansionPreserved:true,ordinaryShell:true,unknown:true,errors:f.errors}));
   }finally{await f.finish();}
 }

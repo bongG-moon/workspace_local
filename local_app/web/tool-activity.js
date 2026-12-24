@@ -51,6 +51,7 @@ globalThis.WorkspaceToolActivity = (() => {
     sessionId=id;liveRun=null;previousState="idle";baseLabel="";reportedLabel="";actualActivity=null;ignoredRuns=new Set();
     for(const group of groups.values())group.card.remove();
     records.clear();groups.clear();assignments.clear();placements.clear();clippedRuns.clear();groupedAgents.clear();messageInfo=new WeakMap();messageSequence=0;
+    syncAgentProgress();
     for(const id of ["tool-activity-badge","tool-activity-open"]){const node=$(id);if(node){node.hidden=true;node.textContent="";}}
     if($("status-text"))$("status-text").title="";
   }
@@ -204,7 +205,7 @@ globalThis.WorkspaceToolActivity = (() => {
   // Keep source records for the request reader, errors and open inspectors.
   function foldAgentCalls(group){
     if(!group)return;
-    const tools=groupedAgents.get(group.run);
+    const tools=groupedAgents.get(group.run)?.tools;
     let shown=false;
     for(const view of group.views.values()){
       const r=view.record;
@@ -215,16 +216,40 @@ globalThis.WorkspaceToolActivity = (() => {
     }
     group.card.classList.toggle("agent-call-folded",!shown&&group.footer.hidden);
   }
+  const progress=document.getElementById("agent-progress");
+  if(progress)progress.onclick=()=>globalThis.WorkspaceBackgroundTasks?.openOverview();
+  function setHidden(node,hidden){if(node.hidden!==hidden)node.hidden=hidden;}
+  function syncAgentProgress(){
+    if(!progress)return;
+    const group=current()&&groupedAgents.get(active.lastRunId);
+    const show=!!(group?.running&&!appClosed&&!isGeneralChat()&&!active.backgroundTasksMetadataOnly&&
+      (active.state==="running"||(["idle","done"].includes(active.state)&&!active.pendingRunId))&&
+      !active.choice&&!$("requests").children.length&&!contextCompacting()&&actualActivity?.phase!=="compacting");
+    setHidden(progress,!show);
+    if(!show)return;
+    const done=$("agent-progress-done");
+    setText($("agent-progress-running"),group.running+"개 실행 중");
+    setHidden(done,!group.completed);
+    if(group.completed)setText(done,group.completed+"개 완료");
+    const label="서브에이전트 "+group.running+"개 실행 중"+(group.completed?", "+group.completed+"개 완료":"")+", 백그라운드 작업 보기";
+    if(progress.getAttribute("aria-label")!==label)progress.setAttribute("aria-label",label);
+  }
   function syncAgentGroups(projected){
     if(!current()||(!projected.size&&!groupedAgents.size))return;
     groupedAgents.clear();
     for(const {runId,rows} of projected.values()){
-      const keys=groupedAgents.get(runId)||new Set();
-      for(const row of rows)if(row.toolUseId)keys.add(row.toolUseId);
-      groupedAgents.set(runId,keys);
+      // Count the same reconciled rows as the transcript, including promoted
+      // agents exactly once. Keep no copy of task descriptions or activity.
+      const group=groupedAgents.get(runId)||{tools:new Set(),running:0,completed:0};
+      for(const row of rows){
+        if(row.toolUseId)group.tools.add(row.toolUseId);
+        if(row.state==="running")group.running++;
+        if(row.state==="completed")group.completed++;
+      }
+      groupedAgents.set(runId,group);
     }
     for(const group of groups.values())foldAgentCalls(group);
-    if(actualActivity?.delegation)sync();
+    if(actualActivity?.delegation)sync();else syncAgentProgress();
   }
   function refreshGroup(id,rows){
     let group=groups.get(id);
@@ -260,6 +285,7 @@ globalThis.WorkspaceToolActivity = (() => {
     syncClock();
   }
   function sync(){
+    syncAgentProgress();
     const badge=$("tool-activity-badge"),button=$("tool-activity-open"),status=$("status-text");
     if(!badge||!button||!status)return;
     badge.hidden=true;button.hidden=true;status.title="";
