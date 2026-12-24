@@ -66,7 +66,7 @@ def _project(row, prefix, folder):
             return _Node(uid, parent, 'step')
         if len(blocks) != 1 or len(content) != 1:
             return _Node(uid, parent, 'barrier')
-        if re.match(r'^\s*(?:/clear(?:\s|$)|<command-name>/clear</command-name>)', blocks[0], re.I):
+        if re.match(r'^\s*(?:/(?:clear|reset|new)(?:\s|$)|<command-name>/(?:clear|reset|new)</command-name>)', blocks[0], re.I):
             return _Node(uid, parent, 'invalid')
         if blocks[0].lstrip().startswith(('<task-notification>', '<local-command-', '<command-name>',
                                          '<system-reminder>')):

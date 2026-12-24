@@ -108,7 +108,7 @@ internal sealed class LocalApp : IDisposable
             if(demo){
                 var b=Request("bootstrap");
                 var window=b.Object("window");
-                if(!b.Is("demo",true) || b.Text("application")!="company-workspace" || b.Text("workspaceVersion")!="0.23.55"
+                if(!b.Is("demo",true) || b.Text("application")!="company-workspace" || b.Text("workspaceVersion")!="0.23.56"
                     || window.Text("mode")!="desktop" || !Regex.IsMatch(window.Text("launchId"),"^[0-9a-f]{32}$"))
                     throw new InvalidDataException();
                 demoLaunch=window.Text("launchId");

@@ -7,7 +7,7 @@ globalThis.WorkspaceAnswerBranch = (() => {
   const maxExcerpt = 5000; // Match task_handoff.MAX_NOTE, measured in Unicode code points.
   let pending = false;
   function mount(article, message) {
-    if (message.workspaceDetached || message.role === "user" && /^\s*\/clear(?:\s|$)/i.test(message.text)) {
+    if (message.workspaceDetached || message.role === "user" && /^\s*\/(?:clear|reset|new)(?:\s|$)/i.test(message.text)) {
       entries.set(article, {boundary:true});
     } else if (message.role === "user" && /^\s*\/[\p{L}\p{N}_:-]+(?:\s|$)/u.test(message.text)) {
       entries.set(article, {command:true,runId:message.runId});

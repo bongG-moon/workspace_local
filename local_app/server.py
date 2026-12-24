@@ -26,6 +26,7 @@ from .bridge import BridgeError, ClaudeSession, CONTROL_TIMEOUT, ControlRestoreR
 from .claude_inventory import ClaudeInventory
 from .context_usage import models_match, normalize_snapshot as context_snapshot, usage_snapshot
 from .claude_shell import CHOICES as SHELL_CHOICES, ShellPreference, checked_paths, installed_shell, selected_command
+from .claude_shell import check_model_response, runtime_key
 from .history import HistoryStore, current_compaction, MAX_ARTIFACTS, MAX_SESSIONS, MAX_STORED_SESSIONS, last_activity_at, normalize_result_receipt, normalize_run_timing, retain_run_timings, safe
 from .event_recovery import display_streams, needs_recovery, reset_display, snapshot_recovery, track_display_event, trim_events
 from .workspace_preferences import WorkspacePreferences
@@ -41,7 +42,8 @@ from .file_diff import FileDiffStore
 from .result_file_access import ResultFileAccessStore
 from .work_titles import WorkTitles
 from .capabilities import catalog
-from .completions import CompletionDiscovery, REFERENCE_FILE_TYPES, workspace_commands
+from .completions import (CompletionDiscovery, REFERENCE_FILE_TYPES, command_aliases,
+                          checked_command_token, excluded_command, route_command, workspace_commands)
 from .picker_protocol import read_result as read_picker_result
 from .picker_channel import private_picker_directory
 from .windows_paths import desktop_folder, workspace_path, DESKTOP_UNAVAILABLE
@@ -61,7 +63,7 @@ from .chat_attachments import prepare_chat_content, chat_attachment_policy, vali
 ASSETS = Path(__file__).parent / "web"
 SAFE_FILES = REFERENCE_FILE_TYPES
 MAX_BODY = 256 * 1024
-WORKSPACE_VERSION = "0.23.55"
+WORKSPACE_VERSION = "0.23.56"
 from .execution_mode import EXECUTION_MODE_PROTOCOL
 MANUAL_FILENAME = "WORKSPACE_USER_GUIDE.html"
 STORY_FILENAME = "AX_WORKSPACE_STORY.html"
@@ -237,6 +239,7 @@ class LocalApp:
         self._active_operations = 0
         self._active_observations = 0
         self._shell_check_running = False
+        self._shell_response_probe = None
         self._shutdown_state = 'running'
         self._shutdown_issues = []
         self._close_lock = threading.Lock()
@@ -1389,6 +1392,7 @@ class LocalApp:
                         and row['type'] == 'local_bash' and not row.get('stopStatus')):
                     row['stopToken'] = completion_identity(row)
         return {'backgroundTasks': state['tasks'], 'backgroundTasksRevision': state['revision'],
+                'agentTasks': state.get('agents', []),
                 'backgroundTasksGeneration': state['connectionGeneration'],
                 'backgroundTasksLimited': state['limited'],
                 'backgroundTasksMetadataOnly': metadata_only, 'backgroundUnread': counts}
@@ -2995,7 +2999,24 @@ class LocalApp:
 
     def check_shell(self, data):
         choice, check_only = data.get('choice'), data.get('checkOnly', False)
-        if set(data) - {'choice', 'checkOnly', 'configDir', 'executable'} or choice not in SHELL_CHOICES or type(check_only) is not bool:
+        test_response = data.get('testResponse', False)
+        skip = data.get('skipRuntimes', [])
+        allowed = {'choice', 'checkOnly', 'configDir', 'executable'}
+        if test_response is True or 'verifiedRuntime' in data:
+            # Never send on save, on a plain execution check or with a client-supplied command.
+            if data.get('configDir') != '' or data.get('executable') != '':
+                raise ValueError('자동으로 찾은 환경에서만 응답을 확인할 수 있어요.')
+            if test_response is True:
+                allowed.update(('testResponse', 'skipRuntimes'))
+                if (check_only is not True or not isinstance(skip, list) or len(skip) >= len(SHELL_CHOICES)
+                        or not all(isinstance(k, str) and re.fullmatch('[a-f0-9]{64}', k) for k in skip)):
+                    raise ValueError('자동 찾기 응답 확인 요청을 확인해 주세요.')
+            else:
+                allowed.add('verifiedRuntime')
+                if (data.get('checkOnly') is not False or not isinstance(data['verifiedRuntime'], str)
+                        or not re.fullmatch('[a-f0-9]{64}', data['verifiedRuntime'])):
+                    raise ValueError('응답을 확인한 실행 환경을 다시 선택해 주세요.')
+        if set(data) - allowed or choice not in SHELL_CHOICES or type(check_only) is not bool:
             raise ValueError('Claude를 실행할 셸을 목록에서 선택해 주세요.')
         if self.demo:
             raise ValueError('화면 체험에서는 실제 실행 환경을 확인할 수 없습니다.')
@@ -3009,7 +3030,10 @@ class LocalApp:
                                                    data.get('executable', self.shell_preference.executable))
             paths = {k: v for k, v in (('config_dir', config_dir), ('executable', executable)) if v}
             command, info, diagnostic = self._probe_shell(choice, cancel_event=self.customizations.cancel, **paths)
+            response = check_model_response(self, command, info, skip) if test_response else None
             if not check_only:
+                if 'verifiedRuntime' in data and runtime_key(command, info) != data['verifiedRuntime']:
+                    raise ValueError('응답 확인 후 실행 환경이 바뀌었어요. 자동으로 다시 찾아 주세요.')
                 with self.operation(upgrade_change=True):
                     self._apply_shell(choice, command, info, **paths)
             message = ('선택한 환경에서 Claude를 실행하고 대화 연결에 필요한 옵션을 확인했습니다.' if check_only else
@@ -3023,6 +3047,7 @@ class LocalApp:
                 # A canceled probe may still finish successfully while quit wins.
                 self._require_running()
                 return self.shell_snapshot() | {'ok': True, 'diagnostic': diagnostic, 'message': message,
+                                                **({'responseCheck': response} if response else {}),
                                                 'chatSupported': chat_runtime_capability(info)['available'],
                                                 'checkedChoice': choice, 'checkedVersion': checked_version,
                                                 'checkedRuntime': {key: checked_runtime[key] for key in ('entry', 'configRoot')}}
@@ -3342,7 +3367,7 @@ class LocalApp:
         if bridge is not None and not bridge.closed:
             return True
         occupied = sum(1 for row in self.sessions.values() if row is not item and occupies_slot(row))
-        return occupied < MAX_CONNECTIONS
+        return occupied + int(self._shell_response_probe is not None) < MAX_CONNECTIONS
 
     @with_connection_slot
     def connect(self, sid, *, _dispatch_claim=None, _restart_claim=None, _catalog=False):
@@ -3864,9 +3889,15 @@ class LocalApp:
                 item['_backgroundSourceRevision'] = (generation, clean['revision'])
                 # Keep old request cards after reconnect, but never present an
                 # old process's last-known activity as currently running.
-                archived = [row for row in normalize_background_tasks(previous, disconnected=True)['tasks']
+                from .background_tasks import MAX_AGENTS
+                retired = normalize_background_tasks(previous, disconnected=True)
+                archived = [row for row in retired['tasks']
                             if row.get('connectionGeneration') != generation]
                 clean['tasks'] = (clean['tasks'] + archived)[:80]
+                agents = clean.get('agents', []) + [row for row in retired.get('agents', [])
+                                                    if row['connectionGeneration'] != generation]
+                if agents:
+                    clean['agents'] = agents[:MAX_AGENTS]
                 clean['revision'] = previous['revision'] + 1
                 background_receipts_changed = bool(background_notices) or completion_unread(previous) != completion_unread(clean)
                 item['backgroundTaskState'] = clean
@@ -3908,6 +3939,10 @@ class LocalApp:
                     if previous and expected != current['usedTokens']:
                         data['previousUsedTokens'] = expected
                 item.pop('_contextPending', None)
+            # Keep the raw SDK report on the bridge. Only app commands belong
+            # in the session view, capability catalog and command reloads.
+            if kind in {'connected', 'commands_changed'} and isinstance(data, dict) and isinstance(data.get('slashCommands'), list):
+                data = {**data, 'slashCommands': [row for row in data['slashCommands'] if not excluded_command(row)]}
             if kind in {'commands_changed', 'conversation_reset'}:
                 if (not isinstance(data, dict) or not item.get('sessionId')
                         or data.get('sessionId') != item['sessionId']):
@@ -3917,8 +3952,11 @@ class LocalApp:
                         return
                     connection = item.setdefault('connection', {})
                     connection['slashCommands'] = data['slashCommands']
+                    if 'terminalSlashCommands' in data:
+                        connection['terminalSlashCommands'] = data['terminalSlashCommands']
                     flags = connection.get('reported')
                     connection['reported'] = {**(flags if isinstance(flags, dict) else {}), 'commands': True}
+                    connection['commandAliases'] = data['commandAliases'] = command_aliases(connection)
                 else:
                     reset_id = data.get('conversationId')
                     if (data.get('trigger') != 'clear' or not isinstance(reset_id, str)
@@ -4068,6 +4106,7 @@ class LocalApp:
                 self._clear_context_usage(item)
                 pending = data.get('contextPending') is True
                 item["connection"] = {k: v for k, v in data.items() if k not in ('contextPending', 'contextUsage')}
+                item['connection']['commandAliases'] = command_aliases(item['connection'])
                 data = dict(item["connection"])
                 if retained:
                     item['contextUsage'] = data['contextUsage'] = retained
@@ -4221,6 +4260,10 @@ class LocalApp:
                 item.pop('_missingResumeId', None)
             track_display_event(item, kind, data)
             item["seq"] += 1
+            if kind == 'background_tasks':
+                # Each snapshot is complete. Keep one copy of the activity
+                # histories in the replay queue, even during parallel work.
+                item['events'] = [event for event in item['events'] if event['type'] != kind]
             item["events"].append({"seq": item["seq"], "type": kind, "data": data})
             trim_events(item)
             if kind == 'background_tasks' and background_receipts_changed:
@@ -4341,6 +4384,7 @@ class LocalApp:
             self._check_stopping(current)
             self._validate_choice_claim(current, _choice_claim)
             old_bridge = current.get('bridge')
+            slash = not chat and checked_command_token(text) and not self.demo
             if current.get('_controlRestore') and old_bridge is not None and not old_bridge.closed:
                 raise ControlRestoreRequired(connection=self.public(current)['connection'])
             workspace_folder(current)
@@ -4363,6 +4407,8 @@ class LocalApp:
                     self._resume_options(current)
                 elif current.get('branch', {}).get('status') == 'pending':
                     self._resume_options(current)
+            if slash and old_bridge is not None and not old_bridge.closed:
+                route_command(text, old_bridge.connection_state(), has_attachments=bool(paths))
             # Persist protection only for an admitted, validated request, before
             # preparing a child or changing conversation/choice state. A failed
             # manifest write must leave no empty CLI occupying a connection slot.
@@ -4385,7 +4431,9 @@ class LocalApp:
                 sync_content_hash = content_fingerprint(chat_content)
             if paths and not any(row.get('status') in {'read', 'partial'} for row in notices):
                 raise ValueError('첨부파일을 읽지 못했어요. ' + ' '.join(row['message'] for row in notices))
-        if restore:
+        # An explicit first command may need a handshake. It must never become
+        # a natural-language question on a CLI that doesn't know the name.
+        if restore or (slash and (old_bridge is None or old_bridge.closed)):
             self.connect(sid, _dispatch_claim=_dispatch_claim)
         with self.lock:
             item = self.get(sid)
@@ -4412,6 +4460,11 @@ class LocalApp:
             if restore:
                 paths = self.validate_session_attachments(item, attachments)
             self._require_cli_ready()
+            if slash:
+                command_bridge = item.get('bridge')
+                if command_bridge is None or command_bridge.closed:
+                    raise ValueError('연결이 종료되어 명령을 보내지 않았어요. 다시 연결해 주세요.')
+                route_command(text, command_bridge.connection_state(), has_attachments=bool(paths))
             start_ticket = None
             run_id = uuid.uuid4().hex
             if not chat:
@@ -4435,6 +4488,10 @@ class LocalApp:
                     self._require_running()
                 if not self.demo:
                     bridge = item.get("bridge")
+                    if slash:
+                        if bridge is not command_bridge or bridge.closed:
+                            raise ValueError('연결이 변경되어 명령을 보내지 않았어요. 다시 확인해 주세요.')
+                        command_text = route_command(text, bridge.connection_state(), has_attachments=bool(paths))
                     if bridge is not None and bridge.closed and getattr(bridge, 'cleanup_complete', False) is not True:
                         raise BridgeError('stop_cleanup_unverified', '이전 업무 연결의 종료를 확인한 뒤 다시 요청해 주세요.', '이전 연결 중지 상태 확인')
                     if bridge is None or bridge.closed:
@@ -4488,7 +4545,7 @@ class LocalApp:
                     item['artifactObservation'] = item['_artifactSnapshot'].public() | {'attribution': 'tool'}
                 if start_ticket:
                     item.pop('_observationPending', None)
-                prompt = text.strip()
+                prompt = command_text.strip() if slash else text.strip()
                 if chat:
                     prompt = chat_content
                 elif paths:
@@ -4908,9 +4965,13 @@ class LocalApp:
             # draining HTTP handlers even during an ordinary (non-force) quit.
             with self.lock:
                 probes = [item['_connectionProbe'] for item in self.sessions.values() if item.get('_connectionProbe')]
+                reply_probe = self._shell_response_probe
+                if reply_probe is not None:
+                    probes.append(reply_probe)
             for probe in probes:
                 try:
-                    probe.close()
+                    if probe.close() is not True and probe is reply_probe:
+                        issues.append({'code': 'process_cleanup_failed'})
                 except Exception:
                     issues.append({'code': 'cleanup_exception'})
             cleaned = {}
@@ -5466,7 +5527,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({'watching': app._desktop_window.watch_input()})
             if route == '/api/claude-shell':
                 # Only saving a verified preference is an upgrade mutation.
-                # A cancellable read-only probe can be drained after admission closes.
+                # Shutdown also stops a separately opted-in disposable reply check.
                 return self.dispatch_post(route, data)
             if route == '/api/upgrade':
                 result = app.upgrade.action(data)

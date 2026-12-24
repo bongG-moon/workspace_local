@@ -69,7 +69,7 @@ internal sealed class DialogCheck
             result+=edit.Current.HasKeyboardFocus ? " (접근성 키보드 포커스 있음)" : " (접근성 키보드 포커스 없음)";
     }
     private void RunTrial(){
-        const string marker="AX-입력-055";
+        const string marker="AX-입력-056";
         for(int i=1;i<=2;i++){
             string prefix=i+"회 ";
             stage=prefix+"새 업무 버튼 찾기";

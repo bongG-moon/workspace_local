@@ -274,7 +274,7 @@ def row(item):
     result['executions'] = normalize_executions(item.get('executions'))
     result['toolActivity'] = normalize_activities(item.get('toolActivity'))
     background = normalize_background_tasks(item.get('backgroundTaskState'))
-    if background['tasks'] or background['limited']:
+    if background['tasks'] or background.get('agents') or background['limited']:
         result['backgroundTaskState'] = background
     # Sidebar counts remain available in the lazy index. Per-task identities,
     # descriptions and read flags stay solely in the authoritative body.

@@ -35,7 +35,7 @@ async function checkBranchMemory(page){
 // session is touched. Outgoing commands stop at the mocked HTTP boundary.
 async function checkCommandReference(browser){
   const f=await fixture(browser),{page,rows,calls}=f,[a]=rows,runId='1'.repeat(32);
-  const native=['context','usage','clear','recap','goal','loop','verify','autocompact','fast','compact'];
+  const native=['context','usage','clear','recap','goal','loop','verify','autocompact','compact'];
   const terminal=['status'];
   const help=['ultracode','add-dir','rewind','mcp-skills','earlier-results'];
   const local=['btw','tasks','branch','skills','plugin','mcp','model','effort','permissions',
@@ -44,7 +44,7 @@ async function checkCommandReference(browser){
   try{
     page.setDefaultTimeout(4000);
     Object.assign(a,{sessionId:'12345678-1234-1234-1234-123456789123',state:'done',lastRunId:runId,
-      connection:{connected:true,reported:{commands:true},slashCommands:native,capabilities:{setEffort:true}},
+      connection:{connected:true,reported:{commands:true},slashCommands:[...native,'fast'],capabilities:{setEffort:true}},
       messages:[{role:'user',runId,text:'질문'},{role:'assistant',runId,text:'테스트 답변'}]});
     await page.route('**/api/session/workspace-status?*',r=>r.fulfill({json:{workspace:a.workspace,status:'available'}}));
     await page.route('**/api/session/side-question',r=>r.fulfill({json:{id:a.id,sources:[]}}));
@@ -68,7 +68,7 @@ async function checkCommandReference(browser){
     const entries=await list.evaluateAll(nodes=>nodes.map(n=>[n.dataset.command,n.dataset.type]));
     assert.deepEqual(entries.sort(),[...local.map(n=>[n,'앱']),...help.map(n=>[n,'안내']),
       ...terminal.map(n=>[n,'터미널']),...native.map(n=>[n,'Claude'])].sort());
-    for(const [name,note] of [['autocompact',/사용자 설정/],['goal',/8,000자/],['fast',/추가 비용/],['status',/터미널/]]){
+    for(const [name,note] of [['autocompact',/사용자 설정/],['goal',/8,000자/],['status',/터미널/]]){
       const detail=page.locator('#commands-list [data-command="'+name+'"]');
       await detail.locator('summary').click();
       assert.match(await detail.innerText(),note);
@@ -92,6 +92,53 @@ async function checkCommandReference(browser){
       await checkText(name);
     }
     assert.deepEqual(sent,[]);
+    const restrictions=await page.evaluate(()=>{
+      const connection=active.connection,previous=connection.slashCommands;
+      const row={name:'goal',invocation:'/goal',supported:false,reason:'제한됨'};
+      connection.slashCommands=[row,'goal'];
+      const blocked=WorkspaceChatTools.blockedCommand('/goal');
+      const first=WorkspaceChatTools.suggest('goal',[row])[0];
+      connection.slashCommands=previous;
+      return [!!blocked,first.supported,first.reason];
+    });
+    assert.deepEqual(restrictions,[true,false,'제한됨']);
+    await page.evaluate(()=>{
+      active.connection.commandAliases={cost:'usage',stats:'usage',new:'clear',reset:'clear',proactive:'loop'};
+    });
+    await page.locator('#shortcuts-open').click();
+    const fast=page.locator('#commands-list [data-command="fast"]');
+    assert.equal(await fast.count(),0);
+    await page.locator('#shortcuts-close').click();
+    await p.fill('/fast');
+    await page.evaluate(()=>WorkspaceComposer.refresh());
+    assert.equal(await page.locator('#composer-suggestions .composer-suggestion').count(),0);
+    for(const text of ['/fast','/fast on','/FAST OFF','/fast --help']){
+      await p.fill(text);
+      await p.press('Enter');
+      assert.equal(await p.inputValue(),text);
+      assert.equal(await aside.isVisible(),false);
+      assert.deepEqual(sent,[]);
+    }
+    for(const name of ['new','reset','cost','stats','allowed-tools']){
+      await p.fill('/'+name+' --help');
+      await p.press('Enter');
+      await checkText(name);
+    }
+    await p.fill('/allowed-tools');
+    await p.press('Enter');
+    await page.locator('#composer-controls-panel #runtime-panel-title').waitFor();
+    await page.locator('#runtime-panel-close').click();
+    await p.fill('/absent-command');
+    await page.locator('#send').click();
+    assert.equal(await p.inputValue(),'/absent-command');
+    assert.deepEqual(sent,[]);
+    for(const text of ['/cost','/stats']){
+      await p.fill(text);
+      await p.press('Enter');
+      await page.waitForFunction(()=>!sending&&!document.getElementById('prompt').value);
+      assert.deepEqual(sent,[text]);
+      sent.pop();
+    }
     for(const name of [...local,'skill',...help,...terminal,...native]){
       try{
         await p.fill('/'+name);
@@ -123,7 +170,7 @@ async function checkCommandReference(browser){
     // There is no CLI in this fixture to finish /compact. Exercise the
     // unreported/empty state on an independent, untouched task.
     await page.evaluate(id=>selectSession(id),rows[1].id);
-    for(const name of ['goal','loop','verify','recap','autocompact','fast']){
+    for(const name of ['goal','loop','verify','recap','autocompact']){
       await p.fill('/'+name);
       await p.press('Enter');
       if(name==='recap')assert.match(await aside.innerText(),/최근 답변 발췌|아직 발췌할/);

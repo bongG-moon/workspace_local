@@ -313,10 +313,10 @@ globalThis.WorkspaceInlineControls = (() => {
     }
   }
   async function handleCommand(text) {
-    const match = text.trim().match(/^\/(effort|model|permissions)(?:\s+([\s\S]*))?$/iu);
+    const match = text.trim().match(/^\/(effort|model|permissions|allowed-tools)(?:\s+([\s\S]*))?$/iu);
     if (!match) return false;
     const name = match[1].toLowerCase();
-    const kind = name === "permissions" ? "permission" : name;
+    const kind = name === "permissions" || name === "allowed-tools" ? "permission" : name;
     const value = (match[2] || "").trim();
     if (kind === "permission" && value) {
       status("/permissions로 승인 모드를 선택해 주세요.",true); return true;

@@ -9,6 +9,7 @@ import time
 from .work_queue import WorkQueue
 from .schedule_time import first_run as scheduled_first_run
 from .bridge import ControlRestoreRequired
+from .completions import checked_command_token, route_command
 from .drafts import StaleTableReference
 from .idle_connections import (MAX_CONNECTIONS, connection_slot, ConnectionCapacityUnavailable,
                                trim_idle_connection)
@@ -384,6 +385,15 @@ class DispatchController:
                             self.queue.pause(sid, 'stopped')
                             return
                         else:
+                            # The CLI may reload commands while we wait for
+                            # the first activity of the turn being replaced.
+                            try:
+                                self._check_followup_command(item, pending['text'], interrupting=True,
+                                                             has_attachments=pending['hasAttachments'])
+                            except ValueError:
+                                self.steering.pop(sid, None)
+                                self.queue.pause(sid, 'error')
+                                return
                             try:
                                 if not self._try_followup_interrupt(bridge):
                                     return
@@ -460,6 +470,27 @@ class DispatchController:
         return scheduled_first_run(schedule, time.time() if now is None else now)
 
     @staticmethod
+    def _check_followup_command(item, text, *, interrupting=False, has_attachments=False):
+        """Keep the user's spelling on disk. Resolve it again at actual send."""
+        if not checked_command_token(text):
+            return
+        bridge = item.get('bridge')
+        process = getattr(bridge, 'process', None)
+        connection = {}
+        if bridge is not None and not bridge.closed and (process is None or process.poll() is None):
+            # A commands_changed event may still be waiting for the app lock.
+            state = getattr(bridge, 'connection_state', None)
+            current = state() if callable(state) else item.get('connection')
+            if isinstance(current, dict) and current.get('connected') is not False:
+                connection = current
+        reported = connection.get('reported')
+        # An offline queue can wait for the next connection. Interrupting
+        # useful work requires positive support from the current connection.
+        if interrupting or (isinstance(reported, dict) and reported.get('commands') is True
+                            and isinstance(connection.get('slashCommands'), list)):
+            route_command(text, connection, has_attachments=has_attachments)
+
+    @staticmethod
     def _try_followup_interrupt(bridge):
         if getattr(bridge, 'interrupt_ready', True) is False:
             return False
@@ -469,9 +500,9 @@ class DispatchController:
         bridge.interrupt()  # Compatibility for alternate/injected bridges.
         return True
 
-    def _interrupt_for_followup(self, sid, item, before, request_id):
+    def _interrupt_for_followup(self, sid, item, before, row):
         """Share the composer/list stop-confirm-resume path without resending."""
-        self.steering[sid] = {'created': time.monotonic(), 'requestId': request_id,
+        self.steering[sid] = {'created': time.monotonic(), 'requestId': row['id'],
             'phase': 'interrupting',
             'interrupted': {entry['id'] for entry in before['queue']
                             if entry['status'] in {'dispatching', 'submitted'}}}
@@ -480,7 +511,8 @@ class DispatchController:
             if bridge is None or bridge.closed:
                 raise ValueError('현재 연결을 확인할 수 없습니다. 대기 요청은 보존했습니다.')
             if not self._try_followup_interrupt(bridge):
-                self.steering[sid]['phase'] = 'waiting_activity'
+                self.steering[sid].update(phase='waiting_activity', text=row['text'],
+                                          hasAttachments=bool(row['attachments']))
         except (ValueError, OSError, RuntimeError):
             self.steering.pop(sid, None)
             self.queue.pause(sid, 'stopped')
@@ -520,12 +552,12 @@ class DispatchController:
                 raise ValueError('이전 연결의 종료를 확인한 뒤 실행해 주세요. 대기 요청은 보존했습니다.')
         elif item['state'] not in {'idle', 'done'}:
             raise ValueError('현재 작업 상태를 확인한 뒤 실행해 주세요.')
-        # Validate the saved files before interrupting useful work. The normal
-        # send path checks them again at delivery; a later removal cannot replay.
+        # Validate the saved request before changing its priority or stopping work.
+        self._check_followup_command(item, row['text'], interrupting=running, has_attachments=bool(row['attachments']))
         self.app.validate_session_attachments(item, row['attachments'])
         self.queue.apply_now(sid, identifier, revision, client_id, commit=True)
         if running:
-            self._interrupt_for_followup(sid, item, before, identifier)
+            self._interrupt_for_followup(sid, item, before, row)
         else:
             self.queue.resume(sid)
             item['state'] = 'idle'
@@ -555,6 +587,8 @@ class DispatchController:
             if action in {'enqueue', 'steer', 'update', 'schedule', 'schedule_update'}:
                 paths = self.app.validate_session_attachments(item, data.get('attachments', []))
                 text, context = data.get('text'), self.context(item)
+                interrupting = action == 'steer' and item['state'] in {'starting', 'running', 'approval', 'question'}
+                self._check_followup_command(item, text, interrupting=interrupting, has_attachments=bool(paths))
             if action in {'enqueue', 'steer'}:
                 if action == 'steer' and self.app.demo:
                     raise ValueError('체험 모드에서는 끝나고 이어서 보내기를 사용해 주세요.')
@@ -580,8 +614,8 @@ class DispatchController:
                 if action == 'steer' and not existing and row['status'] == 'queued':
                     pending = [entry['id'] for entry in self.queue.snapshot(sid)['queue'] if entry['status'] == 'queued']
                     self.queue.reorder(sid, [row['id'], *(key for key in pending if key != row['id'])])
-                    if item['state'] in {'starting', 'running', 'approval', 'question'}:
-                        self._interrupt_for_followup(sid, item, before, row['id'])
+                    if interrupting:
+                        self._interrupt_for_followup(sid, item, before, row)
             elif action == 'update':
                 self.queue.edit(sid, identifier, text, paths, context)
             elif action == 'cancel':

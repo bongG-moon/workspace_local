@@ -98,7 +98,7 @@ globalThis.WorkspaceComposer = (() => {
       else title.append(document.createTextNode(label.slice(0, match)), el("mark", label.slice(match, match + query.length)), document.createTextNode(label.slice(match + query.length)));
       copy.append(title);
       if (row.description) copy.append(el("small", row.description));
-      button.append(symbol, copy, el("span", row.supported === false ? "터미널" : current?.kind === "file" ? "파일" : row.source === "ax" ? (row.axKind || "앱") : row.source === "workspace" ? "설정" : row.source === "installed" ? (row.scope === "folder" ? "폴더 스킬" : "공통 스킬") : "Claude", "completion-kind"));
+      button.append(symbol, copy, el("span", row.supported === false ? (row.axKind||"터미널") : current?.kind === "file" ? "파일" : row.source === "ax" ? (row.axKind || "앱") : row.source === "workspace" ? "설정" : row.source === "installed" ? (row.scope === "folder" ? "폴더 스킬" : "공통 스킬") : "Claude", "completion-kind"));
       if (row.source === "installed") button.title = "설치 정보에서 찾은 스킬입니다. 선택하면 이름만 입력하며, 실행 가능 여부는 전송 시 Claude가 확인합니다.";
       if (row.supported === false) button.append(el("small", row.reason || "이 앱에서 실행 지원을 확인하지 못했습니다.", "completion-unavailable"));
       button.onmousedown = event => event.preventDefault();
@@ -146,9 +146,11 @@ globalThis.WorkspaceComposer = (() => {
     if(!name||request.cursor!==request.value.length||!active)return choices;
     const reference=findCommandReference(name);
     if(!reference)return choices;
-    request.direct=name;
     // Even if the lookup failed, /mcp must never complete to /mcp-skills.
     const exact=choices.findIndex(row=>row.invocation.toLowerCase()==="/"+name);
+    // A partial match for an installed skill must never turn into a reset.
+    if(exact<0&&choices.length&&["new","reset"].includes(name))return choices;
+    request.direct=name;
     if(exact>0)choices.unshift(...choices.splice(exact,1));
     if(exact<0)choices.unshift({id:"guide-"+name,label:"/"+name,invocation:"/"+name,
       description:reference.label,supported:true,source:"ax",axKind:reference.type});
@@ -245,6 +247,8 @@ globalThis.WorkspaceComposer = (() => {
     saveDraft(); close();
   }
   function beforeSubmit() {
+    const blocked=globalThis.WorkspaceChatTools?.blockedCommand?.(input.value);
+    if(blocked){toast(blocked);return false;}
     if (/^\s*!/.test(input.value)) {
       refresh(); toast("! 셸 명령은 ‘원본 Claude Code 열기’에서 실행해 주세요. 입력 내용은 보존했어요."); return false;
     }

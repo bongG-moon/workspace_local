@@ -5,6 +5,7 @@ globalThis.WorkspaceToolActivity = (() => {
   const LIMIT=80, records=new Map(), groups=new Map(), assignments=new Map(), placements=new Map();
   let generation=0, clockTimer=null, progressRevision=null;
   const clippedRuns=new Set();
+  const groupedAgents=new Map();
   let messageInfo=new WeakMap(), messageSequence=0;
   const states={requested:"호출 중",running:"실행 중",completed:"완료",error:"실행 실패",interrupted:"응답 미확인"};
   const pending=record=>record.state==="requested"||record.state==="running";
@@ -49,7 +50,7 @@ globalThis.WorkspaceToolActivity = (() => {
     for(const group of groups.values())for(const view of group.views.values())disposeView(view);
     sessionId=id;liveRun=null;previousState="idle";baseLabel="";reportedLabel="";actualActivity=null;ignoredRuns=new Set();
     for(const group of groups.values())group.card.remove();
-    records.clear();groups.clear();assignments.clear();placements.clear();clippedRuns.clear();messageInfo=new WeakMap();messageSequence=0;
+    records.clear();groups.clear();assignments.clear();placements.clear();clippedRuns.clear();groupedAgents.clear();messageInfo=new WeakMap();messageSequence=0;
     for(const id of ["tool-activity-badge","tool-activity-open"]){const node=$(id);if(node){node.hidden=true;node.textContent="";}}
     if($("status-text"))$("status-text").title="";
   }
@@ -167,6 +168,7 @@ globalThis.WorkspaceToolActivity = (() => {
       actions.append(retry,history);content.append(fullDescription,meta,inputSection,outputSection,note,actions);detail.append(summary,content);item.append(detail);
       view={item,detail,summary,marker,markerUse:marker.querySelector("use"),tool,title,time,disclosure,content,description:fullDescription,meta,inputSection,inputLabel,input,outputSection,outputLabel,output,note,retry,history,rawRows:[],loading:false,failure:"",notice:"",truncated:false,requestGeneration:0,timer:null,controller:null,record};
       detail.ontoggle=()=>{
+        if(!detail.open&&groupedAgents.size)foldAgentCalls(groups.get(assignments.get(key(view.record))));
         setText(disclosure,detail.open?"접기":view.record.state==="error"?"오류 보기":"펼치기");
         if(detail.open){updateContent(view);loadDetails(view);}else if(view.timer){clearTimeout(view.timer);view.timer=null;}
       };
@@ -198,6 +200,32 @@ globalThis.WorkspaceToolActivity = (() => {
     else if(group.before&&children.includes(group.before)){if(children[children.indexOf(group.before)-1]!==group.card)conversation.insertBefore(group.card,group.before);}
     else if(!children.includes(group.card))conversation.append(group.card);
   }
+  // Only fold chat cards that have a visible counterpart in this request.
+  // Keep source records for the request reader, errors and open inspectors.
+  function foldAgentCalls(group){
+    if(!group)return;
+    const tools=groupedAgents.get(group.run);
+    let shown=false;
+    for(const view of group.views.values()){
+      const r=view.record;
+      const covered=!!tools&&!view.detail.open&&r.state!=="error"&&(
+        (["Agent","Task"].includes(r.tool)&&tools.has(r.id))||tools.has(r.parentToolUseId));
+      view.item.classList.toggle("agent-call-folded",covered);
+      if(!covered)shown=true;
+    }
+    group.card.classList.toggle("agent-call-folded",!shown&&group.footer.hidden);
+  }
+  function syncAgentGroups(projected){
+    if(!current()||(!projected.size&&!groupedAgents.size))return;
+    groupedAgents.clear();
+    for(const {runId,rows} of projected.values()){
+      const keys=groupedAgents.get(runId)||new Set();
+      for(const row of rows)if(row.toolUseId)keys.add(row.toolUseId);
+      groupedAgents.set(runId,keys);
+    }
+    for(const group of groups.values())foldAgentCalls(group);
+    if(actualActivity?.delegation)sync();
+  }
   function refreshGroup(id,rows){
     let group=groups.get(id);
     if(!rows.length){if(group)for(const view of group.views.values())disposeView(view);group?.card.remove();groups.delete(id);placements.delete(id);return;}
@@ -218,6 +246,7 @@ globalThis.WorkspaceToolActivity = (() => {
     group.footer.hidden=!clippedRuns.has(group.run)&&!group.uncertain;
     setText(group.note,clippedRuns.has(group.run)?"이전 도구는 이번 요청 기록에서 확인할 수 있어요.":"이전 기록에는 메시지 시각이 없어 요청 안의 정확한 순서를 확인할 수 없어요.");
     group.button.hidden=group.run==="legacy";
+    if(groupedAgents.size)foldAgentCalls(group);
     if(typeof boundConversation==="function")boundConversation(group.card);
   }
   function refreshRun(run){
@@ -244,6 +273,15 @@ globalThis.WorkspaceToolActivity = (() => {
     if(active.choice){status.textContent="다음 단계 선택을 기다려요";return;}
     if(active.state!=="running"||!liveRun||$("requests").children.length){if(baseLabel)status.textContent=baseLabel;return;}
     if(actualActivity?.runId===liveRun){
+      // A background launch also sends a tool_result. It is not the outcome.
+      if(actualActivity.delegation){
+        const agents=(active.agentTasks||[]).filter(row=>row.runId===liveRun&&row.state==="running");
+        const waiting=agents.filter(row=>row.mode==="foreground").length;
+        if(waiting||agents.length){
+          setText(status,waiting?"서브에이전트 "+waiting+"개의 결과를 기다리고 있어요":"서브에이전트가 백그라운드에서 작업 중이에요");
+          return;
+        }
+      }
       setText(status,actualActivity.label);status.title=actualActivity.tool?`${actualActivity.tool} · ${actualActivity.label}`:"";
       if(actualActivity.tool){setText(badge,actualActivity.tool);badge.title=actualActivity.tool;badge.hidden=false;}return;
     }
@@ -284,6 +322,7 @@ globalThis.WorkspaceToolActivity = (() => {
     if(!runId||!label||ignoredRuns.has(runId)||runId!==active.lastRunId||typeof value.updatedAt!=="number"||!Number.isFinite(value.updatedAt)||value.updatedAt<0)return false;
     if(actualActivity?.runId===runId&&value.updatedAt<actualActivity.updatedAt)return false;
     const next={runId,label,phase:value.phase,updatedAt:value.updatedAt,tool:text(value.tool,160)};
+    if(!value.failed&&["Agent","Task"].includes(next.tool)&&next.phase==="tool_result")next.delegation=true;
     const changed=!actualActivity||actualActivity.runId!==runId||actualActivity.label!==label||actualActivity.tool!==next.tool||actualActivity.phase!==next.phase;
     actualActivity=next;active.runActivity={...actualActivity};liveRun=runId;reportedLabel="";if(changed)sync();return true;
   }
@@ -353,5 +392,5 @@ globalThis.WorkspaceToolActivity = (() => {
     if(!["starting","running","approval","question"].includes(previousState))statusChanged(previousState,null,null,true);
     else if(activity)runActivity(activity);
   }
-  return {reset,render,renderExecution,restore,statusChanged,sync,runActivity,hasCompactRun,toolKind,setToolLabel,messageRendered,detailsChanged};
+  return {reset,render,renderExecution,restore,statusChanged,sync,runActivity,hasCompactRun,toolKind,setToolLabel,messageRendered,detailsChanged,syncAgentGroups};
 })();

@@ -43,6 +43,20 @@ globalThis.WorkspaceBackgroundReceipts = (() => {
     const earlier=cards.find(node=>node.classList.contains("background-earlier-results"));
     if(earlier)cards.push(...earlier.children);
     for(const card of cards){
+      if(card.classList.contains("agent-group")){
+        // Folded summaries explicitly show the terminal counts. When open,
+        // only the individual rows that were actually visible can be read.
+        const group=card.querySelector(":scope > details");
+        if(!group)continue;
+        for(const row of group.querySelectorAll(":scope > details.agent-row")){
+          const id=row.dataset.backgroundReceiptId,record=records.get(id);
+          if(!record||row.dataset.state!==record.state||row.dataset.backgroundReceiptSeen!=="false"||
+             card.dataset.runId!==record.runId)continue;
+          const node=(group.open?row:group).querySelector(":scope > summary");
+          if(node)result.set(id,{node,record});
+        }
+        continue;
+      }
       const id=card.dataset?.backgroundReceiptId,record=records.get(id);
       if(!record||!card.classList.contains("background-task-card")||card.dataset.state!==record.state||card.dataset.backgroundReceiptSeen!=="false")continue;
       const node=card.querySelector("summary");if(node)result.set(id,{node,record});

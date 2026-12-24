@@ -34,7 +34,7 @@ def fixture_cli():
     for raw in sys.stdin.buffer:
         frame = json.loads(raw)
         if frame['type'] == 'control_request':
-            out(type='control_response', response=dict(subtype='success', request_id=frame['request_id'], response={}))
+            out(type='control_response', response=dict(subtype='success', request_id=frame['request_id'], response={'commands':[{'name':'context'}]}))
         elif frame['type'] == 'user':
             prompt = frame['message']['content']
             with (native_files / (native + '.jsonl')).open('ab') as transcript:

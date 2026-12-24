@@ -330,7 +330,7 @@ class CompletionTests(unittest.TestCase):
 
     def test_runtime_reported_headless_commands_are_not_blocked_as_terminal_dialogs(self):
         commands = ['clear', 'reset', 'new', 'compact', 'context', 'usage', 'model',
-                    'effort', 'fast', 'color', 'rename', 'mcp', 'config', 'settings',
+                    'effort', 'color', 'rename', 'mcp', 'config', 'settings',
                     'output-style', 'reload-plugins', 'resume', 'continue', 'exit', 'quit']
         result = self.commands(commands)
         self.assertEqual({'/' + name for name in commands},
@@ -338,6 +338,14 @@ class CompletionTests(unittest.TestCase):
         self.assertTrue(all(row['supported'] and 'reason' not in row for row in result['items']))
         # A supported name is still not invented when this connection omits it.
         self.assertEqual([], self.commands(['compact'], query='clear')['items'])
+
+    def test_reserved_fast_is_hidden_from_installed_and_live_suggestions(self):
+        discovery = Mock()
+        discovery.inventory.return_value = {'skills': [
+            {'invocation': name, 'storageScope': 'personal', 'userInvocable': True}
+            for name in ('/fast', '/fast-report')]}
+        rows = self.commands(['fast', '/Fast', 'company:fast'], query='fast', discovery=discovery)['items']
+        self.assertEqual({'/fast-report', '/company:fast'}, {row['invocation'] for row in rows})
 
     def test_mcp_and_skill_management_are_local_without_starting_a_connection(self):
         for name in ('mcp', 'skill', 'skills', 'plugin'):

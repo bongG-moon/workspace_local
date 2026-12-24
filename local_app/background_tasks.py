@@ -16,10 +16,14 @@ import tempfile
 import uuid
 
 from .executions import safe_run_id
-from .tool_activity import _text
+from .tool_activity import _text, action_for, target_for
 
 MAX_TASKS = 80
 MAX_TOOLS = 512
+MAX_AGENTS = 24
+MAX_AGENT_ACTIVITIES = 3
+_AGENT_ACTIVITY_INTERVAL = .5
+_AGENT_TOOLS = ('Agent', 'Task')
 STATES = {'running', 'completed', 'error', 'cancelled', 'unknown'}
 TERMINAL_STATES = {'completed', 'error', 'cancelled'}
 _ID = re.compile(r'[A-Za-z0-9_.:-]{1,160}\Z')
@@ -98,6 +102,39 @@ def same_task_instance(left, right):
                      and left['nativeRunId'] != right['nativeRunId']))
 
 
+def _agent_rows(source, generation, disconnected):
+    """Display-only delegation evidence. No prompt, tool input, output or receipt."""
+    rows, seen = [], set()
+    for row in source[:MAX_AGENTS] if isinstance(source, list) else ():
+        if not isinstance(row, dict):
+            continue
+        origin = _id(row.get('connectionGeneration')) or generation
+        task, tool = _id(row.get('taskId')), _id(row.get('toolUseId'))
+        identifier = tool or task
+        if (not origin or not identifier or (origin, identifier) in seen
+                or row.get('type') != 'local_agent' or row.get('mode') not in ('foreground', 'background')
+                or not isinstance(row.get('state'), str) or row['state'] not in STATES
+                or not _stamp(row.get('startedAt')) or not _stamp(row.get('updatedAt'))):
+            continue
+        seen.add((origin, identifier))
+        state = 'unknown' if disconnected and row['state'] == 'running' else row['state']
+        actions = row.get('activities')
+        clean = {'id': identifier, 'taskId': task, 'toolUseId': tool, 'type': 'local_agent',
+                 'connectionGeneration': origin, 'mode': row['mode'], 'state': state,
+                 'runId': safe_run_id(row.get('runId')), 'nativeRunId': _id(row.get('nativeRunId')),
+                 'description': _text(row.get('description')), 'agentType': _text(row.get('agentType'))[:64],
+                 'startedAt': row['startedAt'], 'updatedAt': row['updatedAt'], 'activities': []}
+        for action in actions[-MAX_AGENT_ACTIVITIES:] if isinstance(actions, list) else ():
+            if isinstance(action, dict) and _stamp(action.get('at')):
+                label = _text(action.get('label'))
+                if label:
+                    clean['activities'].append({'at': action['at'], 'label': label})
+        if state != 'running' and _stamp(row.get('finishedAt')):
+            clean['finishedAt'] = max(clean['startedAt'], row['finishedAt'])
+        rows.append(clean)
+    return rows
+
+
 def normalize_snapshot(value, *, disconnected=False):
     if not isinstance(value, dict):
         return {'revision': 0, 'connectionGeneration': '', 'tasks': [], 'limited': False}
@@ -129,8 +166,12 @@ def normalize_snapshot(value, *, disconnected=False):
         if state in TERMINAL_STATES and receipt:
             clean['completionReceipt'] = receipt
         rows.append(clean)
-    return {'revision': revision, 'connectionGeneration': generation, 'tasks': rows,
-            'limited': value.get('limited') is True or isinstance(source, list) and len(source) > MAX_TASKS}
+    result = {'revision': revision, 'connectionGeneration': generation, 'tasks': rows,
+              'limited': value.get('limited') is True or isinstance(source, list) and len(source) > MAX_TASKS}
+    agents = _agent_rows(value.get('agents'), generation, disconnected)
+    if agents:
+        result['agents'] = agents
+    return result
 
 
 def normalize_unread_counts(value):
@@ -186,6 +227,10 @@ class BackgroundTaskRegistry:
         self.generation = _id(generation) or uuid.uuid4().hex
         self.lock = threading.RLock()
         self.rows, self.tools, self.foreground = OrderedDict(), OrderedDict(), OrderedDict()
+        # Separate projection: waiting on Agent must never keep a bridge alive,
+        # capture its next reply, enable stop_task or trigger a background alert.
+        self.agents = OrderedDict()
+        self._activity_sent = -math.inf
         self.revision, self.limited, self.closed = 0, False, False
         self.overflow_active = False
         self._active_cache = False
@@ -195,7 +240,11 @@ class BackgroundTaskRegistry:
         # The server may call this while holding app.lock. Never acquire a
         # registry lock here: the native reader publishes into that same app.
         value = self._snapshot_cache
-        return {**value, 'tasks': [dict(row) for row in value['tasks']]}
+        snapshot = {**value, 'tasks': [dict(row) for row in value['tasks']]}
+        if 'agents' in value:
+            snapshot['agents'] = [{**row, 'activities': [dict(action) for action in row['activities']]}
+                                  for row in value['agents']]
+        return snapshot
 
     @property
     def active(self):
@@ -229,7 +278,7 @@ class BackgroundTaskRegistry:
     def _publish(self):
         self.revision += 1
         self._snapshot_cache = normalize_snapshot({'revision': self.revision, 'connectionGeneration': self.generation,
-            'tasks': list(self.rows.values()), 'limited': self.limited})
+            'tasks': list(self.rows.values()), 'agents': list(self.agents.values()), 'limited': self.limited})
         try:
             self.emit(self.snapshot())
         except Exception:
@@ -240,17 +289,174 @@ class BackgroundTaskRegistry:
         while len(mapping) > MAX_TOOLS:
             mapping.popitem(last=False)
 
+    def _native_agent(self, task_id):
+        return next((a for a in self.agents.values() if a['taskId'] == task_id), None) if task_id else None
+
+    def _child_owner(self, item, snapshot_runs=None):
+        """A nested task may start while a later user turn is active."""
+        parent_id = _id(item.get('parent_task_id'))
+        parent = self._native_agent(parent_id) or self.rows.get(parent_id)
+        if (not parent or parent_id == item.get('task_id') or parent['type'] != 'local_agent'
+                or parent['connectionGeneration'] != self.generation or parent['state'] != 'running'
+                or not parent['runId']):
+            return None, None
+        # Snapshot entries are unordered. Don't inherit a previous incarnation
+        # of a parent that is itself being replaced in this same snapshot.
+        if snapshot_runs is not None and parent['nativeRunId'] and snapshot_runs.get(parent_id) not in (
+                None, parent['nativeRunId']):
+            return None, None
+        tool_id = _id(item.get('tool_use_id'))
+        tool = self.tools.get(tool_id)
+        if tool and (not tool['parent'] or tool['parent'] != parent['toolUseId']
+                     or tool['runId'] != parent['runId']):
+            return None, None
+        return parent['runId'], tool_id
+
+    def _agent(self, tool_id, *, task_id=None, run_id=None, native_run=None, mode='foreground',
+               description=None, agent_type=None, state='running', new_run=False):
+        """Match only explicit identifiers; descriptions and event order are not identities."""
+        tool_id, task_id, native_run = _id(tool_id), _id(task_id), _id(native_run)
+        if self.closed or not (tool_id or task_id):
+            return False
+        tool = self.tools.get(tool_id)
+        if tool and tool['tool'] not in _AGENT_TOOLS:
+            return False
+        row = self.agents.get(tool_id)
+        native = self._native_agent(task_id)
+        if native and native_run and native['nativeRunId'] and native_run != native['nativeRunId']:
+            if not new_run or native_run < native['nativeRunId']:
+                return False
+            if native is row:
+                row = None
+            del self.agents[native['id']]
+            native = None
+        if native:
+            if tool_id and native['toolUseId'] and native['toolUseId'] != tool_id:
+                return False
+            if not row:
+                row = native
+            elif row is not native and not native['toolUseId']:
+                # A snapshot without the tool ID can precede the matching receipt.
+                del self.agents[native['id']]
+                row['startedAt'] = min(row['startedAt'], native['startedAt'])
+        if row and (row['state'] in TERMINAL_STATES or task_id and row['taskId'] not in (None, task_id)
+                    or mode == 'foreground' and row['mode'] == 'background'):
+            return False
+        if row is None and len(self.agents) >= MAX_AGENTS:
+            key = next((key for key, item in self.agents.items() if item['state'] != 'running'), None)
+            if key is None:
+                return False
+            self.agents.pop(key)
+        now = self.clock()
+        if row:
+            tool_id = tool_id or row['toolUseId']
+            task_id = task_id or row['taskId']
+        previous = row or {}
+        identifier = tool_id or task_id
+        updated = {'id': identifier, 'type': 'local_agent', 'connectionGeneration': self.generation,
+                   'toolUseId': tool_id, 'taskId': task_id, 'mode': mode, 'state': state,
+                   'nativeRunId': native_run or previous.get('nativeRunId'),
+                   'runId': previous.get('runId') or (tool['runId'] if tool else safe_run_id(run_id)),
+                   'description': previous.get('description') or _text(description),
+                   'agentType': previous.get('agentType') or _text(agent_type)[:64] or (tool or {}).get('agentType', ''),
+                   'startedAt': previous.get('startedAt', now), 'updatedAt': previous.get('updatedAt', now),
+                   'activities': previous.get('activities', [])}
+        if state != 'running':
+            updated['finishedAt'] = previous.get('finishedAt', now)
+        if updated == row:
+            return False
+        if row and row['id'] != identifier:
+            del self.agents[row['id']]
+        updated['updatedAt'] = now
+        self.agents[identifier] = updated
+        return True
+
+    def _activity(self, agent, name, inputs, *, progress=False):
+        if not agent or agent['state'] != 'running' or not isinstance(name, str):
+            return
+        # Paths are basenames only. Never copy a shell command, shell
+        # description, search pattern or the contents of a file to this log.
+        target = target_for(name, inputs) if name in ('Read', 'Write', 'Edit', 'MultiEdit',
+                                                      'NotebookEdit', 'Glob', 'Grep') else ''
+        action = action_for(name)
+        # Some runtimes end a child with a generic progress marker. It is
+        # neither a new tool execution nor evidence of what the agent did.
+        if action == '도구 호출' and (progress or agent['activities']):
+            return
+        label = _text((target + ' ' if target else '') + action)
+        now = self.clock()
+        actions = agent['activities']
+        if not label or actions and actions[-1]['label'] == label and now - actions[-1]['at'] < 1:
+            return
+        # CLI may report last_tool_name just before or after the corresponding
+        # child tool_use. Prefer one detailed activity to two copies of a read.
+        if actions and now - actions[-1]['at'] < 1:
+            if progress and actions[-1]['label'].endswith(action):
+                return
+            if not progress and actions[-1].get('_progress') and actions[-1]['label'] == action:
+                actions.pop()
+        actions.append({'at': now, 'label': label, '_progress': progress})
+        del actions[:-MAX_AGENT_ACTIVITIES]
+        agent['updatedAt'] = now
+        # Publish the first tool per agent promptly, coalesce bursts thereafter.
+        # Any terminal or lifecycle transition flushes the most recent activity.
+        if len(actions) == 1 or now - self._activity_sent >= _AGENT_ACTIVITY_INTERVAL:
+            self._activity_sent = now
+            self._publish()
+
+    def finish_turn(self, run_id, *, cancelled=False):
+        """No terminal tool receipt means uncertain, never a fabricated success."""
+        if not safe_run_id(run_id):
+            return
+        with self.lock:
+            if self.closed:
+                return
+            changed = False
+            for row in self.agents.values():
+                if row['mode'] == 'foreground' and row['state'] == 'running' and row['runId'] == run_id:
+                    row.update(state='cancelled' if cancelled else 'unknown', updatedAt=self.clock())
+                    if cancelled:
+                        row['finishedAt'] = row['updatedAt']
+                    changed = True
+            if changed:
+                self._publish()
+
     def request(self, block, run_id, *, parent=None):
         if (self.closed or not isinstance(block, dict) or not _id(block.get('id'))
-                or not isinstance(block.get('input'), dict) or run_id is not None and not safe_run_id(run_id)):
+                or not isinstance(block.get('name'), str) or not 0 < len(block['name']) <= 160
+                or not isinstance(block.get('input'), dict) or run_id is not None and not safe_run_id(run_id)
+                or parent is not None and not _id(parent)):
             return
         with self.lock:
             identifier = block['id']
-            if identifier in self.tools or parent is not None and parent not in self.tools:
+            if self.closed or identifier in self.tools:
                 return
+            if parent:
+                agent = self.agents.get(parent)
+                workflow = self.tools.get(parent)
+                if agent and agent['toolUseId'] == parent and agent['state'] == 'running':
+                    run_id = agent['runId']
+                elif not (run_id and workflow and workflow['tool'] == 'Workflow' and not workflow['finished']
+                          and workflow['runId'] == run_id):
+                    return
+                if parent in self.tools:
+                    self.tools.move_to_end(parent)
             self._remember(self.tools, identifier, {'runId': run_id, 'tool': block.get('name'),
-                'description': _text(block['input'].get('description')), 'parent': parent,
+                'description': '' if parent and block['name'] not in _AGENT_TOOLS
+                               else _text(block['input'].get('description')),
+                'parent': parent,
                 'background': block['input'].get('run_in_background') is True, 'finished': False})
+            if block.get('name') in _AGENT_TOOLS:
+                self.tools[identifier]['agentType'] = _text(block['input'].get('subagent_type'))[:64]
+                if self.tools[identifier]['background']:
+                    # Await a launch receipt or task_started. A command's intent
+                    # alone cannot prove an asynchronous launch or its identity.
+                    return
+                if self._agent(identifier, description=block['input'].get('description'),
+                               agent_type=block['input'].get('subagent_type')):
+                    self._publish()
+            elif parent:
+                self._activity(agent, block['name'], block['input'])
 
     def attribute_tools(self, identifiers, run_id):
         if not safe_run_id(run_id):
@@ -261,6 +467,10 @@ class BackgroundTaskRegistry:
                 tool = self.tools.get(identifier)
                 if tool and tool.get('runId') is None:
                     tool['runId'] = run_id
+                agent = self.agents.get(identifier)
+                if agent and agent['runId'] is None:
+                    agent['runId'] = run_id
+                    changed = True
                 for row in self.rows.values():
                     if row.get('toolUseId') == identifier and row.get('runId') is None:
                         row['runId'] = run_id
@@ -268,17 +478,30 @@ class BackgroundTaskRegistry:
             if changed:
                 self._publish()
 
-    def _upsert(self, task_id, *, run_id=None, tool_id=None, native_run=None, task_type=None,
-                description=None, state='running', source='native-task', new_run=False):
+    def _upsert(self, task_id, *, run_id=None, tool_id=None, native_run=None, task_type=None, agent_type=None,
+                description=None, state='running', source='native-task', new_run=False, parented=False):
         if not _id(task_id) or self.closed:
             return False
         old = self.rows.get(task_id)
         native_run = _id(native_run)
+        # An abbreviated background snapshot can precede the promotion patch.
+        # Preserve the original request while its foreground evidence exists.
+        pending = self.foreground.get(task_id) if source == 'native-snapshot' else None
+        if (pending and pending['task_type'] == 'local_agent' and task_type in (None, 'local_agent')
+                and (not native_run or pending['run_id'] in (None, native_run))
+                and (not tool_id or pending['tool_use_id'] in (None, tool_id))):
+            task_type = 'local_agent'
+            native_run = native_run or pending['run_id']
+            tool_id = tool_id or pending['tool_use_id']
+            run_id = pending['_runId']
+            description = description or pending['description']
         if old:
             if native_run and old.get('nativeRunId') and native_run != old['nativeRunId']:
                 if not new_run or native_run < old['nativeRunId']:
                     return False
                 old = None
+            elif old['type'] == 'local_agent' and old['toolUseId'] and _id(tool_id) and old['toolUseId'] != tool_id:
+                return False
             elif old['state'] in {'completed', 'error', 'cancelled'}:
                 # Late progress or duplicate starts cannot resurrect a finished run.
                 return False
@@ -300,6 +523,8 @@ class BackgroundTaskRegistry:
             'startedAt': now, 'updatedAt': now, 'source': source,
             'connectionGeneration': self.generation})
         # Enrich an early snapshot from its correlated native tool receipt.
+        if parented and not row.get('runId') and safe_run_id(run_id):
+            row['runId'] = run_id
         if not row.get('toolUseId') and _id(tool_id):
             row['toolUseId'] = tool_id
             if tool.get('runId'):
@@ -322,21 +547,51 @@ class BackgroundTaskRegistry:
         if changed:
             row['updatedAt'] = now
             self.rows[task_id] = row
+            if row['type'] == 'local_agent':
+                self.foreground.pop(task_id, None)
+                self._agent(row['toolUseId'], task_id=task_id, run_id=row['runId'],
+                            native_run=row['nativeRunId'], mode='background', agent_type=agent_type,
+                            description=row['description'], state=row['state'], new_run=new_run)
             self._active_cache = self.overflow_active or any(item['state'] == 'running' for item in self.rows.values())
         return changed
 
     def result(self, block, native, *, parent=None, metadata=None):
-        if self.closed or not isinstance(block, dict) or not isinstance(native, dict):
+        if self.closed or not isinstance(block, dict):
             return
         with self.lock:
             tool = self.tools.get(_id(block.get('tool_use_id')))
-            if not tool or tool['parent'] != parent or tool['finished']:
+            if self.closed or not tool or tool['parent'] != parent or tool['finished']:
                 return
+            if not isinstance(native, dict):
+                if native is not None or tool['tool'] not in _AGENT_TOOLS:
+                    return
+                native = {}  # Legacy synchronous tool_result without structured metadata.
             tool['finished'] = True
-            if (block.get('is_error') is not None and block.get('is_error') is not False
-                    or metadata is not None and (not isinstance(metadata, dict) or 'non_execution_kind' in metadata
-                    or isinstance(metadata.get('remedy'), dict) and metadata['remedy'].get('kind') == 'staged_for_review')
-                    or any(native.get(key) for key in ('error', 'is_error', 'failed', 'staged', 'cancelled', 'canceled', 'interrupted'))):
+            skipped = (metadata is not None and (not isinstance(metadata, dict) or 'non_execution_kind' in metadata
+                       or isinstance(metadata.get('remedy'), dict) and metadata['remedy'].get('kind') == 'staged_for_review'))
+            failed = (block.get('is_error') is not None and block.get('is_error') is not False
+                      or any(native.get(key) for key in ('error', 'is_error', 'failed')))
+            cancelled = any(native.get(key) for key in ('staged', 'cancelled', 'canceled', 'interrupted'))
+            if tool['tool'] in _AGENT_TOOLS:
+                status = native.get('status')
+                if skipped or failed or cancelled or status != 'async_launched' or not _id(native.get('agentId')):
+                    state = _TERMINAL.get(status) if isinstance(status, str) else None
+                    if cancelled or state == 'cancelled':
+                        state = 'cancelled'
+                    elif failed:
+                        state = 'error'
+                    elif skipped:
+                        state = 'unknown'
+                    elif not state:
+                        state = 'unknown' if tool['background'] or status else 'completed'
+                    if self._agent(block['tool_use_id'], task_id=native.get('agentId'), state=state,
+                                   description=tool['description']):
+                        row = self.agents[block['tool_use_id']]
+                        if state in TERMINAL_STATES and row['taskId']:
+                            self.foreground.pop(row['taskId'], None)
+                        self._publish()
+                    return
+            if skipped or failed or cancelled:
                 return
             identifier, kind = None, None
             if tool['tool'] in {'Bash', 'PowerShell'}:
@@ -344,7 +599,7 @@ class BackgroundTaskRegistry:
                 kind = 'local_bash'
             elif tool['tool'] == 'Monitor':
                 identifier, kind = native.get('taskId'), 'local_bash'
-            elif tool['tool'] in {'Agent', 'Task'} and native.get('status') == 'async_launched':
+            elif tool['tool'] in _AGENT_TOOLS:
                 identifier, kind = native.get('agentId'), 'local_agent'
             elif tool['tool'] == 'Workflow' and native.get('status') == 'async_launched':
                 identifier, kind = native.get('taskId'), 'local_workflow'
@@ -358,6 +613,8 @@ class BackgroundTaskRegistry:
             return
         subtype, task_id = data.get('subtype'), _id(data.get('task_id'))
         with self.lock:
+            if self.closed:
+                return
             if subtype == 'background_tasks_changed':
                 values = data.get('tasks')
                 if not isinstance(values, list) or len(values) > MAX_TOOLS:
@@ -367,13 +624,17 @@ class BackgroundTaskRegistry:
                     return
                 present, changed = set(), False
                 self.overflow_active = False
+                snapshot_runs = {item['task_id']: _id(item.get('run_id')) for item in values}
                 for item in values:
                     if item.get('ambient') is True:
                         continue
                     identifier = item['task_id']; present.add(identifier)
-                    changed |= self._upsert(identifier, native_run=item.get('run_id'),
+                    parented = item.get('parent_task_id') is not None
+                    owner, tool_id = self._child_owner(item, snapshot_runs) if parented else (None, item.get('tool_use_id'))
+                    changed |= self._upsert(identifier, native_run=item.get('run_id'), run_id=owner, parented=parented,
+                        tool_id=tool_id if item.get('task_type') == 'local_agent' else None,
                         task_type=item.get('task_type'), description=item.get('description'),
-                        source='native-snapshot', new_run=True)
+                        source='native-snapshot', new_run=True, agent_type=item.get('subagent_type'))
                 for identifier, row in list(self.rows.items()):
                     if row['state'] == 'running' and identifier not in present:
                         changed |= self._upsert(identifier, state='unknown')
@@ -388,26 +649,61 @@ class BackgroundTaskRegistry:
             old = self.rows.get(task_id)
             if data.get('ambient') is True:
                 return
+            parented = subtype == 'task_started' and data.get('parent_task_id') is not None
+            if parented:
+                run_id, tool_id = self._child_owner(data)
+                data = {**data, 'tool_use_id': tool_id}
             patch = data.get('patch') if isinstance(data.get('patch'), dict) else {}
+            pending = self.foreground.get(task_id)
+            if pending:
+                native, incoming = pending['run_id'], _id(data.get('run_id'))
+                if native and incoming and native != incoming:
+                    if subtype != 'task_started' or incoming < native:
+                        return
+                elif pending['tool_use_id'] and _id(data.get('tool_use_id')) and pending['tool_use_id'] != data['tool_use_id']:
+                    return
             if subtype == 'task_started' and (data.get('is_backgrounded') is False
                     or data.get('task_type') in {'local_agent', 'local_workflow'} and data.get('is_backgrounded') is not True):
-                self._remember(self.foreground, task_id, {**data, '_runId': safe_run_id(run_id)})
+                agent = self._native_agent(task_id)
+                if (agent and (agent['state'] in TERMINAL_STATES or agent['mode'] == 'background')
+                        and not (agent['nativeRunId'] and (_id(data.get('run_id')) or '') > agent['nativeRunId'])):
+                    return
+                self._remember(self.foreground, task_id, {'_runId': safe_run_id(run_id),
+                    'run_id': _id(data.get('run_id')), 'tool_use_id': _id(data.get('tool_use_id')),
+                    'task_type': _id(data.get('task_type')), 'description': _text(data.get('description'))})
+                if data.get('task_type') == 'local_agent' and self._agent(data.get('tool_use_id'),
+                        task_id=task_id, run_id=run_id, native_run=data.get('run_id'),
+                        description=data.get('description'), agent_type=data.get('subagent_type'), new_run=True):
+                    self._publish()
                 return
+            status = data.get('status') if subtype == 'task_notification' else patch.get('status')
+            state = _TERMINAL.get(status) if isinstance(status, str) else None
+            if subtype == 'task_progress':
+                name = data.get('last_tool_name')
+                agent = self._native_agent(task_id)
+                if (agent and name and (not agent['nativeRunId'] or data.get('run_id') in (None, agent['nativeRunId']))
+                        and (not agent['toolUseId'] or data.get('tool_use_id') in (None, agent['toolUseId']))):
+                    self._activity(agent, name, {}, progress=True)
             if subtype == 'task_updated' and patch.get('is_backgrounded') is True and task_id in self.foreground:
                 data = {**self.foreground.pop(task_id), **data}
-                run_id = data.get('_runId') or run_id
+                run_id = data.get('_runId')  # An unowned promotion cannot belong to the current turn by default.
                 old = self.rows.get(task_id)
             elif subtype != 'task_started' and old is None:
+                if pending and state:
+                    self.foreground.pop(task_id)
+                    if pending['task_type'] == 'local_agent' and self._agent(pending['tool_use_id'],
+                            task_id=task_id, run_id=pending['_runId'], native_run=pending['run_id'],
+                            description=pending['description'], state=state):
+                        self._publish()
                 return  # Never assign a late, orphan completion to a new request.
-            state = _TERMINAL.get(data.get('status') if subtype == 'task_notification' else patch.get('status'))
             if subtype == 'task_notification' and state is None:
                 return
             if subtype == 'task_updated' and state is None and patch.get('is_backgrounded') is not True and old is None:
                 return
             if self._upsert(task_id, run_id=run_id, tool_id=data.get('tool_use_id'),
                     native_run=data.get('run_id'), task_type=data.get('task_type'),
-                    description=patch.get('description') or data.get('description'),
-                    state=state or 'running', new_run=subtype == 'task_started'):
+                    description=patch.get('description') or data.get('description'), agent_type=data.get('subagent_type'),
+                    state=state or 'running', new_run=subtype == 'task_started', parented=parented):
                 self._publish()
 
     def origin_run(self, native_run):
@@ -422,6 +718,10 @@ class BackgroundTaskRegistry:
             for task_id, row in list(self.rows.items()):
                 if row['state'] == 'running':
                     changed |= self._upsert(task_id, state='unknown')
+            for row in self.agents.values():
+                if row['state'] == 'running':
+                    row.update(state='unknown', updatedAt=self.clock())
+                    changed = True
             self.closed = True
             self.tools.clear(); self.foreground.clear(); self.overflow_active = False
             self._active_cache = False

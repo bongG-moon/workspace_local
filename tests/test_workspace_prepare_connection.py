@@ -43,6 +43,9 @@ for line in sys.stdin:
                                 'models':[{'value':'fixture-model', 'displayName':'Fixture'}]}}
         if mode == 'rich-first':
             response['response']['commands'].append({'name':'initialization-only'})
+        if mode == 'aliases':
+            response['response'].update(commands=[{'name':'usage','aliases':['cost','stats'],'builtin':True},
+                                                   {'name':'fast'}])
         if mode == 'reject':
             response.update(subtype='error', error='Fixture initialization rejected')
         emit({'type':'control_response', 'response':response})
@@ -107,6 +110,26 @@ class PrepareConnectionTests(unittest.TestCase):
         self.assertEqual(['control_request', 'control_request', 'control_request', 'user'], [row['type'] for row in frames])
         self.assertEqual('/company:report retained argument', frames[-1]['message']['content'])
         self.assertEqual('fixture-model', item['connection']['model'])
+
+    def test_unknown_first_command_prepares_once_and_only_supported_alias_reaches_wire(self):
+        self.command[3] = 'aliases'
+        item = self.app.get(self.sid)
+        with self.assertRaisesRegex(ValueError, '/fast'):
+            self.app.send(self.sid, '/fast on', [])
+        self.assertFalse(self.log.exists())
+        for text in ('/not-supported', '/fast off', '/usage --help'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.app.send(self.sid, text, [])
+        self.assertEqual([], item['messages'])
+        self.assertIsNone(item['lastRunId'])
+        self.assertEqual('idle', item['state'])
+        self.assertEqual('usage', item['connection']['commandAliases']['cost'])
+        self.assertEqual(['usage'], [row['name'] for row in item['connection']['slashCommands']])
+        self.assertEqual(['initialize', 'mcp_status'], [row['request']['subtype'] for row in self.frames()])
+        self.app.send(self.sid, '/cost', [])
+        eventually(lambda: item['state'] == 'done')
+        self.assertEqual(['/usage'], [row['message']['content'] for row in self.frames() if row['type'] == 'user'])
+        self.assertEqual('/cost', item['messages'][0]['text'])
 
     def test_richer_system_init_is_not_lost_during_preparation(self):
         self.command[3] = 'rich-first'

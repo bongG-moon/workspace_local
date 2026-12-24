@@ -66,7 +66,11 @@ globalThis.WorkspaceErrorHelp = (() => {
       ['현재 API 키나 계정에 선택한 모델의 사용 권한이 없거나, 로그인 정보가 유효하지 않을 수 있어요.'],
       ['입력창 아래 모델에서 회사가 허용한 모델을 확인하세요.', '같은 모델을 터미널에서도 사용할 수 없다면 로그인 상태와 모델 권한을 담당자에게 확인하세요.', '터미널에서는 된다면 ‘실행 환경 자동 확인’에서 실행 파일과 설정 폴더가 같은지 비교하세요.'],
       'API 키나 토큰 값은 공유하지 마세요.'],
-    auth: ['Claude 인증을 확인해 주세요', 'Claude Code가 인증 실패를 알려왔어요.', ['로그인이 만료됐거나, 앱이 평소 쓰는 터미널과 다른 설정 폴더 또는 실행 파일을 사용하고 있을 수 있어요.'], ['같은 계정으로 업무 자료가 없는 폴더에서 PowerShell을 열고 claude를 실행해 같은 모델에 짧은 질문을 보내 보세요. 실제 사용량이 발생할 수 있어요.', '터미널에서 답변이 오면 아래의 ‘실행 환경 자동 확인’을 열고 ‘자동으로 찾기’를 누르세요. 찾은 결과에서 평소 쓰는 환경의 ‘이 환경 사용’을 누르면 새 연결부터 사용해요.', '해결되지 않으면 ‘자동 찾기로 연결되지 않을 때’를 펼쳐 설정하세요. 터미널에서도 인증 오류가 나면 회사의 Claude 로그인 또는 인증 갱신 안내를 따르세요.'], '자동 확인은 실행 여부를 점검해요. 로그인과 모델 권한은 실제 질문을 보낼 때 확인해요.'],
+    auth: ['Claude 인증을 확인해 주세요', 'Claude Code가 인증 실패를 알려왔어요.', ['로그인이 만료됐거나, 앱이 평소 쓰는 터미널과 다른 설정 폴더 또는 실행 파일을 사용하고 있을 수 있어요.'],
+      ['아래 ‘실행 환경 자동 확인’에서 ‘자동으로 찾기’를 누르세요. 사용할 환경의 ‘이 환경 사용’을 누르면 새 연결부터 적용돼요.',
+       '연결이 안 되면 업무 자료가 없는 폴더에서 PowerShell을 열고 claude를 실행해 같은 모델에 짧은 질문을 보내 보세요. 이 질문도 토큰 사용량에 포함될 수 있어요.',
+       '터미널에서도 인증 오류가 나면 회사의 Claude 로그인 또는 인증 갱신 안내를 따르세요. 터미널에서만 된다면 ‘자동 찾기로 연결되지 않을 때’를 펼쳐 설정하세요.'],
+      '‘기본 모델 응답까지 확인’을 선택하고 찾으면 실제 질문을 보내요. 업무에서 선택한 다른 모델의 권한은 별도로 확인하세요.'],
     timeout: ['Claude 연결 준비가 오래 걸려요', 'Claude가 준비 응답을 제시간에 보내지 않았어요.', ['로그인 대기, MCP 연결, 시작 후크 또는 네트워크 지연이 원인일 수 있어요.'], ['같은 Windows 계정에서 PowerShell을 열고 claude를 입력해 정상적으로 시작되는지 확인하세요.', '터미널에서도 오래 걸리면 로그인 안내, 네트워크 및 최근 추가한 MCP 연결을 확인하거나 담당자에게 문의하세요.', '문제를 확인한 뒤 앱의 연결 다시 확인을 누르고 다시 요청하세요.']],
     closed: ['Claude 연결이 종료됐어요', 'Claude 연결이 예상보다 일찍 종료됐어요.', ['인증, 네트워크, CLI 실행 환경이나 보안 프로그램 등 여러 원인이 가능해요.'], ['오류가 나기 전의 안내와 발생 시점을 확인하세요.', '대화와 이번 결과에서 이미 수행된 작업 및 파일 변경을 먼저 확인하세요.', '같은 계정에서 PowerShell을 열고 claude가 정상 실행되는지 확인한 뒤 앱의 연결 다시 확인을 누르세요. 계속되면 오류 내용과 시점을 담당자에게 알려 주세요.']],
     model_rejected: ['모델 변경이 거절됐어요', '연결된 Claude가 모델 변경을 받아들이지 않았어요.', ['모델 이름이나 연결 설정이 맞지 않거나 해당 CLI가 변경을 지원하지 않을 수 있어요.'], ['현재 진행 중인 작업이 끝날 때까지 기다리세요.', '입력창 아래의 모델 버튼을 눌러 회사에서 사용할 수 있는 모델을 고르거나 기존 설정 사용을 선택하세요.', editModelSettings, '계속 거절되면 연결 다시 확인을 누른 뒤 회사 모델 설정과 Claude Code 버전을 확인해 주세요.']],
@@ -180,8 +184,10 @@ globalThis.WorkspaceErrorHelp = (() => {
     const configPick=node('claude-config-pick'), executablePick=node('claude-executable-pick');
     const configClear=node('claude-config-clear'), executableClear=node('claude-executable-clear');
     const discover=node('claude-shell-discover'), stopDiscovery=node('claude-shell-discover-stop');
+    const testResponse=node('claude-shell-test-response');
     const discoveryStatus=node('claude-shell-discover-status'), candidates=node('claude-shell-candidates');
     const shellNames={default:'앱 기본 환경',windows:'Windows PowerShell 5.1',pwsh:'PowerShell 7'};
+    const needsModelChoice=state=>state==='model_permission'||state==='model_not_found';
     let saved=null, busy=false, dialogGeneration=0, available={}, stopFinding=false;
     const candidateButtons=[];
     let testRevision=0;
@@ -198,7 +204,7 @@ globalThis.WorkspaceErrorHelp = (() => {
     }
     node('settings-dialog').addEventListener('close',()=>{
       clearTest();dialogGeneration++;stopFinding=true;panel.open=false;candidateButtons.length=0;candidates.replaceChildren();candidates.hidden=true;
-      discoveryStatus.textContent='';stopDiscovery.hidden=true;
+      discoveryStatus.textContent='';stopDiscovery.hidden=true;testResponse.checked=false;
     });
     const pathValue=input=>input.value.trim().replace(/^"([^"]+)"$/,'$1');
     function isEdited(){
@@ -206,7 +212,7 @@ globalThis.WorkspaceErrorHelp = (() => {
     }
     const lock=()=>{
       select.disabled=busy||!saved;
-      discover.disabled=select.disabled;
+      testResponse.disabled=discover.disabled=select.disabled;
       const reason=testUnavailable(controls.context());
       test.disabled=select.disabled||!!reason;
       testHint.textContent=reason||'저장한 환경으로 업무 연결을 확인해요. 질문은 보내지 않으며 폴더의 후크와 MCP가 실행될 수 있어요.';
@@ -241,7 +247,7 @@ globalThis.WorkspaceErrorHelp = (() => {
       catch{controls.toast('복사할 수 없어요. 표시된 진단 내용을 선택해 복사하세요.');}
     }
     panel.ontoggle=async()=>{
-      if(!panel.open){clearTest();stopFinding=true;return;}
+      if(!panel.open){clearTest();stopFinding=true;testResponse.checked=false;return;}
       if(busy)return;
       if(controls.context().demo){status.textContent='실행 환경 점검은 실제 앱 연결에서 사용할 수 있어요.';return;}
       const generation=dialogGeneration;
@@ -297,20 +303,24 @@ globalThis.WorkspaceErrorHelp = (() => {
       }
       if(fresh&&currentTest())controls.probeSuccess?.(ctx);
     };
-    async function probe(checkOnly, candidateChoice=null){
+    async function probe(checkOnly, candidateChoice=null, checkedReply=null){
       if(busy||!saved||!checkOnly&&candidateChoice===null&&!isEdited())return;
       const generation=dialogGeneration;
       clearTest();busy=true;lock();showReport(null);status.textContent='Claude 실행을 확인하고 있어요…';
       try{
         const result=await controls.api('/api/claude-shell',{choice:candidateChoice||select.value,checkOnly,
-          configDir:candidateChoice===null?pathValue(configDir):'',executable:candidateChoice===null?pathValue(executable):''});
+          configDir:candidateChoice===null?pathValue(configDir):'',executable:candidateChoice===null?pathValue(executable):'',
+          ...(checkedReply?{verifiedRuntime:checkedReply.key}:{})});
         if(generation!==dialogGeneration)return;
         showReport(result.diagnostic);
         if(checkOnly){
           status.textContent='Claude 실행을 확인했어요. 로그인과 모델 권한은 질문을 보낼 때 확인해요.';
         }else{
           showSaved(result);
-          status.textContent='저장했어요. 새 연결부터 적용돼요. 진행 중인 업무는 계속됩니다.';
+          discoveryStatus.textContent='';
+          status.textContent=needsModelChoice(checkedReply?.state)
+            ?'저장했어요. 새 연결에서 질문을 보내기 전에 입력창 아래에서 사용 권한이 있는 모델을 선택하세요.'
+            :'저장했어요. 새 연결부터 적용돼요. 진행 중인 업무는 계속됩니다.';
           try{await controls.applied();}catch{status.textContent+=' 앱을 다시 열면 저장한 설정이 표시돼요.';}
         }
         if(result.chatSupported===false)status.textContent+=' 이 버전에서는 일반 대화에 필요한 기능을 확인하지 못했어요.';
@@ -320,18 +330,24 @@ globalThis.WorkspaceErrorHelp = (() => {
         showReport(err.diagnostic);
       }finally{finish(generation);}
     }
-    function addCandidate(choice, result, failure){
+    function addCandidate(choice, result, failure, response=null){
       const card=document.createElement('section');card.className='shell-candidate';
+      const verified=response?.state==='verified';
+      const needsModel=needsModelChoice(response?.state);
       const heading=document.createElement('div');heading.className='shell-candidate-heading';
       const title=document.createElement('strong');title.textContent=shellNames[choice];heading.append(title);
       const description=document.createElement('p');
       if(result){
         const supported=result.chatSupported!==false;
-        description.textContent=supported?'실행 확인됨':'업무 실행 확인됨. 일반 대화에 필요한 기능은 확인하지 못했어요.';
-        const button=document.createElement('button');button.type='button';button.className='quiet-button';
-        button.textContent='이 환경 사용';
-        button.setAttribute('aria-label',shellNames[choice]+' 사용');
-        button.onclick=()=>probe(false,choice);candidateButtons.push(button);heading.append(button);
+        if(verified)card.setAttribute('data-verified','');
+        if(needsModel)card.setAttribute('data-needs-model','');
+        description.textContent=response?.message||(supported?'실행 확인됨':'업무 실행 확인됨. 일반 대화에 필요한 기능은 확인하지 못했어요.');
+        if(!response||verified||needsModel||response.state==='unsupported'){
+          const button=document.createElement('button');button.type='button';button.className='quiet-button';
+          button.textContent='이 환경 사용';
+          button.setAttribute('aria-label',shellNames[choice]+' 사용');
+          button.onclick=()=>probe(false,choice,verified||needsModel?response:null);candidateButtons.push(button);heading.append(button);
+        }
         card.append(heading,description);
         const details=document.createElement('details'), summary=document.createElement('summary');
         summary.textContent='찾은 위치 보기';details.append(summary);
@@ -348,38 +364,61 @@ globalThis.WorkspaceErrorHelp = (() => {
         description.textContent=launchReasons[failure?.diagnostic?.category]||'실행을 확인하지 못했어요.';
         card.append(heading,description);
       }
-      candidates.append(card);candidates.hidden=false;lock();
+      if(verified)candidates.prepend(card);else candidates.append(card);
+      candidates.hidden=false;lock();
     }
     async function discoverShells(){
       if(busy||!saved)return;
       const generation=dialogGeneration;
       const choices=Object.keys(shellNames).filter(choice=>available[choice]===true);
+      const withReply=testResponse.checked, tried=new Set();
+      const canceled=()=>stopFinding||generation!==dialogGeneration||!panel.open||(withReply&&!node('settings-dialog').open);
       if(!choices.length){discoveryStatus.textContent='확인할 환경이 없어요. ‘자동 찾기로 연결되지 않을 때’를 펼치세요.';return;}
       clearTest();busy=true;stopFinding=false;candidateButtons.length=0;candidates.replaceChildren();candidates.hidden=true;
       stopDiscovery.hidden=false;stopDiscovery.disabled=false;lock();showReport(null);status.textContent='';
-      let found=0;
+      let found=0, verified='', needsModel=false, uncertain=false;
       try{
-        // Bounded, sequential checks only after a click. No folder scan or AI request.
+        // One explicit search only. Do not retry a request with an unknown outcome.
         for(const choice of choices){
-          if(stopFinding||generation!==dialogGeneration)break;
-          discoveryStatus.textContent=shellNames[choice]+' 확인 중…';
+          if(canceled())break;
+          discoveryStatus.textContent=shellNames[choice]+(withReply?' 실행과 기본 모델 응답 확인 중…':' 확인 중…');
+          let result;
           try{
-            const result=await controls.api('/api/claude-shell',{choice,checkOnly:true,configDir:'',executable:''});
-            if(generation!==dialogGeneration||stopFinding)break;
-            found++;
-            addCandidate(choice,result);
+            result=await controls.api('/api/claude-shell',{choice,checkOnly:true,configDir:'',executable:'',
+              ...(withReply?{testResponse:true,skipRuntimes:[...tried]}:{})});
           }catch(err){
-            if(generation!==dialogGeneration||stopFinding)break;
+            if(canceled())break;
             addCandidate(choice,null,err);
+            if(withReply&&(err.transportFailure||err.httpStatus>=500||!Object.hasOwn(launchReasons,err.diagnostic?.category))){
+              uncertain=true;break;
+            }
             if(err.transportFailure)break;
+            continue;
           }
+          if(canceled())break;
+          found++;
+          const response=withReply?result?.responseCheck:null;
+          if(withReply&&(!/^[a-f0-9]{64}$/.test(response?.key)||
+              (!needsModelChoice(response?.state)&&!['verified','uncertain','failed','unsupported','skipped'].includes(response?.state)))){
+            uncertain=true;break;
+          }
+          addCandidate(choice,result,null,response);
+          if(!withReply)continue;
+          tried.add(response.key);
+          if(response.state==='verified'){verified=shellNames[choice];break;}
+          if(needsModelChoice(response.state))needsModel=true;
+          if(response.state==='uncertain'){uncertain=true;break;}
         }
         if(generation===dialogGeneration){
-          discoveryStatus.textContent=stopFinding?'찾기를 중지했어요. 설정은 바뀌지 않았어요.':found
-            ?'‘이 환경 사용’을 누르세요. 인증과 모델 권한은 질문할 때 확인해요.'
-            :'찾지 못했어요. ‘자동 찾기로 연결되지 않을 때’를 펼치세요.';
+          discoveryStatus.textContent=canceled()?'찾기를 중지했어요. 설정은 바뀌지 않았어요.'
+            :verified?verified+'에서 응답을 확인했어요. 적용하려면 ‘이 환경 사용’을 누르세요.'
+            :uncertain?'응답 여부를 확인할 수 없어 추가 요청을 멈췄어요. 설정은 바뀌지 않았어요.'
+            :!found?'찾지 못했어요. ‘자동 찾기로 연결되지 않을 때’를 펼치세요.'
+            :needsModel?'연결은 됐지만 기본 모델을 사용할 수 없어요. ‘이 환경 사용’을 누른 뒤 다른 모델을 선택하세요.'
+            :withReply?'기본 모델 응답을 확인한 환경이 없어요. 아래 결과를 확인하세요.'
+            :'‘이 환경 사용’을 누르세요. 인증과 모델 권한은 질문할 때 확인해요.';
         }
-      }finally{stopDiscovery.hidden=true;finish(generation);}
+      }finally{testResponse.checked=false;stopDiscovery.hidden=true;finish(generation);}
     }
     discover.onclick=discoverShells;
     stopDiscovery.onclick=()=>{stopFinding=true;stopDiscovery.disabled=true;discoveryStatus.textContent='진행 중인 확인을 마치고 중지해요.';};

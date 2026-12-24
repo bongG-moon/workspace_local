@@ -1556,6 +1556,8 @@ function handleEvent(event){
   }
   if(event.type==="commands_changed"&&active.connection&&d.sessionId===active.sessionId&&Array.isArray(d.slashCommands)){
     active.connection.slashCommands=d.slashCommands;
+    active.connection.commandAliases=d.commandAliases||{};
+    if(Array.isArray(d.terminalSlashCommands))active.connection.terminalSlashCommands=d.terminalSlashCommands;
     active.connection.reported={...active.connection.reported,commands:true};
     refreshCommandReference();
     globalThis.WorkspaceComposer?.connectionChanged();globalThis.WorkspaceCapabilities?.contextChanged(true);
@@ -1592,7 +1594,7 @@ function revealRequest(card){
   if(!card)return;const sid=active?.id;
   requestAnimationFrame(()=>{if(active?.id===sid&&[...$("requests").children].includes(card)&&!secondaryViewOpen())card.scrollIntoView({block:"nearest",inline:"nearest"});});
 }
-function sessionMetadata(item){reconcileSessionTitle(item);globalThis.WorkspaceBackgroundTasks?.reconcile(item);const metadata={kind:sessionKind(item),runtimeProfile:item.runtimeProfile,stopState:item.stopState,cleanupRetryable:item.cleanupRetryable,connectionStopped:item.connectionStopped,id:item.id,title:item.title,...(item.titleRevision!==undefined?{titleRevision:item.titleRevision}:{}),workspace:item.workspace,connectionState:item.connection?.connected?"live":item.connection?"last-seen":item.connectionState||"unavailable",created:item.created,updated:item.updated,...(item.lastActivityAt!==undefined?{lastActivityAt:item.lastActivityAt}:{}),pinned:item.pinned,state:item.state,artifactCount:item.artifactCount??item.artifacts?.length??0,resultReceipt:item.resultReceipt||null,...(Array.isArray(item.backgroundTasks)?{backgroundTasks:item.backgroundTasks,backgroundTasksRevision:item.backgroundTasksRevision,backgroundTasksMetadataOnly:item.backgroundTasksMetadataOnly===true,backgroundUnread:item.backgroundUnread}:{})};return globalThis.WorkspaceResultReceipts?.mergeSession(metadata)||metadata;}
+function sessionMetadata(item){reconcileSessionTitle(item);globalThis.WorkspaceBackgroundTasks?.reconcile(item);const metadata={kind:sessionKind(item),runtimeProfile:item.runtimeProfile,stopState:item.stopState,cleanupRetryable:item.cleanupRetryable,connectionStopped:item.connectionStopped,id:item.id,title:item.title,...(item.titleRevision!==undefined?{titleRevision:item.titleRevision}:{}),workspace:item.workspace,connectionState:item.connection?.connected?"live":item.connection?"last-seen":item.connectionState||"unavailable",created:item.created,updated:item.updated,...(item.lastActivityAt!==undefined?{lastActivityAt:item.lastActivityAt}:{}),pinned:item.pinned,state:item.state,artifactCount:item.artifactCount??item.artifacts?.length??0,resultReceipt:item.resultReceipt||null,...(Array.isArray(item.backgroundTasks)?{backgroundTasks:item.backgroundTasks,agentTasks:item.agentTasks||[],backgroundTasksRevision:item.backgroundTasksRevision,backgroundTasksMetadataOnly:item.backgroundTasksMetadataOnly===true,backgroundUnread:item.backgroundUnread}:{})};return globalThis.WorkspaceResultReceipts?.mergeSession(metadata)||metadata;}
 async function refreshSessionMeta(){if(!active)return;const id=active.id;try{const next=await api(`/api/session?id=${encodeURIComponent(id)}`);globalThis.WorkspaceBackgroundTasks?.applySession(next,{render:false});sessions=sessions.map(s=>s.id===id?sessionMetadata(next):s);if(active?.id===id){applyPermissionNotices(next);
       const operation=taskOperations.get(id)?.get("send"),index=pendingUserMessageIndex(next,operation?.pending,operation);
       if(index>=0){const message=next.messages[index];operation.pending.dataset.runId=message.runId;operation.pending.dataset.recoveredRunId=message.runId;operation.message.runId=message.runId;globalThis.WorkspaceMessageTargets?.mount(operation.pending,message);mountRequestRecord(operation.pending);}
@@ -2152,7 +2154,7 @@ async function submit({steer=false}={}){
     else toast("설정 화면을 불러오지 못했어요. 작성한 명령은 유지됩니다.");
     return;
   }
-  if(!isGeneralChat()&&/^\/(?:model|effort|permissions)(?:\s|$)/iu.test($("prompt").value.trim())){
+  if(!isGeneralChat()&&/^\/(?:model|effort|permissions|allowed-tools)(?:\s|$)/iu.test($("prompt").value.trim())){
     if(globalThis.WorkspaceInlineControls)await WorkspaceInlineControls.handleCommand($("prompt").value);
     else toast("Effort 선택 화면을 불러오지 못했어요. 앱을 다시 열어 주세요. 요청은 전송하지 않았습니다.");
     return;
@@ -2211,14 +2213,14 @@ function canRunContextCommand(){
 }
 function canRequestContextUsage(){
   return !!(active?.lastRunId||active?.messages?.length)&&!active.pendingRunId&&!hasContextUsage(active.contextUsage)&&
-    canRunContextCommand();
+    canRunContextCommand()&&!globalThis.WorkspaceChatTools?.blockedCommand?.("/context");
 }
 function requestContextUsage(){
   if(!canRequestContextUsage()||document.querySelector("dialog[open]"))return false;
   return sendRequest("/context",[],null);
 }
 function canCompactContext(){
-  return hasContextUsage(active?.contextUsage)&&canRunContextCommand();
+  return hasContextUsage(active?.contextUsage)&&canRunContextCommand()&&!globalThis.WorkspaceChatTools?.blockedCommand?.("/compact");
 }
 function compactContext(){
   if(!canCompactContext())return false;
@@ -2414,13 +2416,12 @@ function commandReferenceRows(){
   // settings handlers in submit() and common commands sent through Claude.
   const extras=globalThis.WorkspaceChatTools?.commandReference?.()||[];
   const connection=active?.connection;
-  const reported=connection?.connected&&connection.reported?.commands===true&&Array.isArray(connection.slashCommands)
-    ? new Set(connection.slashCommands.map(row=>typeof row==="string"?row:row?.name)) : new Set();
-  // These built-ins still go through the normal send path on older connections
-  // that omit their command list. Never label a submitted command as help only.
-  const claude=(name,label,tip)=>reported.has(name)||reported.has("/"+name)
-    ? {name,label,tip,type:"Claude"}
-    : {name,label,tip:"보내면 Claude에 전달됩니다. 현재 연결에서 지원 여부를 아직 확인하지 못했어요.\n"+tip,type:"확인 전"};
+  const claude=(name,label,tip)=>{
+    const reason=globalThis.WorkspaceChatTools?.blockedCommand?.("/"+name);
+    if(reason)return {name,label,tip:reason+"\n"+tip,type:"안내"};
+    if(connection?.connected&&connection.reported?.commands===true)return {name,label,tip,type:"Claude"};
+    return {name,label,tip:"전송 전에 현재 연결에서 지원하는지 확인해요.\n"+tip,type:"확인 전"};
+  };
   const app=(name,label,tip)=>({name,label,tip,type:"앱"});
   return [
     ...extras.filter(row=>["btw","tasks","branch"].includes(row.name)),
@@ -2431,14 +2432,16 @@ function commandReferenceRows(){
     claude("compact","현재 대화 압축","긴 대화를 요약해 같은 업무에서 계속합니다. /compact 뒤에 꼭 남길 내용을 적을 수 있어요."),
     app("model","모델 선택","현재 연결에서 제공하는 모델을 선택합니다. 사용 권한은 계정에 따라 달라요."),
     app("effort","사고 수준 선택","모델이 지원하는 사고 수준을 선택해요. /effort high처럼 값을 함께 입력할 수도 있습니다."),
-    app("permissions","승인 모드 선택","도구 실행에 적용할 승인 방식을 선택해요. 지원되는 모드는 연결에 따라 달라요."),
-    claude("usage","Claude 사용량 확인","Claude가 제공하는 사용량, 비용과 실행 시간 등을 확인합니다. 계정 한도는 표시되지 않을 수 있어요. 대화의 컨텍스트 사용량은 /context로 확인하세요."),
-    claude("clear","대화 컨텍스트 초기화","기존 대화의 맥락을 비우고 시작합니다. 이전 내용을 유지하려면 먼저 새 업무를 만드세요."),
+    app("permissions","승인 모드 선택","/allowed-tools로도 열 수 있어요. 도구 실행에 적용할 승인 방식을 선택해요. 지원되는 모드는 연결에 따라 달라요."),
+    claude("usage","Claude 사용량 확인","/cost 또는 /stats로도 사용량을 확인할 수 있어요. 비용과 실행 시간은 연결에 따라 달라요. 컨텍스트 사용량은 /context로 확인하세요."),
+    claude("clear","대화 컨텍스트 초기화","/reset과 /new도 기존 대화의 맥락을 비웁니다. 이전 내용을 유지하려면 먼저 새 업무를 만드세요."),
     ...extras.filter(row=>!["btw","tasks","branch"].includes(row.name))
   ];
 }
 function findCommandReference(name){
-  return commandReferenceRows().find(row=>row.name===(name==="skill"?"skills":name));
+  const aliases={skill:"skills","allowed-tools":"permissions",cost:"usage",stats:"usage",new:"clear",reset:"clear",proactive:"loop",undo:"rewind",checkpoint:"rewind"};
+  const primary=Object.hasOwn(aliases,name)?aliases[name]:name;
+  return commandReferenceRows().find(row=>row.name===primary);
 }
 function refreshCommandReference(){
   if(referenceTab!=="commands"||!$("shortcuts-dialog").open)return;
@@ -2454,7 +2457,7 @@ function refreshCommandReference(){
       details.append(summary,el("p",tip||"업무 채팅에서 /ax-help를 입력하면 이 목록을 열 수 있어요."));
       list.append(details);
     }
-    if(details.dataset.type===type)continue;
+    if(details.dataset.type===type&&details.querySelector("p").textContent===tip)continue;
     details.dataset.type=type;
     details.querySelector("small").textContent=type;
     details.querySelector("p").textContent=tip;

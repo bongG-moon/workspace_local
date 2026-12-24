@@ -61,7 +61,7 @@ def current_conversation(item):
         role, text = message.get('role'), message.get('text')
         if role not in ('user', 'assistant') or not isinstance(text, str):
             raise ValueError('앱에 보관된 대화 기록을 확인하지 못했어요.')
-        if (message.get('workspaceDetached') or role == 'user' and re.match(r'^\s*/clear(?:\s|$)', text, re.I)
+        if (message.get('workspaceDetached') or role == 'user' and re.match(r'^\s*/(?:clear|reset|new)(?:\s|$)', text, re.I)
                 or role == 'assistant' and 'Claude 대화 문맥을 초기화했습니다. 이전 기록은 앱에 남습니다.' in text):
             break
         rows.append({'role': role, 'text': text})

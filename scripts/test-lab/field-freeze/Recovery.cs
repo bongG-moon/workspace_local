@@ -29,14 +29,14 @@ internal sealed class Recovery
 
     internal static bool SameLaunch(Row ready,Row live,string launch,int serverPid,int hostPid,long hwnd) {
         return Regex.IsMatch(launch,@"\A[a-f0-9]{32}\z") && hostPid>0 && serverPid>0 && hwnd>0 &&
-            ready.Text("version")=="0.23.55" && ready.Text("launchId")==launch &&
+            ready.Text("version")=="0.23.56" && ready.Text("launchId")==launch &&
             ready.Number("serverPid")==serverPid && ready.Number("hostPid")==hostPid &&
             (ready.Item("hwnd") is int || ready.Item("hwnd") is long) && Convert.ToInt64(ready.Item("hwnd"))==hwnd &&
-            live.Text("application")=="company-workspace" && live.Text("workspaceVersion")=="0.23.55" &&
+            live.Text("application")=="company-workspace" && live.Text("workspaceVersion")=="0.23.56" &&
             live.Is("demo",false) && live.Text("launchId")==launch && live.Number("hostPid")==hostPid;
     }
     internal static Recovery Observe(LocalApp app,Row ready) {
-        if(ready.Text("version")!="0.23.55" || !app.Routing.Is("available",true))return null;
+        if(ready.Text("version")!="0.23.56" || !app.Routing.Is("available",true))return null;
         using(var host=Process.GetProcessById(ready.Number("hostPid"))){
             var target=new Recovery(app,ready,host);
             return target.Matches(app) ? target : null;

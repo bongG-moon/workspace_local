@@ -1,11 +1,15 @@
 """An optional, user-selected Windows shell for newly started Claude processes."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+import threading
+import time
 import uuid
 
 from .history import read, safe
@@ -14,6 +18,126 @@ from .windows_process import powershell_path
 
 CHOICES = ('default', 'windows', 'pwsh')
 WRAPPER = Path(__file__).with_name('Invoke-SelectedClaude.ps1')
+REPLY_TIMEOUT = 45
+
+
+def runtime_key(command, info):
+    """Two shells can load different profiles for the very same npm entry."""
+    from .bridge import runtime_context
+    root = os.path.normcase(os.path.abspath(runtime_context(command)['configRoot']))
+    identity = [command, root, info.get('version', '')]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def _reply_failure(code, ambiguous=False, *, submitted=False):
+    if ambiguous or code == 'authentication_failed':
+        return 'failed', '요청이 거절됐어요. 모델 권한과 로그인을 확인해 주세요.'
+    # Only a model error on the submitted test turn permits manual selection.
+    # A failed initialize never establishes that the connection is usable.
+    if code == 'model_permission':
+        if submitted:
+            return code, '연결됐지만 기본 모델을 사용할 권한이 없어요. 이 환경을 사용하려면 허용된 모델을 선택해 주세요.'
+        return 'failed', '연결 준비 중 기본 모델 사용이 거절됐어요. 모델 설정과 권한을 확인해 주세요.'
+    if code == 'model_not_found':
+        if submitted:
+            return code, '연결됐지만 기본 모델을 찾지 못했어요. 이 환경을 사용하려면 다른 모델을 선택해 주세요.'
+        return 'failed', '연결 준비 중 기본 모델을 찾지 못했어요. 모델 설정을 확인해 주세요.'
+    if code == 'cli_authentication':
+        return 'failed', 'Claude Code 로그인을 확인해 주세요.'
+    if code in ('chat_runtime_unavailable', 'chat_tools_disabled'):
+        return 'unsupported', '도구를 차단한 상태에서 응답을 확인할 수 없어요.'
+    return 'failed', 'Claude의 연결 준비를 확인하지 못했어요.'
+
+
+def _test_reply(probe, done, outcome, cancel):
+    from .bridge import BridgeError
+    try:
+        probe.prepare()
+    except BridgeError as exc:
+        return _reply_failure(exc.code, getattr(exc, 'diagnostic', {}).get('authAmbiguous'))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return _reply_failure(None)
+    if cancel.is_set():
+        raise CancelledError()
+    if done.is_set() or not probe._initialized:
+        return _reply_failure(outcome.get('code'), outcome.get('ambiguous'))
+    probe.send('Reply only with AX_OK_TEST')
+    deadline = time.monotonic() + REPLY_TIMEOUT
+    while not done.wait(.1):
+        if cancel.is_set():
+            raise CancelledError()
+        if time.monotonic() >= deadline or probe.closed:
+            return 'uncertain', '응답이 끝났는지 알 수 없어 추가 요청을 멈췄어요.'
+    # Do not pass through CLI text, provider errors, credentials or usage payloads.
+    result = probe.last_result or {}
+    if outcome.get('kind') != 'result':
+        if outcome.get('code') in ('model_permission', 'model_not_found', 'authentication_failed',
+                                    'cli_authentication', 'chat_runtime_unavailable', 'chat_tools_disabled'):
+            return _reply_failure(outcome['code'], outcome.get('ambiguous'), submitted=probe._turn_submitted is True)
+        if result.get('is_error') is True:
+            return 'failed', '연결됐지만 시험 요청에 실패했어요.'
+    elif (probe._turn_submitted is True and result.get('subtype') == 'success'
+          and result.get('is_error') is False and not result.get('isReplay')
+          and not result.get('error') and not result.get('errors') and not result.get('parent_tool_use_id')
+          and probe.session_id and result.get('session_id') == probe.session_id
+          and result.get('user_message_uuid') in (None, probe._turn_message_uuid)
+          and type(result.get('num_turns')) is int and result['num_turns'] == 1
+          and isinstance(result.get('result'), str) and result['result'].strip() == 'AX_OK_TEST'):
+        if outcome.get('fallback'):
+            return 'verified', '대체 모델이 응답했어요. 기본 모델 사용 여부는 따로 확인해 주세요.'
+        return 'verified', '연결과 기본 모델 응답을 확인했어요.'
+    return 'uncertain', '시험 응답을 확인하지 못해 추가 요청을 멈췄어요.'
+
+
+def check_model_response(app, command, info, skip):
+    """Only for explicit auto-discovery. No task, restoration, tool use or auto-apply."""
+    from .bridge import CHAT_RUNTIME_PROFILE, ClaudeSession, chat_runtime_capability, restricted_cli_options
+    key = runtime_key(command, info)
+
+    def report(state, message):
+        return dict(state=state, key=key, message=message)
+
+    if key in skip:
+        return report('skipped', '이미 확인한 실행 환경이라 시험 요청을 생략했어요.')
+    if not (chat_runtime_capability(info)['available'] and
+            restricted_cli_options(info.get('help', ''), ('--no-session-persistence', '--system-prompt'))):
+        return report('unsupported', '실행만 확인했어요. 이 버전에서는 임시 응답 검사를 지원하지 않아요.')
+    cancel = app.customizations.cancel
+    done = threading.Event()
+    outcome = {}
+
+    def observe(kind, data):
+        if done.is_set():
+            return
+        if kind == 'notice' and data.get('code') == 'model_fallback':
+            outcome['fallback'] = True
+        elif kind in ('result', 'error') or kind == 'notice' and data.get('code') == 'chat_tools_disabled':
+            outcome.update(kind=kind, code=data.get('code'), ambiguous=bool((data.get('diagnostic') or {}).get('authAmbiguous')))
+            done.set()
+
+    try:
+        with tempfile.TemporaryDirectory(prefix='ax-reply-') as folder:
+            with app.lock:
+                app._require_running()
+                if app._shell_response_probe is not None or not app.connection_capacity_available({}):
+                    return report('uncertain', '점검용 연결을 열 수 없어요. 다른 연결이 끝난 뒤 다시 시도해 주세요.')
+                probe = ClaudeSession(command, info, Path(folder), observe, runtime_profile=CHAT_RUNTIME_PROFILE,
+                                      response_probe=True)
+                app._shell_response_probe = probe
+            try:
+                result = _test_reply(probe, done, outcome, cancel)
+            finally:
+                stopped = probe.close() is True and probe.cleanup_complete
+                if stopped:
+                    with app.lock:
+                        app._shell_response_probe = None
+            if not stopped:
+                return report('uncertain', '점검용 연결의 종료를 확인하지 못해 추가 요청을 멈췄어요.')
+            return report(*result)
+    except CancelledError:
+        raise
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return report('uncertain', '응답 검사를 마치지 못해 추가 요청을 멈췄어요.')
 
 
 def installed_shell(choice):

@@ -24,9 +24,9 @@ globalThis.WorkspaceChatTools = (() => {
   launcher.append(status);
   const labels = {
     "ax-help":"업무 채팅에서 쓸 수 있는 기능", btw:"빠른 질문으로 따로 묻기",
-    tasks:"실행 중인 백그라운드 작업 모아보기", branch:"업무 분기", recap:"현재 업무를 한 줄로 요약",
+    tasks:"백그라운드 작업과 서브에이전트 모아보기", branch:"업무 분기", recap:"현재 업무를 한 줄로 요약",
     export:"화면의 질문과 답변을 확인하고 복사", memory:"적용된 지침 파일 확인",
-    autocompact:"대화 자동 압축 기준 확인", fast:"빠른 모드 설정 (환경에 따라 제한)",
+    autocompact:"대화 자동 압축 기준 확인",
     status:"Claude Code 실행 환경 확인",
     goal:"조건을 만족할 때까지 작업", loop:"일정 간격으로 요청 반복", verify:"개발한 앱의 실행 검증",
     ultracode:"복잡한 작업을 나눠 처리하는 설정", "add-dir":"추가 작업 폴더 권한 안내",
@@ -37,13 +37,12 @@ globalThis.WorkspaceChatTools = (() => {
   const tips = {
     "ax-help":"명령어와 단축키를 검색하고 사용법을 확인합니다. 목록에서 명령을 펼쳐도 실행되지 않아요.",
     btw:"업무와 별도로 글로만 답해요. 파일은 읽거나 만들 수 없어요. 창을 닫아도 같은 업무에서 답변을 다시 볼 수 있어요.",
-    tasks:"/tasks로 이 앱의 실행 중인 백그라운드 작업을 확인하세요. ‘요청 보기’는 원래 업무로 이동합니다. 개별 중지는 지원되는 작업에만 표시됩니다.",
+    tasks:"/tasks로 백그라운드 작업과 Claude가 결과를 기다리는 서브에이전트를 확인하세요. 목록이 비면 ‘최근 완료한 작업 보기’에서 현재 업무의 마지막 서브에이전트 작업을 펼칠 수 있어요. ‘요청 보기’는 원래 질문으로 이동합니다. 개별 중지는 지원되는 작업에만 표시됩니다.",
     branch:"/branch로 상단 ‘업무 분기’와 같은 선택 창을 엽니다. ‘요약으로 분기 (Handoff)’는 핵심 내용만, ‘대화 그대로 분기 (Branch)’는 마지막 답변까지 이어받아요. 특정 답변까지만 가져오려면 답변에 마우스를 올리고 책갈피 옆 ‘여기서 분기’ 아이콘을 누르세요.",
     recap:"/recap으로 현재 세션의 한 줄 요약을 요청합니다. 지원 여부를 확인할 수 없으면 최근 답변을 발췌해 보여 드립니다.",
     export:"/export로 이 업무 화면에 남은 최근 메시지 150개에서 질문과 답변을 확인하고 복사할 수 있어요. 첨부와 도구 기록은 제외합니다.",
     memory:"Claude가 답변할 때 참고하는 작업 규칙과 작성 방식이 담긴 파일입니다. 상단 컨텍스트 사용량에서 ‘적용 지침’을 펼치면 현재 연결이 알려 준 파일을 확인할 수 있어요. 여기서 파일을 수정하지는 않습니다.",
     autocompact:"/autocompact만 입력하면 현재 모델이 대화를 자동으로 압축하는 기준을 확인해요. 상단에 표시하는 모델 전체 용량과 다를 수 있어요.\n/autocompact 500k처럼 값을 넣으면 Claude 사용자 설정에 저장돼요. /autocompact auto로 모델 기본값을 복원할 수 있어요. 지금 압축하려면 /compact를 쓰세요.",
-    fast:"빠른 모드는 모델과 계정에 따라 추가 비용이 들 수 있어요. Claude가 명령 목록에 표시해도 이 연결 방식에서는 사용할 수 없다는 응답이 올 수 있어요.",
     status:"계정과 실행 환경을 확인합니다. ‘터미널’로 표시되면 Claude Code 터미널에서 /status를 입력하세요. AX에서는 설정의 환경 확인을 이용할 수 있어요.",
     goal:"예시  /goal 검토표의 누락 항목이 없을 때까지 확인해 줘\n여러 차례 실행될 수 있어요. 목표는 Claude Code 2.1.354부터 최대 8,000자이며 이전 버전은 4,000자로 제한될 수 있어요. 실행 한도에 도달했다면 목표를 달성했는지 확인하세요. 중단할 때는 /goal clear를 사용하세요.",
     loop:"예시  /loop 10m 진행 파일을 확인해 줘\n현재 Claude 세션에서 반복합니다. 앱에서 관리할 일정은 ‘실행 예약’을 사용하세요. 같은 작업을 두 곳에 등록하지 마세요.",
@@ -56,7 +55,9 @@ globalThis.WorkspaceChatTools = (() => {
     "mcp-skills":"기존 MCP 연결은 /mcp, 설치한 스킬은 /skills에서 확인하세요. MCP 서버가 직접 제공하는 스킬은 현재 AX의 Claude 실행 방식에서 사용할 수 없습니다.",
     "earlier-results":"백그라운드 작업이 추가로 답변한 경우 원래 업무의 요청 기록과 후속 답변을 확인하세요. /tasks로 실행 중인 작업을 찾을 수 있습니다. earlier_results는 일괄 JSON 출력용 항목입니다."
   };
-  const native = new Set(["recap","goal","loop","verify","autocompact","fast","status"]);
+  const native = new Set(["recap","goal","loop","verify","autocompact","status"]);
+  const excluded=/^\/fast(?:\s|$)/i;
+  const excludedNotice="AX Workspace에서는 /fast 명령을 사용할 수 없어요.";
   function button(label,fn,cls="quiet-button") {
     const b=el("button",label,cls);
     b.type="button";b.onclick=fn;return b;
@@ -263,22 +264,53 @@ globalThis.WorkspaceChatTools = (() => {
   }
   function reported(name) {
     const connection=active?.connection;
-    return connection?.connected===true && connection?.reported?.commands===true &&
-      Array.isArray(connection.slashCommands) && connection.slashCommands.some(item=>
-        (typeof item==="string"?item:item?.name)?.replace?.(/^\//,"")===name);
+    const aliases=connection?.commandAliases;
+    const target=aliases&&Object.hasOwn(aliases,name)?aliases[name]:name;
+    if(!connection?.connected||connection.reported?.commands!==true||!Array.isArray(connection.slashCommands))return false;
+    let found=false;
+    for(const item of connection.slashCommands){
+      const value=typeof item==="string"?item:item?.name;
+      if(typeof value!=="string"||value.replace(/^\//,"")!==target)continue;
+      if(item?.supported===false)return false;
+      found=true;
+    }
+    return found;
+  }
+  function blockedCommand(raw){
+    const connection=active?.connection;
+    if(excluded.test(raw.trim()))return excludedNotice;
+    if(!connection?.connected||isGeneralChat())return "";
+    const token=raw.trim().match(/^\/([\w][\w.:-]{0,199})(?:\s+([\s\S]*))?$/u);
+    if(!token)return "";
+    const name=token[1].toLowerCase();
+    const target=Object.hasOwn(connection.commandAliases||{},name)?connection.commandAliases[name]:name;
+    if(connection.terminalSlashCommands?.includes(target)||connection.terminalSlashCommands?.includes(name))
+      return "이 명령은 Claude Code 터미널에서만 사용할 수 있어요.";
+    if(target==="fast")return excludedNotice;
+    if(connection.reported?.commands!==true||!Array.isArray(connection.slashCommands))
+      return "현재 연결에서 지원하는 명령 목록을 확인하지 못했어요.";
+    if(!reported(token[1])&&(token[1]===name||!reported(name)))
+      return "현재 연결에서 이 명령을 지원하지 않아 전송하지 않았어요.";
+    return "";
   }
   function shownRows(){
     const rows=(active.messages||[]).slice(-150);
-    const cut=rows.findLastIndex(m=>m.workspaceDetached || (m.role==="user" && /^\s*\/clear(?:\s|$)/i.test(m.text)));
+    const cut=rows.findLastIndex(m=>m.workspaceDetached || (m.role==="user" && /^\s*\/(?:clear|new|reset)(?:\s|$)/i.test(m.text)));
     return rows.slice(cut+1).filter(m=>["user","assistant"].includes(m.role)&&!m.pending&&!m.interrupted&&m.text?.trim());
   }
   function commandType(name){
+    if(native.has(name)&&active?.connection?.connected&&active.connection.terminalSlashCommands?.includes(name))return "터미널";
     if(native.has(name)&&reported(name))return "Claude";
     if(name==="status")return "터미널";
     return ["ax-help","btw","tasks","branch","export","memory","diff","invisible","recap"].includes(name)?"앱":"안내";
   }
   function commandReference(){
-    return Object.entries(labels).map(([name,label])=>({name,label,type:commandType(name),tip:tips[name]||""}));
+    return Object.entries(labels).map(([name,label])=>({name,label,type:commandType(name),tip:commandTip(name)}));
+  }
+  function commandTip(name){
+    if(name==="loop")return "/proactive도 같은 명령이에요.\n"+tips.loop;
+    if(name==="rewind")return "/undo와 /checkpoint도 같은 안내를 열어요.\n"+tips.rewind;
+    return tips[name]||"";
   }
   function helpList(){
     close();
@@ -286,7 +318,7 @@ globalThis.WorkspaceChatTools = (() => {
   }
   function localAnswer(name,arg,reference) {
     const help=arg==="--help";
-    let text=tips[name]||reference?.tip||"",copy=false;
+    let text=commandTip(name)||reference?.tip||"",copy=false;
     if(!help&&name==="clear"){
       text="아직 초기화할 대화가 없어요. 첫 요청부터 새 대화로 시작합니다.";
     }else if(!help&&name==="branch"&&!arg){
@@ -339,24 +371,29 @@ globalThis.WorkspaceChatTools = (() => {
   function localCommand(raw){
     const match=/^\/([a-z][a-z-]*)(?:\s+([\s\S]*))?$/i.exec(raw.trim());
     if(!match)return null;
-    const name=match[1].toLowerCase(),arg=match[2]||"";
+    const typed=match[1].toLowerCase(),arg=match[2]||"";
+    const name=["undo","checkpoint"].includes(typed)?"rewind":typed==="proactive"?"loop":typed;
     if(!Object.hasOwn(labels,name)){
       // A first-turn reset can arrive before the CLI supplies a session ID.
       // Do not relax identity checks or claim that a reset was acknowledged.
-      if(name==="clear"&&!arg&&active?.state==="idle"&&!active.sessionId&&!active.connection?.sessionId&&
+      if(["clear","reset","new"].includes(name)&&!arg&&active?.state==="idle"&&!active.sessionId&&!active.connection?.sessionId&&
           !active.branch&&!active.handoff&&!active.lastRunId&&!active.messages?.length&&!active.pendingRunId)
-        return {name,arg,reference:findCommandReference(name)};
+        return {name:"clear",arg,reference:findCommandReference("clear")};
       // In particular, /clear --help must not reset the current conversation.
       const reference=arg==="--help"&&findCommandReference(name);
       return reference?{name,arg,reference}:null;
     }
     // CLI-discovered actions retain the existing send, trust, approval and queue paths.
-    if(native.has(name)&&reported(name)&&arg!=="--help")return null;
+    if(native.has(name)&&reported(typed)&&!blockedCommand(raw)&&arg!=="--help")return null;
     return {name,arg};
   }
   function handle(raw){
     if(view && !view.side)close();
     if(appClosed||pendingSelection)return false;
+    if(!isGeneralChat()&&excluded.test(raw.trim())){
+      globalThis.WorkspaceComposer?.close();
+      toast(excludedNotice);return true;
+    }
     const command=localCommand(raw);
     if(!command||(isGeneralChat()&&command.name!=="ax-help"))return false;
     const {name,arg}=command;
@@ -394,10 +431,16 @@ globalThis.WorkspaceChatTools = (() => {
     const shortcuts=[];
     for(const row of rows){
       const name=row.invocation.replace(/^\//,"").toLowerCase();
+      if(name==="fast"||row.aliasFor==="fast")continue;
+      if(native.has(name)&&row.supported===false){
+        existing.push({...row,description:labels[name],
+          axKind:commandType(name)==="터미널"?"터미널":"안내"});
+        names.delete(name);continue;
+      }
       if(!Object.hasOwn(labels,name)){existing.push(row);continue;}
       if(commandType(name)==="Claude"){
         // Preserve the CLI's support checks and the original spelling.
-        existing.push(["fast","autocompact"].includes(name)?{...row,description:labels[name]}:row);
+        existing.push(name==="autocompact"?{...row,description:labels[name]}:row);
         names.delete(name);
       }else names.add(name);
     }
@@ -421,7 +464,7 @@ globalThis.WorkspaceChatTools = (() => {
   sync();
   function isLocal(query){
     const name=query.toLowerCase();
-    return Object.hasOwn(labels,name)&&(!native.has(name)||commandType(name)==="터미널");
+    return name==="fast"||Object.hasOwn(labels,name)&&(!native.has(name)||commandType(name)==="터미널");
   }
-  return {sync,close,forget,handle,suggest,openSide,isLocal,localCommand,commandReference};
+  return {sync,close,forget,handle,suggest,openSide,isLocal,localCommand,commandReference,blockedCommand};
 })();

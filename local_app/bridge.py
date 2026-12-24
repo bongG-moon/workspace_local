@@ -169,7 +169,7 @@ def _single_text(content):
 
 
 # Older CLIs can repeat the last local report on a manual /compact.
-_LOCAL_REPORTS = frozenset({'/context', '/usage', '/autocompact', '/fast'})
+_LOCAL_REPORTS = frozenset({'/context', '/usage', '/cost', '/stats', '/autocompact', '/fast'})
 
 
 def _command_stdout(content):
@@ -690,8 +690,12 @@ def _probe_answer_parser(command):
 
 
 def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, allow_bypass_permissions=False,
-                  fork_session=False, new_session_id=None, runtime_profile='work', resume_session_at=None) -> list[str]:
+                  fork_session=False, new_session_id=None, runtime_profile='work', resume_session_at=None,
+                  response_probe=False) -> list[str]:
     _validate_runtime_profile(runtime_profile, info, allow_bypass_permissions)
+    if response_probe and (runtime_profile != CHAT_RUNTIME_PROFILE or resume is not None
+                           or not restricted_cli_options(info.get('help', ''), ('--no-session-persistence', '--system-prompt'))):
+        raise ValueError('임시 응답 확인에 필요한 실행 옵션을 확인하지 못했어요.')
     if type(allow_bypass_permissions) is not bool:
         raise ValueError('Bypass 선택 준비 여부를 확인해 주세요.')
     if allow_bypass_permissions and not help_bypass_opt_in(info.get('help', '')):
@@ -720,8 +724,14 @@ def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, 
         # no --mcp-config means no user/project MCP servers are selected.
         deny = cli_option(help_text, '--disallowedTools', '--disallowed-tools')
         args.extend(['--safe-mode', '--tools=', '--strict-mcp-config',
-                     '--disable-slash-commands', '--no-chrome', deny + '=*',
-                     '--append-system-prompt', CHAT_SYSTEM_CONTEXT + ' ' + ANALYSIS_RESPONSE_FORMAT])
+                     '--disable-slash-commands', '--no-chrome', deny + '=*'])
+        if response_probe:
+            args.extend(['--no-session-persistence', '--max-turns', '1',
+                         '--system-prompt', 'This is a connection check. Reply with just the requested text.'])
+            if cli_option(help_text, '--system-prompt-snapshot'):
+                args.extend(['--system-prompt-snapshot', 'off'])
+        else:
+            args.extend(['--append-system-prompt', CHAT_SYSTEM_CONTEXT + ' ' + ANALYSIS_RESPONSE_FORMAT])
     elif cli_option(help_text, '--append-system-prompt'):
         args.extend(['--append-system-prompt', ANALYSIS_RESPONSE_FORMAT])
     # Let Claude choose its existing settings, model, authentication and permission mode.
@@ -748,10 +758,11 @@ def cli_arguments(command: list[str], info: dict, resume: str | None = None, *, 
 class ClaudeSession:
     def __init__(self, command: list[str], info: dict, cwd: Path, emit, resume=None, *, choice_helper=None,
                  allow_bypass_permissions=False, fork_session=False, new_session_id=None, require_resume_identity=False,
-                 runtime_profile='work', require_workspace_identity=False, answer_fork=None):
+                 runtime_profile='work', require_workspace_identity=False, answer_fork=None, response_probe=False):
         if type(allow_bypass_permissions) is not bool:
             raise ValueError('Bypass 선택 준비 여부를 확인해 주세요.')
         self.command, self.info, self.cwd, self.emit = command, info, cwd, emit
+        self._response_probe = response_probe
         if type(require_workspace_identity) is not bool:
             raise ValueError('업무 폴더 확인 여부를 확인해 주세요.')
         self._expected_workspace = None
@@ -829,6 +840,7 @@ class ClaudeSession:
         self._conversation_resets = OrderedDict()
         self._conversation_reset_pending = None
         self.model = ""
+        self._terminal_slash_commands = None
         self.turn_model = None
         self._context_sample = None
         self._context_request = None
@@ -1385,6 +1397,10 @@ class ClaudeSession:
     def _terminal_provider_code(self, data, pending_auth):
         errors = data.get('errors')
         details = (data.get('error'), data.get('result'), *(errors[:8] if isinstance(errors, list) else []))
+        # A probe may offer a model-denied environment for manual selection.
+        # An explicit credential error in the same response must prevent that.
+        if self._response_probe and _credential_error(_diagnostic_text(*details)):
+            return 'cli_authentication'
         model_error = model_error_code(*details)
         if model_error:
             return model_error
@@ -1656,7 +1672,7 @@ class ClaudeSession:
                     allow_bypass_permissions=self.allow_bypass_permissions,
                     fork_session=self._fork_source is not None, new_session_id=self._fork_target,
                     resume_session_at=(self._answer_fork or {}).get('sourceMessageId'),
-                    runtime_profile=self.runtime_profile),
+                    runtime_profile=self.runtime_profile, response_probe=self._response_probe),
                     cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, creationflags=HIDDEN | (CREATE_SUSPENDED if self._process_job else 0))
             except OSError:
@@ -1702,6 +1718,7 @@ class ClaudeSession:
                     "runtimeProfile": self.runtime_profile,
                     **({'forkConfirmed': self._fork_confirmed} if self._fork_source else {}),
                     **self.model_state(), "slashCommands": list(self.slash_commands),
+                    "terminalSlashCommands": list(self._terminal_slash_commands or ()),
                     "reported": {"skills": False, "plugins": False, "mcp": False,
                                  "tools": False, **self._connection_info.get("reported", {}),
                                  "commands": self._commands_reported}}
@@ -1778,10 +1795,10 @@ class ClaudeSession:
             self._local_command = None
             if self.runtime_profile == 'work' and isinstance(prompt, str):
                 command = prompt.strip().casefold()
-                if command in _LOCAL_REPORTS or command in {'/recap', '/goal', '/loop', '/verify', '/compact'}:
+                if command in _LOCAL_REPORTS or command in {'/recap', '/goal', '/loop', '/proactive', '/verify', '/compact'}:
                     self._local_command = command
                 elif ('<local-command-' not in command
-                      and (with_args := re.match(r'^/(compact|autocompact|fast|goal|loop|verify)\s', command))):
+                      and (with_args := re.match(r'^/(compact|autocompact|fast|goal|loop|proactive|verify)\s', command))):
                     self._local_command = '/' + with_args[1]
             if self._local_command != '/compact':
                 self._last_command_report = None
@@ -2137,11 +2154,38 @@ class ClaudeSession:
 
     @staticmethod
     def _command_details(names, detail):
-        descriptions = {row.get('name'): row for row in detail
-                        if isinstance(row, dict) and isinstance(row.get('name'), str)}
-        return [descriptions.get(row, row) if isinstance(row, str)
-                else {**descriptions.get(row.get('name') if isinstance(row.get('name'), str) else '', {}), **row}
-                if isinstance(row, dict) else row for row in names]
+        # Initialize and system/init may spell the same name with or without
+        # its slash. A bare name must not drop an explicit restriction.
+        descriptions = {}
+        for row in detail:
+            if not isinstance(row, dict) or not isinstance(row.get('name'), str):
+                continue
+            key = row['name'].removeprefix('/')
+            previous = descriptions.get(key)
+            if previous is not None:
+                row = {**row, 'ambiguous': True}
+                if previous.get('supported') is False:
+                    row['supported'] = False
+            descriptions[key] = row
+        merged = []
+        for row in names:
+            name = row.get('name') if isinstance(row, dict) else row
+            info = descriptions.get(name.removeprefix('/')) if isinstance(name, str) else None
+            if info is not None:
+                row = {**info, **row} if isinstance(row, dict) else {**info, 'name': name}
+            merged.append(row)
+        return merged
+
+    def _record_terminal_commands(self, report):
+        values = report.get('terminal_slash_commands')
+        if self.runtime_profile != 'work' or not isinstance(values, list):
+            return {}
+        from .completions import MAX_COMMANDS, _runtime_command_name
+        names = (value.removeprefix('/') for value in values[:MAX_COMMANDS]
+                 if isinstance(value, str) and len(value) <= 201)
+        self._terminal_slash_commands = list(dict.fromkeys(
+            name for name in names if len(name) <= 200 and _runtime_command_name(name)))
+        return {'terminalSlashCommands': list(self._terminal_slash_commands)}
 
     def _execution_capture(self):
         # Lazy initialization also supports small protocol-only test fixtures.
@@ -2531,9 +2575,20 @@ class ClaudeSession:
             return
         kind = data.get("type")
         subtype = data.get('subtype')
+        if (kind == 'system' and subtype == 'init'
+                and (data.get('parent_tool_use_id') is not None or data.get('isReplay'))):
+            # A subagent or a history replay cannot replace the root command
+            # list, model or native session identity.
+            return
         if kind in ('result', 'assistant', 'control_response') and self._early_refusal(data):
             return
         if data.get('isReplay') and (kind == 'result' or kind == 'assistant' and data.get('error')):
+            return
+        if (self._response_probe and kind in ('assistant', 'result')
+                and (data.get('parent_tool_use_id')
+                     or self.session_id and data.get('session_id') not in (None, self.session_id)
+                     or data.get('user_message_uuid') not in (None, self._turn_message_uuid))):
+            self.emit('error', {'code': 'cli_protocol'})
             return
         if self._expected_workspace is not None:
             # The app already retains historical messages with their original
@@ -2655,7 +2710,8 @@ class ClaudeSession:
             # A resumed connection may have no earlier UUID in memory. The
             # CLI still identifies the synthetic report's original command.
             run = data.get('local_command_run')
-            if (isinstance(run, dict) and run.get('command') in ('context', 'usage', 'autocompact', 'fast', 'goal', 'recap')
+            if (isinstance(run, dict) and run.get('command') in
+                    ('context', 'usage', 'cost', 'stats', 'autocompact', 'fast', 'goal', 'recap')
                     and body.strip()
                     and message.get('model') == '<synthetic>'
                     and (_command_stdout(data.get('local_command_source')) or '').strip() == body.strip()):
@@ -2675,6 +2731,9 @@ class ClaudeSession:
         terminal_code = None
         expected_stop = False
         observed = data
+        if kind == 'result' or kind == 'system' and subtype == 'init':
+            # Keep raw SDK speed settings out of last_result and activity logs.
+            observed = {k: v for k, v in data.items() if k not in ('fast_mode_state', 'fast_mode_disabled_reason')}
         if kind == 'result' and not data.get('parent_tool_use_id'):
             pending_auth = self._clear_pending_auth()
             if data.get('is_error'):
@@ -2696,7 +2755,7 @@ class ClaudeSession:
                         or (kind == 'result' and data.get('is_error') is True)):
                     progress.handle(observed, startup_profile=bool(_startup_profile_context(self.command)))
                 else:
-                    progress.handle(data)
+                    progress.handle(observed)
             except Exception:
                 pass  # Recording detail must never interrupt the CLI reader.
         live = getattr(self, '_run_activity_state', None)
@@ -2712,10 +2771,16 @@ class ClaudeSession:
             if self._handle_stop_response(response):
                 return
             if response.get("request_id") == self.initialize_id:
-                if response.get("subtype") == "success" and not data.get('isReplay') and not data.get('parent_tool_use_id'):
+                if (not self._initialized and response.get("subtype") == "success"
+                        and not data.get('isReplay') and data.get('parent_tool_use_id') is None
+                        and (not self.session_id or data.get('session_id') in (None, self.session_id))):
                     self._initialized = True
                     detail = response.get("response", {})
                     if isinstance(detail, dict):
+                        # Some wrappers send system/init before the ACK. Only
+                        # fill fields that the live init has not reported.
+                        if self._terminal_slash_commands is None:
+                            self._record_terminal_commands(detail)
                         for name, field in (('tools', 'tools'), ('mcp', 'mcp_servers'), ('skills', 'skills'), ('plugins', 'plugins')):
                             if isinstance(detail.get(field), list):
                                 self._connection_info[name] = detail[field]
@@ -2800,6 +2865,7 @@ class ClaudeSession:
                 _remember_evidence(self._conversation_resets, reset_id)
                 previous_session = self.session_id
                 self._conversation_reset_pending = (self._turn_epoch, previous_session)
+                self._terminal_slash_commands = None
                 # A native reset remains authoritative when it races Stop.
                 # No later stopped status may preserve the retired identity.
                 self.resume_id = None
@@ -2833,9 +2899,11 @@ class ClaudeSession:
                     automatic = isinstance(metadata, dict) and metadata.get('trigger') == 'auto'
                     self._compact_boundary = (self.session_id, self._turn_epoch, automatic)
             if subtype == "init":
+                if background_scope:
+                    return
                 # The 2.1 stream-json control was exercised at .306 and .353.
                 # A changed native session must never inherit stop controls.
-                if not data.get('parent_tool_use_id') and not data.get('isReplay') and data.get('session_id'):
+                if data.get('session_id'):
                     version = data.get('claude_code_version') or self.info.get('version', '')
                     match = re.fullmatch(r'2\.1\.([0-9]{1,6})(?: \(Claude Code\))?', str(version))
                     if (self._background_stop_session is not False
@@ -2845,15 +2913,15 @@ class ClaudeSession:
                         self._background_stop_session = data['session_id']
                     else:
                         self._background_stop_session = False
+                if self.session_id and data.get('session_id') != self.session_id and pending_reset is None:
+                    return
                 # The live CLI can report its version even when a wrapper
                 # suppressed the --version banner. Don't retry a rejected control.
-                if (self._context_version_pending and not data.get('parent_tool_use_id')
-                        and not data.get('isReplay') and data.get('session_id')
+                if (self._context_version_pending and data.get('session_id')
                         and self.session_id in (None, data['session_id']) and data.get('claude_code_version')):
                     self._context_version_pending = False
                     self._context_summary_enabled = supports_summary(data['claude_code_version'])
-                if not data.get('parent_tool_use_id') and not data.get('isReplay'):
-                    self._resume_pending = False
+                self._resume_pending = False
                 self.session_id = data.get("session_id") or self.session_id
                 with self.lock:
                     attempt = self._stop_attempt
@@ -2886,9 +2954,15 @@ class ClaudeSession:
                     self.slash_commands = self._command_details(data["slash_commands"], self.slash_commands)
                     self._system_commands_reported = True
                     self._commands_reported = True
+                    # On a complete SDK system/init this optional field is
+                    # absent when no command is bound to the terminal.
+                    if 'terminal_slash_commands' not in data:
+                        self._terminal_slash_commands = []
+                self._record_terminal_commands(data)
                 self._connection_info = {"sessionId": self.session_id, **self.model_state(),
                     **({'forkConfirmed': self._fork_confirmed} if self._fork_source else {}),
                     "slashCommands": self.slash_commands,
+                    "terminalSlashCommands": list(self._terminal_slash_commands or ()),
                     "skills": data.get("skills", []), "plugins": data.get("plugins", []),
                     "mcp": data.get("mcp_servers", []), "tools": data.get("tools", []),
                     "reported": {"commands": self._commands_reported,
@@ -2900,13 +2974,17 @@ class ClaudeSession:
                 # This is a complete replacement, including an empty list.
                 # Reusing connected would incorrectly reset the app's usage
                 # and connection lifecycle while skills/MCP prompts reload.
-                self.slash_commands = list(data['commands'])
-                self._commands_reported = self._system_commands_reported = True
-                self._connection_info = {**self._connection_info,
-                    'slashCommands': self.slash_commands,
-                    'reported': {**self._connection_info.get('reported', {}), 'commands': True}}
+                # Dispatch snapshots must see the command list and its
+                # terminal restrictions from the same update.
+                with self.lock:
+                    self.slash_commands = list(data['commands'])
+                    self._commands_reported = self._system_commands_reported = True
+                    terminals = self._record_terminal_commands(data)
+                    self._connection_info = {**self._connection_info,
+                        'slashCommands': self.slash_commands, **terminals,
+                        'reported': {**self._connection_info.get('reported', {}), 'commands': True}}
                 self.emit('commands_changed', {'sessionId': self.session_id,
-                    'slashCommands': list(self.slash_commands), 'reported': {'commands': True}})
+                    'slashCommands': list(self.slash_commands), 'reported': {'commands': True}, **terminals})
             elif (subtype == "task_started" and data.get("task_type") in {"local_agent", "local_workflow"}
                     and data.get('is_backgrounded') is not True and data.get('ambient') is not True
                     and not background_scope):
@@ -2983,6 +3061,9 @@ class ClaudeSession:
                 diagnostics = [block.get('text') for block in blocks[:8]
                                if isinstance(block, dict) and block.get('type') == 'text'] if isinstance(blocks, list) else []
                 diagnostics.insert(0, data['error'])
+                if self._response_probe and _credential_error(_diagnostic_text(*diagnostics)):
+                    self._authentication_failed()
+                    return
                 model_error = model_error_code(*diagnostics)
                 same_session = self.session_id is None or data.get('session_id') in (None, self.session_id)
                 active = self.busy and self._turn_submitted is True and same_session
@@ -3025,8 +3106,12 @@ class ClaudeSession:
                     self._assistant_text(block.get("text", ""), message.get("id"), index, data.get('uuid'),
                                          local_report=local_report)
                 elif block.get("type") == "tool_use":
-                    if self.busy and self._turn_submitted is True and not self.stopping and not data.get('isReplay'):
-                        self._background_tasks.request(block, getattr(self, '_tool_activity_run_id', None), parent=parent)
+                    # A delegated tool can continue after the parent turn. Only
+                    # the registry may associate it with a known agent ID.
+                    if ((parent or self.busy and self._turn_submitted is True) and not self.stopping
+                            and not data.get('isReplay') and data.get('session_id') in (None, self.session_id)):
+                        owner = getattr(self, '_tool_activity_run_id', None) if self.busy and self._turn_submitted is True else None
+                        self._background_tasks.request(block, owner, parent=parent)
                     self._tool_activity_capture().request(block, parent=parent,
                         capture_write=self.busy and self._turn_submitted is True and not self.stopping
                                       and not data.get('isReplay'),
@@ -3094,7 +3179,8 @@ class ClaudeSession:
                         continue
                     tool_id = block.get('tool_use_id')
                     meta = metadata.get(tool_id) if isinstance(tool_id, str) else None
-                    if valid_meta and not ambiguous and not data.get('isReplay'):
+                    if (valid_meta and not ambiguous and not data.get('isReplay')
+                            and data.get('session_id') in (None, self.session_id)):
                         self._background_tasks.result(block, native, parent=parent, metadata=meta)
                         for task in self._background_tasks.snapshot()['tasks']:
                             if task['toolUseId'] == tool_id and task['state'] == 'running':
@@ -3130,6 +3216,9 @@ class ClaudeSession:
                 self.emit('error', {'code': 'cli_stop_session_mismatch',
                     'message': '중지 응답의 대화가 현재 업무와 일치하지 않아 연결을 정리합니다.'})
                 return
+            if (not stop_attempt and (data.get('is_error') or not self.tasks)
+                    and not data.get('isReplay') and data.get('session_id') in (None, self.session_id)):
+                self._background_tasks.finish_turn(getattr(self, '_tool_activity_run_id', None))
             self._interrupt_executions(activity=bool(data.get('is_error') or not self.tasks))
             self.last_result = observed
             previous_session = self.session_id
@@ -3289,6 +3378,7 @@ class ClaudeSession:
         current = threading.current_thread()
         with self.lock:
             self._pending_command_stdout = None
+            self._terminal_slash_commands = None
             if self._conversation_reset_pending is not None:
                 # Keep the marker after close for the owner's stop/restart
                 # reconciliation, but never expose its old identity as current.
@@ -3512,6 +3602,7 @@ class ClaudeSession:
             attempt['changed'].set()
 
     def _emit_stopped(self, attempt, *, preserved):
+        self._background_tasks.finish_turn(attempt.get('runId'), cancelled=True)
         self.emit('status', {'state': 'error' if attempt.get('terminal_error') else 'stopped',
             'stopState': 'stopped',
             'sessionId': None if self._conversation_reset_pending is not None else self.session_id,

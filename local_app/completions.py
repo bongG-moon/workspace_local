@@ -110,6 +110,140 @@ def _runtime_command_name(name):
                         for part in directory.split('/')))
 
 
+# Fallbacks for CLI releases that report built-ins without their aliases.
+# /fork and /branch, and /simplify and /code-review, have distinct meanings.
+_COMMAND_FAMILIES = (
+    ('usage', 'cost', 'stats'), ('clear', 'reset', 'new'), ('loop', 'proactive'),
+    ('changelog', 'release-notes'), ('usage-credits', 'extra-usage'),
+    ('config', 'settings'), ('doctor', 'checkup'), ('rename', 'name'),
+    ('list-agents', 'peers'), ('code-review', 'review'),
+)
+_LOCAL_ACTIONS = frozenset({
+    'model', 'effort', 'permissions', 'allowed-tools', 'mcp', 'plugin', 'skills', 'skill',
+    'ax-help', 'btw', 'tasks', 'branch', 'export', 'memory', 'diff', 'invisible',
+    'rewind', 'undo', 'checkpoint', 'mcp-skills', 'earlier-results', 'add-dir', 'ultracode',
+})
+_BUILTIN_NAMES = frozenset(name for family in _COMMAND_FAMILIES for name in family) | {
+    'compact', 'context', 'status', 'goal', 'recap', 'verify', 'autocompact',
+}
+
+
+def excluded_command(value):
+    """Reserve exactly /fast, not similarly named skills or model options."""
+    name = value.get('name') if isinstance(value, dict) else value
+    return isinstance(name, str) and name.removeprefix('/').casefold() == 'fast'
+
+
+def checked_command_token(text):
+    """Reject excluded commands before a connection, schedule or interrupt."""
+    if not isinstance(text, str) or not text.lstrip().startswith('/'):
+        return ''
+    name = text.split(None, 1)[0][1:]
+    if name.casefold() == 'fast':
+        raise ValueError('AX Workspace에서는 /fast 명령을 사용할 수 없어요.')
+    return name if len(name) <= 200 and _runtime_command_name(name) else ''
+
+
+def _command_rows(connection):
+    raw = connection.get('slashCommands')
+    flags = connection.get('reported')
+    if not (isinstance(flags, dict) and flags.get('commands') is True and isinstance(raw, list)):
+        return {}
+    rows = {}
+    for value in raw[:MAX_COMMANDS]:
+        if excluded_command(value):
+            continue
+        entry = value if isinstance(value, dict) else {'name': value}
+        name = entry.get('name')
+        if isinstance(name, str) and len(name) <= 201:
+            name = name.removeprefix('/')
+            if name and len(name) <= 200 and _runtime_command_name(name):
+                if name in rows:
+                    entry = {'ambiguous': True, 'supported': rows[name].get('supported') is not False
+                             and entry.get('supported') is not False}
+                rows[name] = entry
+    return rows
+
+
+def command_aliases(connection, rows=None):
+    """Use only same-connection evidence. Never infer aliases from descriptions."""
+    rows = _command_rows(connection) if rows is None else rows
+    candidates = {}
+    skills = connection.get('skills')
+    skill_names = set()
+    if isinstance(skills, list):
+        for skill in skills[:MAX_COMMANDS]:
+            name = skill.get('name') if isinstance(skill, dict) else skill
+            if isinstance(name, str):
+                skill_names.add(name.removeprefix('/'))
+
+    def eligible(name):
+        row = rows[name]
+        return (not row.get('ambiguous') and row.get('builtin') is not False
+                and (row.get('builtin') is True or name not in skill_names))
+
+    for name, row in rows.items():
+        aliases = row.get('aliases')
+        if not isinstance(aliases, list) or not eligible(name):
+            continue
+        for alias in aliases[:32]:
+            if not isinstance(alias, str) or len(alias) > 200:
+                continue
+            alias = alias.removeprefix('/')
+            if (excluded_command(alias) or alias in rows or alias in _LOCAL_ACTIONS or alias in skill_names
+                    or not _COMMAND.fullmatch(alias) or name in _LOCAL_ACTIONS):
+                continue
+            if alias in _BUILTIN_NAMES and not any(alias in family and name in family for family in _COMMAND_FAMILIES):
+                continue
+            if len(candidates) >= MAX_COMMANDS and alias not in candidates:
+                continue
+            if row.get('builtin') is True or any(alias in family and name in family for family in _COMMAND_FAMILIES):
+                candidates[alias] = name if candidates.get(alias, name) == name else None
+    for family in _COMMAND_FAMILIES:
+        target = next((name for name in family if name in rows and eligible(name)), None)
+        # Older /review can be a single-pass skill, not the multi-agent
+        # /code-review. Only the CLI itself may declare that reverse mapping.
+        if target and target != 'review':
+            for alias in family:
+                if alias not in rows and alias not in skill_names:
+                    candidates.setdefault(alias, target)
+    return {alias: name for alias, name in candidates.items() if name}
+
+
+def command_restriction(name, connection):
+    terminal = connection.get('terminalSlashCommands')
+    if name in _TERMINAL_COMMANDS or isinstance(terminal, list) and name in terminal:
+        return '이 명령은 Claude Code 터미널에서만 사용할 수 있어요.'
+    return ''
+
+
+def route_command(text, connection, *, has_attachments=False):
+    """Validate again at dispatch, including saved requests and changed command lists."""
+    name = checked_command_token(text)
+    if not name:
+        return text
+    connection = connection or {}
+    args = text.lstrip()[len(name)+1:]
+    lower = name.lower()
+    if lower in _LOCAL_ACTIONS or (args.strip() == '--help' and lower in _BUILTIN_NAMES):
+        raise ValueError('이 명령은 업무 입력창에서 직접 사용해 주세요.')
+    rows = _command_rows(connection)
+    if name not in rows and lower in _BUILTIN_NAMES:
+        name = lower
+    target = name if name in rows else command_aliases(connection, rows).get(name)
+    if not target or connection.get('connected') is False:
+        raise ValueError('현재 연결에서 이 명령의 지원 여부를 확인할 수 없어 전송하지 않았어요. 명령어 목록을 확인해 주세요.')
+    if args.strip() == '--help' and target != name:
+        raise ValueError('명령어 목록에서 사용법을 확인해 주세요.')
+    reason = command_restriction(name, connection) or command_restriction(target, connection)
+    if reason or rows[target].get('supported') is False:
+        raise ValueError(reason or '현재 연결에서 사용할 수 없는 명령입니다.')
+    # The server appends selected file paths to the command as extra arguments.
+    if has_attachments and target in {'clear', 'reset', 'new'}:
+        raise ValueError('이 명령은 첨부 자료 없이 실행해 주세요. 첨부는 그대로 두었습니다.')
+    return '/' + target + args
+
+
 def _fold(value):
     # Match composed and decomposed Korean text alike, without changing the
     # exact path or invocation returned to the caller.
@@ -249,7 +383,7 @@ def _finish(rows, query, max_items, limited):
     return {'items': ordered[:max_items], 'limited': limited or len(ordered) > max_items}
 
 
-def _slash(item, query, max_items, deadline):
+def _slash(item, query, max_items, deadline, *, alias_query=''):
     bridge, connection = item.get('bridge'), item.get('connection')
     if (bridge is None or getattr(bridge, 'closed', True)
             or not getattr(bridge, 'process', None) or bridge.process.poll() is not None):
@@ -272,6 +406,8 @@ def _slash(item, query, max_items, deadline):
             continue
         name = _text(entry.get('name'), 201)
         name = name.removeprefix('/') if name else ''
+        if excluded_command(name):
+            continue
         if not _runtime_command_name(name):
             limited = True
             continue
@@ -279,19 +415,45 @@ def _slash(item, query, max_items, deadline):
         # The exact runtime name is the invocation. Arbitrary invocation fields
         # or descriptions cannot inject arguments or another command.
         reason = _TERMINAL_COMMANDS.get(name.casefold())
+        blocked = command_restriction(name, connection)
+        if entry.get('supported') is False and not blocked:
+            blocked = '현재 연결에서 사용할 수 없는 명령입니다.'
         description = _text(entry.get('description', ''), 800) or _COMMAND_DESCRIPTION
         row = {'id': _identity('slash', invocation), 'label': invocation,
                'description': description, 'invocation': invocation,
-               'supported': reason is None, 'source': 'runtime',
+               'supported': not (reason or blocked), 'source': 'runtime',
                'scope': 'folder', 'availability': 'reported'}
         if reason:
             row['reason'] = '이 앱의 대화 입력에서는 지원하지 않습니다. ' + reason
+        elif blocked:
+            row['reason'] = blocked
+            if entry.get('supported') is False:
+                row['axKind'] = '안내'
         old = rows.get(invocation)
+        if old and not old['supported']:
+            row.update(supported=False, reason=old['reason'], axKind=old.get('axKind', '터미널'))
         if old and old['description'] != description:
             # A single CLI invocation cannot choose between identically named
             # sources. Do not present an arbitrary source as the selected one.
             row['description'] = _AMBIGUOUS_COMMAND_DESCRIPTION
         rows[invocation] = row
+    # Keep the initial list short. Show alternate spellings only when searched.
+    if alias_query:
+        aliases = connection.get('commandAliases')
+        if not isinstance(aliases, dict):
+            aliases = command_aliases(connection)
+        for alias, target in aliases.items():
+            if excluded_command(alias):
+                continue
+            source = rows.get('/' + target)
+            if source and alias.casefold().startswith(alias_query.casefold()) and '/' + alias not in rows:
+                invocation = '/' + alias
+                rows[invocation] = {**source, 'id': _identity('slash', invocation),
+                                    'invocation': invocation, 'label': invocation,
+                                    'description': '/' + target + '와 같은 명령', 'aliasFor': target}
+                blocked = command_restriction(alias, connection)
+                if blocked:
+                    rows[invocation].update(supported=False, reason=blocked, axKind='터미널')
     # Inspect the bounded runtime list before trimming. A later exact match
     # must not be crowded out by the first matching descriptions or names.
     matches = (row for row in rows.values() if _match_rank(row, query) is not None)
@@ -308,7 +470,7 @@ def _discovered_slash(snapshot, query, max_items, *, workspace=None):
             continue
         name = _text(entry.get('invocation'), 201)
         name = name.removeprefix('/') if name else ''
-        if not _COMMAND.fullmatch(name):
+        if excluded_command(name) or not _COMMAND.fullmatch(name):
             continue  # Internal/library references cannot invent slash names.
         storage = entry.get('storageScope')
         if storage not in {'personal', 'company', 'project'} or (not workspace and storage == 'project'):
@@ -351,6 +513,8 @@ def workspace_commands(result, query):
                 'plugin': '설치된 플러그인 사용 여부 관리',
                 'mcp': '연결된 MCP 서버와 도구 상태 확인',
                 'permissions': '현재 업무의 승인 모드 선택'}
+    if query and 'allowed-tools'.startswith(query):
+        commands['allowed-tools'] = '/permissions와 같은 승인 모드 선택'
     if query and any(name.startswith(query) for name in commands):
         result = {**result, 'connectRequired': False}
     rows = [item for item in result['items'] if item.get('invocation') not in {'/' + name for name in commands}]
@@ -408,7 +572,7 @@ def complete(item, request, *, safe_suffixes=REFERENCE_FILE_TYPES, max_items=40,
         # description/support state even when only a conflicting installed
         # description matches. An exact new skill must also outrank the first
         # page of broader runtime matches.
-        result = _slash(item, '', MAX_COMMANDS, deadline)
+        result = _slash(item, '', MAX_COMMANDS, deadline, alias_query=query)
         bridge = item.get('bridge')
         live = (bridge is not None and not getattr(bridge, 'closed', True)
                 and getattr(bridge, 'process', None) and bridge.process.poll() is None)
@@ -423,7 +587,8 @@ def complete(item, request, *, safe_suffixes=REFERENCE_FILE_TYPES, max_items=40,
             fallback = _discovered_slash(discovery.inventory(workspace), '', MAX_COMMANDS,
                                          workspace=workspace)
             rows = {row['invocation']: row for row in fallback['items']}
-            rows.update((row['invocation'], row) for row in result['items'])
+            rows.update((row['invocation'], row) for row in result['items']
+                        if not row.get('aliasFor') or row['invocation'] not in rows)
             matches = [row for row in rows.values() if _match_rank(row, query) is not None]
             # An absent runtime report does not make a complete installed
             # metadata scan incomplete. Both sources retain their own evidence

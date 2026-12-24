@@ -490,6 +490,13 @@ class WorkspaceProductivityFrontendTests(unittest.TestCase):
             const button=$('followup-now');
             assert.equal(button.hidden,false);assert.equal(button.disabled,false);
             await button.onclick();await settle();
+            if(text.startsWith('/fast')){
+              assert.deepEqual(calls,[]);
+              assert.equal(pane.hidden,true);
+              assert.equal($('prompt').value,text);
+              assert.deepEqual(attachments,['C:/fixture/A/keep.csv']);
+              continue;
+            }
             if(text.startsWith('/btw')){
               assert.deepEqual(calls,[{path:'/api/session/side-question',body:{id:active.id,action:'sources'}}]);
               assert.equal(pane.querySelector('textarea').value,'따로 질문');

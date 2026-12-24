@@ -440,7 +440,10 @@ dialog .eyebrow{font-size:9px;font-weight:600;letter-spacing:1.2px;line-height:1
 #settings-dialog .settings-explainer>p{font-size:12px;line-height:1.75;margin:8px 0;color:var(--muted)}
 #settings-dialog .settings-explainer[open]{padding-bottom:2px}
 #settings-dialog .settings-detail{margin-top:8px}
-#settings-dialog #claude-shell-panel .shell-intro{margin:4px 0 12px;font-size:12px;line-height:1.7;color:var(--muted)}
+#settings-dialog #claude-shell-panel .shell-reply-option{display:flex;align-items:center;gap:7px;margin:6px 0 0;color:var(--ink);width:fit-content;cursor:pointer}
+#settings-dialog .shell-reply-option input{margin:0;flex:none}
+#settings-dialog .shell-reply-option span{font-weight:400;color:var(--muted)}
+#settings-dialog #claude-shell-response-hint{margin:4px 0 12px 23px}
 #settings-dialog .shell-auto-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 #settings-dialog .shell-auto-controls .icon{width:16px;height:16px}
 #settings-dialog .shell-manual{margin-top:12px;font-size:12px}
@@ -452,6 +455,9 @@ dialog .eyebrow{font-size:9px;font-weight:600;letter-spacing:1.2px;line-height:1
 #settings-dialog .shell-candidate-heading strong{font-size:12px;color:var(--ink)}
 #settings-dialog .shell-candidate-heading button{font-size:12px;min-height:30px;padding:4px 10px}
 #settings-dialog .shell-candidate p{font-size:12px;line-height:1.65;margin:6px 0 0;color:var(--muted);overflow-wrap:anywhere}
+#settings-dialog .shell-candidate[data-verified]{border-color:var(--accent)}
+#settings-dialog .shell-candidate[data-verified]>p{color:var(--accent-ink);font-weight:550}
+#settings-dialog .shell-candidate[data-needs-model]>p{color:var(--theme-warning,#805f2d)}
 #settings-dialog .shell-candidate details{font-size:12px;margin-top:6px}
 #settings-dialog .shell-candidate summary{cursor:pointer;color:var(--accent-ink)}
 #settings-dialog .shell-primary-controls{display:flex;align-items:center;gap:8px;min-width:0}

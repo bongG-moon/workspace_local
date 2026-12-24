@@ -28,6 +28,26 @@ class BackgroundTaskIntegrationTests(unittest.TestCase):
                       'description':'문서 처리', 'startedAt':1.0, 'updatedAt':float(revision)}]},
             _bridge=self.bridge if bridge is None else bridge)
 
+    def test_parallel_delegation_keeps_latest_snapshot_without_background_receipts(self):
+        for revision in range(1, 12):
+            self.app.emit(self.sid, 'background_tasks', {'revision': revision, 'connectionGeneration':'connection-one',
+                'tasks':[], 'agents':[{'toolUseId':'agent-1', 'runId':'run-new', 'type':'local_agent',
+                    'mode':'foreground', 'description':'출하 대조', 'state':'completed' if revision==11 else 'running',
+                    'startedAt':1, 'updatedAt':revision, 'activities':[{'at':revision, 'label':'자료 읽기'}]}]},
+                _bridge=self.bridge)
+        for row in (self.app.public(self.item), self.app.bootstrap()['sessions'][0], self.app.attention()['sessions'][0]):
+            self.assertEqual('completed', row['agentTasks'][0]['state'])
+            self.assertEqual(11, row['agentTasks'][0]['activities'][0]['at'])
+            self.assertEqual([], row['backgroundTasks'])
+            self.assertFalse(any(row['backgroundUnread'].values()))
+        self.assertEqual('running', self.item['state'])
+        self.assertEqual(1, sum(event['type']=='background_tasks' for event in self.item['events']))
+        self.app.save(self.sid)
+        self.item['bridge'] = None
+        self.app.history.compact(self.item)
+        self.app.history.hydrate(self.item)
+        self.assertEqual('completed', self.item['backgroundTaskState']['agents'][0]['state'])
+
     def test_completion_does_not_complete_new_request_and_is_public_everywhere(self):
         self.send()
         self.send(2, 'completed')

@@ -8,6 +8,169 @@ from tests import test_workspace_error_help as help_ui
 class ConnectionProbeUITests(unittest.TestCase):
     run_case = help_ui.WorkspaceErrorHelpTests.run_case
 
+    def test_response_discovery_is_one_shot_shows_success_first_and_pins_explicit_apply(self):
+        self.run_case(r'''(async()=>{
+          const calls=[], key1='a'.repeat(64), key2='b'.repeat(64);
+          const saved={choice:'pwsh',configDir:'D:/Manual',available:{default:true,windows:true,pwsh:true}};
+          let applied=0;
+          WorkspaceErrorHelp.bindShell({context:()=>({taskId:'private-work',taskKind:'work',trusted:true}),
+            applied:async()=>applied++,api:async(path,body)=>{
+              assert.equal(path,'/api/claude-shell');
+              if(!body)return saved;
+              calls.push(body);
+              if(!body.testResponse)return {...saved,choice:body.choice};
+              const responseCheck=body.choice==='default'?{state:'failed',key:key1,message:'인증 확인이 필요해요.'}
+                :{state:'verified',key:key2,message:'기본 모델 응답 확인됨'};
+              return {checkedRuntime:{entry:'claude.cmd',configRoot:'C:/settings'},responseCheck};
+            }});
+          const panel=$('claude-shell-panel'), find=$('claude-shell-discover'), option=$('claude-shell-test-response');
+          $('claude-shell-choice').options=[];panel.open=$('settings-dialog').open=true;await panel.ontoggle();
+          assert.equal(option.checked,false);option.checked=true;assert.equal(calls.length,0);
+          await find.onclick();
+          const check={checkOnly:true,configDir:'',executable:''};
+          assert.deepEqual(calls,[{...check,choice:'default',testResponse:true,skipRuntimes:[]},
+            {...check,choice:'windows',testResponse:true,skipRuntimes:[key1]}]);
+          assert.equal(option.checked,false);assert.equal(applied,0);assert.equal($('claude-config-dir').value,'D:/Manual');
+          const cards=$('claude-shell-candidates').children;
+          assert.equal(cards.length,2);assert.equal(cards[0].getAttribute('data-verified'),'');
+          assert.equal(cards[0].querySelector('strong').textContent,'Windows PowerShell 5.1');
+          assert.match(cards[0].querySelector('p').textContent,/응답 확인됨/);
+          assert.equal(cards[1].getAttribute('data-verified'),null);
+          assert.equal(cards[1].querySelector('button'),null);
+          assert.match(cards[1].querySelector('p').textContent,/인증/);
+          assert.match($('claude-shell-discover-status').textContent,/Windows PowerShell.*이 환경 사용/);
+          await cards[0].querySelector('button').onclick();
+          assert.equal(applied,1);
+          assert.equal($('claude-shell-discover-status').textContent,'');
+          assert.deepEqual(calls[2],{...check,checkOnly:false,choice:'windows',verifiedRuntime:key2});
+          await find.onclick();
+          assert.deepEqual(calls.slice(3),['default','windows','pwsh'].map(choice=>({...check,choice})));
+        })()''')
+
+    def test_model_errors_are_selectable_but_never_stop_or_outrank_a_verified_reply(self):
+        script = r'''(async()=>{
+          const calls=[], key='a'.repeat(64);
+          const state='%s', message=state==='model_permission'?'기본 모델 권한이 없어요.':'기본 모델을 찾지 못했어요.';
+          let applied=0;
+          WorkspaceErrorHelp.bindShell({context:()=>({}),applied:async()=>applied++,api:async(path,body)=>{
+            assert.equal(path,'/api/claude-shell');
+            if(!body)return {choice:'pwsh',available:{default:true,windows:true,pwsh:true}};
+            calls.push(body);
+            if(!body.testResponse)return {choice:body.choice};
+            return {responseCheck:body.choice==='default'?{state,key,message}
+              :{state:'verified',key:'b'.repeat(64),message:'응답 확인됨'}};
+          }});
+          $('claude-shell-choice').options=[];$('claude-shell-panel').open=$('settings-dialog').open=true;
+          await $('claude-shell-panel').ontoggle();$('claude-shell-test-response').checked=true;
+          await $('claude-shell-discover').onclick();
+          assert.deepEqual(calls.map(c=>c.choice),['default','windows']);
+          assert.deepEqual(calls[1].skipRuntimes,[key]);assert.equal(applied,0);
+          const cards=$('claude-shell-candidates').children;
+          assert.equal(cards[0].getAttribute('data-verified'),'');
+          assert.equal(cards[1].getAttribute('data-verified'),null);
+          assert.equal(cards[1].getAttribute('data-needs-model'),'');
+          assert.equal(cards[1].querySelector('p').textContent,message);
+          assert.match($('claude-shell-discover-status').textContent,/Windows PowerShell.*응답/);
+          const choose=cards[1].querySelector('button');
+          assert.equal(choose.textContent,'이 환경 사용');assert.equal(choose.disabled,false);
+          await choose.onclick();
+          assert.equal(applied,1);assert.equal(calls.length,3);
+          assert.deepEqual(calls[2],{choice:'default',checkOnly:false,configDir:'',executable:'',verifiedRuntime:key});
+          assert.match($('claude-shell-status').textContent,/새 연결.*입력창 아래.*사용 권한이 있는 모델/);
+        })()'''
+        for state in ('model_permission', 'model_not_found'):
+            with self.subTest(state=state):
+                self.run_case(script % state)
+
+    def test_no_reply_offers_model_choice_but_rejects_auth_and_stale_runtime(self):
+        script = r'''(async()=>{
+          const calls=[], states={
+            default:{state:'failed',key:'a'.repeat(64),message:'모델 권한과 로그인을 확인해 주세요.'},
+            windows:{state:'failed',key:'b'.repeat(64),message:'기본 모델을 찾지 못했어요.'},
+            pwsh:{state:'%s',key:'c'.repeat(64),message:'기본 모델을 사용할 수 없어요.'}
+          };
+          WorkspaceErrorHelp.bindShell({context:()=>({}),api:async(_,body)=>{
+            if(!body)return {choice:'default',available:{default:true,windows:true,pwsh:true}};
+            calls.push(body);
+            if(!body.testResponse)throw Error('실행 환경이 바뀌었어요.');
+            return {responseCheck:states[body.choice]};
+          }});
+          $('claude-shell-choice').options=[];$('claude-shell-panel').open=$('settings-dialog').open=true;
+          await $('claude-shell-panel').ontoggle();$('claude-shell-test-response').checked=true;
+          await $('claude-shell-discover').onclick();
+          assert.deepEqual(calls.map(c=>c.choice),['default','windows','pwsh']);
+          assert.match($('claude-shell-discover-status').textContent,/이 환경 사용.*다른 모델/);
+          const cards=$('claude-shell-candidates').children;
+          for(const card of cards)assert.equal(card.getAttribute('data-verified'),null);
+          // A matching error message alone must never qualify a failed candidate.
+          for(const card of [cards[0],cards[1]]){
+            assert.equal(card.querySelector('button'),null);
+            assert.equal(card.getAttribute('data-needs-model'),null);
+          }
+          assert.equal(cards[2].getAttribute('data-needs-model'),'');
+          assert.equal(cards[2].querySelector('button').disabled,false);
+          await cards[2].querySelector('button').onclick();
+          assert.deepEqual(calls[3],{choice:'pwsh',checkOnly:false,configDir:'',executable:'',verifiedRuntime:states.pwsh.key});
+          assert.equal(calls.length,4);assert.equal($('claude-shell-choice').value,'default');
+          assert.match($('claude-shell-status').textContent,/실행 환경이 바뀌/);
+        })()'''
+        for state in ('model_permission', 'model_not_found'):
+            with self.subTest(state=state):
+                self.run_case(script % state)
+
+    def test_unknown_result_transport_error_and_stop_do_not_send_more_questions(self):
+        self.run_case(r'''(async()=>{
+          let calls=0, reply;
+          WorkspaceErrorHelp.bindShell({context:()=>({}),api:async(_,body)=>{
+            if(!body)return {choice:'default',available:{default:true,windows:true,pwsh:true}};
+            calls++;return new Promise((resolve,reject)=>reply=value=>value instanceof Error?reject(value):resolve(value));
+          }});
+          const panel=$('claude-shell-panel'), dialog=$('settings-dialog'), find=$('claude-shell-discover');
+          const option=$('claude-shell-test-response'), status=$('claude-shell-discover-status');
+          $('claude-shell-choice').options=[];panel.open=dialog.open=true;await panel.ontoggle();
+          let expected=0;
+          for(const result of [{responseCheck:{state:'uncertain',key:'a'.repeat(64),message:'시간 초과'}},
+            {responseCheck:{state:'verified',message:'INVALID'}},{responseCheck:{state:'model_permission',message:'INVALID'}},
+            {},Object.assign(Error('PRIVATE'),{transportFailure:true}),
+            Object.assign(Error('PRIVATE'),{httpStatus:500,diagnostic:{category:'cli_start'}})]){
+            option.checked=true;const pending=find.onclick();await find.onclick();
+            assert.equal(option.disabled,true);reply(result);await pending;
+            assert.equal(calls,++expected);assert.match(status.textContent,/추가 요청을 멈췄어요/);
+            assert.equal($('claude-shell-candidates').querySelector('button'),null);
+            assert.doesNotMatch(status.textContent,/PRIVATE|INVALID/);assert.equal(option.checked,false);
+          }
+          for(const stop of [()=>$('claude-shell-discover-stop').onclick(),
+            ()=>{dialog.open=false;for(const fn of dialog.listeners.close)fn();}]){
+            option.checked=true;const pending=find.onclick();stop();
+            reply({responseCheck:{state:'failed',key:'a'.repeat(64),message:'실패'}});await pending;
+            assert.equal(calls,++expected);assert.equal(option.checked,false);assert.equal($('claude-shell-candidates').children.length,0);
+          }
+        })()''')
+
+    def test_reply_discovery_skips_launch_failure_and_preserves_legacy_selection(self):
+        self.run_case(r'''(async()=>{
+          const calls=[],key='a'.repeat(64);
+          WorkspaceErrorHelp.bindShell({context:()=>({}),applied:async()=>{},api:async(_,body)=>{
+            if(!body)return {choice:'default',available:{default:true,windows:true,pwsh:true}};
+            calls.push(body);if(!body.testResponse)return {choice:body.choice};
+            if(body.choice==='default')throw Object.assign(Error('PRIVATE'),{httpStatus:400,diagnostic:{category:'cli_options'}});
+            return {responseCheck:body.choice==='windows'?{state:'unsupported',key,message:'실행만 확인했어요.'}
+              :{state:'skipped',key,message:'앞서 확인한 환경이에요.'}};
+          }});
+          $('claude-shell-choice').options=[];$('claude-shell-panel').open=$('settings-dialog').open=true;
+          await $('claude-shell-panel').ontoggle();$('claude-shell-test-response').checked=true;
+          await $('claude-shell-discover').onclick();
+          assert.deepEqual(calls.map(c=>c.skipRuntimes),[[],[],[key]]);
+          assert.match($('claude-shell-discover-status').textContent,/응답을 확인한 환경이 없어요/);
+          const rows=$('claude-shell-candidates').children;
+          assert.equal(rows[0].querySelector('button'),null);
+          assert.match(rows[1].querySelector('p').textContent,/실행만 확인/);
+          assert.match(rows[2].querySelector('p').textContent,/앞서 확인/);
+          assert.equal(rows[2].querySelector('button'),null);
+          await rows[1].querySelector('button').onclick();
+          assert.deepEqual(calls.at(-1),{choice:'windows',checkOnly:false,configDir:'',executable:''});
+        })()''')
+
     def test_probe_only_runs_for_explicit_trusted_work_with_saved_preferences(self):
         self.run_case(r'''(async()=>{
           const requests=[], success=[];
